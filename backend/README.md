@@ -181,6 +181,8 @@ and renames task submission/review fields without discarding their data. It
 recognizes fields already renamed in the database and fills in missing
 task-level submission fields, so it can complete after a partial manual schema
 change.
+Migration `041_task_attachment_user_deletion.sql` assigns stable IDs to task
+files and tracks each active project member's personal file removals.
 Project tasks belong to the project and are independent of sprint status.
 Authenticated project owners can create, edit, and delete tasks; project owners
 and accepted project invitees can read them. The project owner and members of
@@ -208,6 +210,13 @@ value up to 100 characters. Project sprint delivery remains a separate workflow.
   up to 100 MB of validated media attachments.
 - `GET /api/projects/:projectId/tasks/:taskId`: retrieve task detail, including
   description media and discussion backlink.
+- `POST /api/projects/:projectId/tasks/:taskId/attachments`: upload task files
+  as the project owner. `GET .../attachments/:attachmentIndex` and
+  `GET .../submission-attachments/:attachmentIndex` return authenticated file
+  content for dashboard preview and download.
+- `DELETE /api/projects/:projectId/tasks/:taskId/attachments/:attachmentSource/:attachmentId`:
+  remove a file from the caller's view. Files are permanently removed after
+  every current project member (owner and accepted invitees) removes them.
 - `GET|PUT /api/projects/:projectId/tasks/:taskId/dependencies`: read or replace
   predecessor links. Every predecessor must belong to a project accessible to
   the caller; cycles are rejected.

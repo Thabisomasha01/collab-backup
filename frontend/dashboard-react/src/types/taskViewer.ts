@@ -16,8 +16,16 @@ export type TaskPriority = DashboardTaskPriority;
 export interface TaskAttachment {
   id?: string;
   name?: string;
+  fileName?: string;
+  mediaType?: string;
+  mimeType?: string;
+  type?: string;
+  data?: string;
+  attachmentIndex?: number;
+  attachmentSource?: 'description' | 'submission';
   size?: string | number;
   uploadedBy?: string;
+  uploadedByFirebaseUid?: string;
   uploadedAt?: string;
   kind?: string;
   [key: string]: unknown;

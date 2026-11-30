@@ -6,6 +6,8 @@ import {
   ChevronDown,
   Circle,
   Clock,
+  Download,
+  Eye,
   FileText,
   Flag,
   Kanban,
@@ -34,9 +36,10 @@ import type { MediaAttachment } from '../../types/dashboard';
 import { PersonAvatar } from './PersonAvatar';
 import { TaskMediaEditor, TaskMediaPlayers } from '../TaskMediaEditor';
 import { FileTypeIcon, formatFileSize } from '../../utils/fileIcons';
+import { api } from '../../services/api';
 import styles from './TaskDetails.module.css';
 
-type TaskViewerTab = 'overview' | 'list' | 'board' | 'calendar' | 'files';
+type TaskViewerTab = 'overview' | 'list' | 'board' | 'files';
 type TaskAsideTab = 'subtasks' | 'comments' | 'activities';
 type DueFilterKey = 'all' | 'march17' | 'overdue' | 'unscheduled';
 type PriorityFilterKey = 'all' | TaskPriority;
@@ -79,7 +82,10 @@ export interface TaskDetailsProps {
     text: string,
     attachments: MediaAttachment[]
   ) => Promise<boolean>;
-  onUploadAttachment?: (taskId: string | number, files: TaskAttachment[]) => void;
+  onUploadAttachment?: (
+    taskId: string | number,
+    files: TaskAttachment[]
+  ) => Promise<TaskAttachment[]>;
 }
 
 const BOARD_COLUMNS: Array<{
@@ -113,6 +119,27 @@ function formatActivityTime(raw?: string | null): string {
     hour: 'numeric',
     minute: '2-digit'
   }).format(parsed);
+}
+
+function getTaskFileMimeType(file: File): string {
+  const provided = file.type.trim().toLowerCase();
+  if (provided && provided !== 'application/octet-stream') return provided;
+  const extension = file.name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] || '';
+  const mimeByExtension: Record<string, string> = {
+    avif: 'image/avif',
+    gif: 'image/gif',
+    jpeg: 'image/jpeg',
+    jpg: 'image/jpeg',
+    m4a: 'audio/mp4',
+    mp3: 'audio/mpeg',
+    mp4: 'video/mp4',
+    pdf: 'application/pdf',
+    png: 'image/png',
+    wav: 'audio/wav',
+    webm: 'video/webm',
+    webp: 'image/webp'
+  };
+  return mimeByExtension[extension] || provided || 'application/octet-stream';
 }
 
 function getAsideTagTone(tag: string) {
@@ -187,6 +214,16 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
   const [creatingInColumn, setCreatingInColumn] = useState<BoardColumnStatus | null>(null);
   const [newCardTitle, setNewCardTitle] = useState<string>('');
   const [newCardPriority, setNewCardPriority] = useState<TaskPriority>('medium');
+  const [fileError, setFileError] = useState('');
+  const [fileBusy, setFileBusy] = useState(false);
+  const [hiddenAttachmentIds, setHiddenAttachmentIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [filePreview, setFilePreview] = useState<{
+    name: string;
+    mimeType: string;
+    dataUrl: string;
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -205,6 +242,10 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     setPriorityFilter('all');
     setStatusFilter('all');
     setActiveAsideTab('subtasks');
+    setLocalFiles([]);
+    setHiddenAttachmentIds(new Set());
+    setFileError('');
+    setFilePreview(null);
   }, [task?.id]);
 
   useEffect(() => {
@@ -308,18 +349,29 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
   }, [activeAsideTab, comments.length, task?.id]);
 
   const attachments: TaskAttachment[] = useMemo(() => {
-    const fromTask = [
-      ...(Array.isArray(task?.descriptionAttachments) ? task.descriptionAttachments : []),
-      ...(Array.isArray(task?.taskSubmissionAttachments) ? task.taskSubmissionAttachments : [])
-    ];
-    const merged = [...localFiles];
-    fromTask.forEach((att) => {
-      if (!merged.some((m) => m.id === att.id)) {
-        merged.push(att);
-      }
+    const descriptionFiles: TaskAttachment[] = Array.isArray(task?.descriptionAttachments)
+      ? task.descriptionAttachments.map((file, index) => ({
+          ...file,
+          attachmentSource: 'description' as const,
+          attachmentIndex: Number(file.attachment_index ?? index)
+        }))
+      : [];
+    const submissionFiles: TaskAttachment[] = Array.isArray(task?.taskSubmissionAttachments)
+      ? task.taskSubmissionAttachments.map((file, index) => ({
+          ...file,
+          attachmentSource: 'submission' as const,
+          attachmentIndex: Number(file.attachment_index ?? index)
+        }))
+      : [];
+    const merged = [...localFiles, ...descriptionFiles, ...submissionFiles];
+    return merged.filter((file, index) => {
+      const id = String(file.id || '');
+      return (
+        (!id || !hiddenAttachmentIds.has(id)) &&
+        (!id || merged.findIndex((candidate) => String(candidate.id || '') === id) === index)
+      );
     });
-    return merged;
-  }, [task, localFiles]);
+  }, [task, localFiles, hiddenAttachmentIds]);
 
   const activityItems = useMemo(() => {
     const base = Array.isArray(task?.activity)
@@ -380,17 +432,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
       return true;
     });
   }, [boardItems, statusFilter, priorityFilter, dueFilter, assigneeFilter]);
-
-  const calendarGroups = useMemo(() => {
-    const groups = new Map<string, BoardCardItem[]>();
-    filteredBoardItems.forEach((item) => {
-      const label = item.due ? item.due.split(' - ')[0] : 'Unscheduled';
-      const list = groups.get(label) || [];
-      list.push(item);
-      groups.set(label, list);
-    });
-    return Array.from(groups.entries());
-  }, [filteredBoardItems]);
 
   const activeAdvanceCount = statusFilter !== 'all' ? 1 : 0;
   const hasAnyFilter =
@@ -588,28 +629,225 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     }
   };
 
-  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files;
-    if (!isProjectOwner || !task || !files || files.length === 0) {
+  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    if (!isProjectOwner || !task || files.length === 0 || !onUploadAttachment) {
       event.target.value = '';
       return;
     }
-    const mapped: TaskAttachment[] = Array.from(files).map((file, idx) => {
-      const kb = file.size / 1024;
-      const size = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(kb))} KB`;
-      return {
-        id: `att-${Date.now()}-${idx}`,
-        name: file.name,
-        size,
-        uploadedBy: ownerPerson.name || 'Team Member',
-        uploadedAt: 'Just now',
-        kind: 'Uploaded File'
-      };
-    });
-    setLocalFiles((prev) => [...mapped, ...prev]);
-    onUploadAttachment?.(task.id, mapped);
-    setActiveTab('files');
-    event.target.value = '';
+    if (files.length > 10 || files.some((file) => file.size > 100 * 1024 * 1024)) {
+      setActiveTab('files');
+      setFileError('Choose no more than 10 files, each no larger than 100 MB.');
+      event.target.value = '';
+      return;
+    }
+
+    setFileBusy(true);
+    setFileError('');
+    try {
+      const payload = await Promise.all(
+        files.map(
+          (file) =>
+            new Promise<TaskAttachment>((resolve, reject) => {
+              const reader = new FileReader();
+              const mediaType = getTaskFileMimeType(file);
+              reader.onload = () =>
+                resolve({
+                fileName: file.name,
+                name: file.name,
+                mediaType,
+                mimeType: mediaType,
+                size: file.size,
+                data: String(reader.result || '')
+                });
+              reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+              reader.readAsDataURL(file.slice(0, file.size, mediaType));
+            })
+        )
+      );
+      const uploaded = await onUploadAttachment(task.id, payload);
+      setLocalFiles((current) => [...uploaded, ...current]);
+      setActiveTab('files');
+    } catch (uploadError) {
+      setActiveTab('files');
+      setFileError(
+        uploadError instanceof Error
+          ? uploadError.message
+          : 'The selected files could not be uploaded.'
+      );
+    } finally {
+      setFileBusy(false);
+      event.target.value = '';
+    }
+  };
+
+  const getAttachmentDataUrl = async (file: TaskAttachment): Promise<string> => {
+    const projectId = String(project?.projectId || '');
+    const taskId = String(task?.taskId || task?.task_id || task?.id || '');
+    const source = file.attachmentSource === 'submission' ? 'submission' : 'description';
+    const index = Number(file.attachmentIndex);
+    if (!projectId || !taskId || !Number.isSafeInteger(index) || index < 0) {
+      throw new Error('This file is missing its task reference. Refresh the task and try again.');
+    }
+    const route = source === 'submission' ? 'submission-attachments' : 'attachments';
+    const response = await api.get(
+      `/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/${route}/${index}`
+    );
+    const attachment = response?.data?.attachment;
+    const dataUrl = attachment?.data || attachment?.dataUrl || attachment?.data_url;
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
+      throw new Error('The server did not return file content.');
+    }
+    return dataUrl;
+  };
+
+  const handlePreviewFile = async (file: TaskAttachment) => {
+    setFileBusy(true);
+    setFileError('');
+    try {
+      const dataUrl = await getAttachmentDataUrl(file);
+      setFilePreview({
+        name: String(file.name || file.fileName || 'Attachment'),
+        mimeType: String(file.mediaType || file.mimeType || file.type || '').toLowerCase(),
+        dataUrl
+      });
+    } catch (previewError) {
+      setFileError(
+        previewError instanceof Error ? previewError.message : 'The file could not be opened.'
+      );
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const handleDownloadFile = async (file: TaskAttachment) => {
+    setFileBusy(true);
+    setFileError('');
+    try {
+      const dataUrl = await getAttachmentDataUrl(file);
+      const blob = await (await fetch(dataUrl)).blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = String(file.name || file.fileName || 'download');
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (downloadError) {
+      setFileError(
+        downloadError instanceof Error
+          ? downloadError.message
+          : 'The file could not be downloaded.'
+      );
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const handleRemoveFileForMe = async (file: TaskAttachment) => {
+    const projectId = String(project?.projectId || '');
+    const taskId = String(task?.taskId || task?.task_id || task?.id || '');
+    const attachmentId = String(file.id || '');
+    const source = file.attachmentSource === 'submission' ? 'submission' : 'description';
+    if (!projectId || !taskId || !attachmentId) {
+      setFileError('This file cannot be removed because its saved reference is missing.');
+      return;
+    }
+
+    setFileBusy(true);
+    setFileError('');
+    try {
+      const response = await api.delete(
+        `/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/attachments/${source}/${encodeURIComponent(attachmentId)}`
+      );
+      if (response?.success !== true) {
+        throw new Error(response?.message || 'The file could not be removed from your view.');
+      }
+      setHiddenAttachmentIds((current) => new Set(current).add(attachmentId));
+      setLocalFiles((current) => current.filter((item) => String(item.id || '') !== attachmentId));
+    } catch (removeError) {
+      setFileError(
+        removeError instanceof Error
+          ? removeError.message
+          : 'The file could not be removed from your view.'
+      );
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const renderFilePreview = () => {
+    if (!filePreview) return null;
+    return (
+      <div
+        className={styles['file-preview-backdrop']}
+        role="presentation"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) setFilePreview(null);
+        }}
+      >
+        <section
+          className={styles['file-preview-dialog']}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${filePreview.name}`}
+        >
+          <header className={styles['file-preview-header']}>
+            <div className={styles['file-preview-title']}>
+              <FileTypeIcon
+                fileName={filePreview.name}
+                mimeType={filePreview.mimeType}
+                size={20}
+              />
+              <strong title={filePreview.name}>{filePreview.name}</strong>
+            </div>
+            <button
+              type="button"
+              aria-label="Close file preview"
+              onClick={() => setFilePreview(null)}
+            >
+              <X size={18} />
+            </button>
+          </header>
+          <div className={styles['file-preview-content']}>
+            {filePreview.mimeType.startsWith('image/') &&
+            filePreview.mimeType !== 'image/svg+xml' ? (
+              <img src={filePreview.dataUrl} alt={filePreview.name} />
+            ) : filePreview.mimeType.startsWith('video/') ? (
+              <video src={filePreview.dataUrl} controls />
+            ) : filePreview.mimeType.startsWith('audio/') ? (
+              <audio src={filePreview.dataUrl} controls />
+            ) : filePreview.mimeType === 'application/pdf' ? (
+              <iframe
+                title={`Preview of ${filePreview.name}`}
+                src={filePreview.dataUrl}
+              />
+            ) : ['text/plain', 'text/csv', 'application/json'].includes(
+                filePreview.mimeType
+              ) ? (
+              <iframe
+                title={`Preview of ${filePreview.name}`}
+                src={filePreview.dataUrl}
+                sandbox=""
+              />
+            ) : (
+              <div className={styles['file-preview-unavailable']}>
+                <FileTypeIcon
+                  fileName={filePreview.name}
+                  mimeType={filePreview.mimeType}
+                  size={40}
+                />
+                <p>
+                  This file type cannot be previewed in the dashboard. Download it to open it with a
+                  compatible app.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    );
   };
 
   const renderColumnStatusIcon = (status: BoardColumnStatus) => {
@@ -929,6 +1167,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
           type="file"
           multiple
           hidden
+          disabled={fileBusy}
           aria-hidden="true"
           onChange={handleFileChange}
         />
@@ -1056,10 +1295,11 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
               </svg>
               Attachments ({attachments.length + submissionLinks.length})
             </h3>
-            {isProjectOwner && (
+            {isProjectOwner && onUploadAttachment && (
               <button
                 type="button"
                 className={styles['aside-upload-button']}
+                disabled={fileBusy}
                 onClick={() => fileInputRef.current?.click()}
               >
                 <Plus size={13} />
@@ -1067,6 +1307,11 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
               </button>
             )}
           </div>
+          {fileError && (
+            <p className={styles['file-action-error']} role="alert">
+              {fileError}
+            </p>
+          )}
           {attachments.length > 0 || submissionLinks.length > 0 ? (
             <div
               className={styles['aside-attachments']}
@@ -1077,6 +1322,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                 <span role="columnheader">File or link</span>
                 <span role="columnheader">Type</span>
                 <span role="columnheader">Size</span>
+                <span role="columnheader">Actions</span>
               </div>
               {attachments.map((file, index) => {
                 const fileName = String(
@@ -1115,6 +1361,35 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                     <span className={styles['aside-attachment-size']} role="cell">
                       {displaySize}
                     </span>
+                    <span className={styles['aside-attachment-actions']} role="cell">
+                      <button
+                        type="button"
+                        aria-label={`View ${fileName}`}
+                        title="View"
+                        disabled={fileBusy}
+                        onClick={() => void handlePreviewFile(file)}
+                      >
+                        <Eye size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Download ${fileName}`}
+                        title="Download"
+                        disabled={fileBusy}
+                        onClick={() => void handleDownloadFile(file)}
+                      >
+                        <Download size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${fileName} from your files`}
+                        title="Remove for me"
+                        disabled={fileBusy}
+                        onClick={() => void handleRemoveFileForMe(file)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </span>
                   </div>
                 );
               })}
@@ -1146,6 +1421,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                     <span className={styles['aside-attachment-size']} role="cell">
                       —
                     </span>
+                    <span role="cell" />
                   </div>
                 );
               })}
@@ -1539,6 +1815,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
             </section>
           )}
         </div>
+        {renderFilePreview()}
       </div>
     );
   }
@@ -1550,6 +1827,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
         type="file"
         multiple
         hidden
+        disabled={fileBusy}
         aria-hidden="true"
         onChange={handleFileChange}
       />
@@ -1595,15 +1873,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
               >
                 <Kanban size={18} strokeWidth={2} />
                 <span>Board</span>
-              </button>
-              <button
-                type="button"
-                className={`${styles['task-tab-btn']} ${activeTab === 'calendar' ? styles['is-active'] : ''
-                  }`}
-                onClick={() => setActiveTab('calendar')}
-              >
-                <CalendarIcon size={18} strokeWidth={2} />
-                <span>Calendar</span>
               </button>
               <button
                 type="button"
@@ -1686,10 +1955,11 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                 Add Sticky Note
               </button>
 
-              {activeTab === 'files' && isProjectOwner && (
+              {activeTab === 'files' && isProjectOwner && onUploadAttachment && (
                 <button
                   type="button"
                   className={`${styles['header-outline-btn']} ${styles['upload-file-header-btn']}`}
+                  disabled={fileBusy}
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <span className={styles['header-upload-icon']} aria-hidden="true">
@@ -1779,25 +2049,28 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                 </button>
               )}
 
-              <button
-                type="button"
-                className={styles['quick-action-card']}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <span className={styles['quick-action-icon-box']} aria-hidden="true">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" focusable="false">
-                    <path fill="currentColor" fillRule="evenodd" d="M12 2a6 6 0 0 0-5.476 3.545a23 23 0 0 1-.207.452l-.02.001C6.233 6 6.146 6 6 6a4 4 0 1 0 0 8h.172l2-2H6a2 2 0 1 1 0-4h.064c.208 0 .45.001.65-.04a1.9 1.9 0 0 0 .7-.27c.241-.156.407-.35.533-.527a2.4 2.4 0 0 0 .201-.36q.08-.167.196-.428l.004-.01a4.001 4.001 0 0 1 7.304 0l.005.01q.115.26.195.428c.046.097.114.238.201.36c.126.176.291.371.533.528c.242.156.487.227.7.27c.2.04.442.04.65.04L18 8a2 2 0 1 1 0 4h-2.172l2 2H18a4 4 0 0 0 0-8c-.146 0-.233 0-.297-.002h-.02l-.025-.053a24 24 0 0 1-.182-.4A6 6 0 0 0 12 2m5.702 4.034" clipRule="evenodd" />
-                    <path fill="currentColor" d="m12 12l-.707-.707l.707-.707l.707.707zm1 9a1 1 0 1 1-2 0zm-5.707-5.707l4-4l1.414 1.414l-4 4zm5.414-4l4 4l-1.414 1.414l-4-4zM13 12v9h-2v-9z" />
-                  </svg>
-                  <span className={styles['quick-action-plus-badge']}>+</span>
-                </span>
-                <span className={styles['quick-action-text']}>
-                  <span className={styles['quick-action-title']}>Upload a File</span>
-                  <span className={styles['quick-action-subtitle']}>
-                    Upload file to this task
+              {isProjectOwner && onUploadAttachment && (
+                <button
+                  type="button"
+                  className={styles['quick-action-card']}
+                  disabled={fileBusy}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <span className={styles['quick-action-icon-box']} aria-hidden="true">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" focusable="false">
+                      <path fill="currentColor" fillRule="evenodd" d="M12 2a6 6 0 0 0-5.476 3.545a23 23 0 0 1-.207.452l-.02.001C6.233 6 6.146 6 6 6a4 4 0 1 0 0 8h.172l2-2H6a2 2 0 1 1 0-4h.064c.208 0 .45.001.65-.04a1.9 1.9 0 0 0 .7-.27c.241-.156.407-.35.533-.527a2.4 2.4 0 0 0 .201-.36q.08-.167.196-.428l.004-.01a4.001 4.001 0 0 1 7.304 0l.005.01q.115.26.195.428c.046.097.114.238.201.36c.126.176.291.371.533.528c.242.156.487.227.7.27c.2.04.442.04.65.04L18 8a2 2 0 1 1 0 4h-2.172l2 2H18a4 4 0 0 0 0-8c-.146 0-.233 0-.297-.002h-.02l-.025-.053a24 24 0 0 1-.182-.4A6 6 0 0 0 12 2m5.702 4.034" clipRule="evenodd" />
+                      <path fill="currentColor" d="m12 12l-.707-.707l.707-.707l.707.707zm1 9a1 1 0 1 1-2 0zm-5.707-5.707l4-4l1.414 1.414l-4 4zm5.414-4l4 4l-1.414 1.414l-4-4zM13 12v9h-2v-9z" />
+                    </svg>
+                    <span className={styles['quick-action-plus-badge']}>+</span>
                   </span>
-                </span>
-              </button>
+                  <span className={styles['quick-action-text']}>
+                    <span className={styles['quick-action-title']}>Upload a File</span>
+                    <span className={styles['quick-action-subtitle']}>
+                      Upload file to this task
+                    </span>
+                  </span>
+                </button>
+              )}
             </div>
           )}
 
@@ -1948,14 +2221,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                             {sub.due ? (
                               <span>{sub.due}</span>
                             ) : (
-                              <button
-                                type="button"
-                                className={styles['task-placeholder-action']}
-                                onClick={() => setActiveTab('calendar')}
-                              >
-                                <CalendarIcon size={13} strokeWidth={1.8} />
-                                <span>Add date</span>
-                              </button>
+                              <span className={styles['card-meta-empty']}>No due date</span>
                             )}
                           </div>
 
@@ -2340,6 +2606,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                       <div className={styles['board-card-list']}>
                         {colCards.map((card) => {
                           const showRing = card.status === 'In Progress';
+                          const isCompleted = card.status === 'Done' || card.status === 'Launched';
                           const progress = card.progress ?? 40;
                           const circ = 2 * Math.PI * 7;
                           const dashOffset = circ * (1 - progress / 100);
@@ -2352,7 +2619,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                               draggable={canMoveCard}
                               role={onOpenBoardTask ? 'button' : undefined}
                               tabIndex={onOpenBoardTask ? 0 : undefined}
-                              className={`${styles['board-card']} ${onOpenBoardTask ? styles['is-clickable'] : ''} ${!canMoveCard ? styles['is-not-draggable'] : ''} ${draggingCardId === card.id ? styles['is-dragging'] : ''
+                              className={`${styles['board-card']} ${isCompleted ? styles['is-completed'] : ''} ${onOpenBoardTask ? styles['is-clickable'] : ''} ${!canMoveCard ? styles['is-not-draggable'] : ''} ${draggingCardId === card.id ? styles['is-dragging'] : ''
                                 }`}
                               onClick={() => onOpenBoardTask?.(card.id)}
                               onKeyDown={(e) => {
@@ -2380,7 +2647,14 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                               }}
                             >
                               <div className={styles['board-card-top']}>
-                                <h4 className={styles['board-card-title']}>{card.title}</h4>
+                                <div className={styles['board-card-heading']}>
+                                  {isCompleted && (
+                                    <span className={styles['board-card-complete-mark']} aria-hidden="true">
+                                      <Check size={11} strokeWidth={2.8} />
+                                    </span>
+                                  )}
+                                  <h4 className={styles['board-card-title']}>{card.title}</h4>
+                                </div>
                                 <div className={styles['board-card-right']}>
                                   {showRing && (
                                     <svg
@@ -2482,9 +2756,12 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                                       {card.assignees.slice(0, 4).map((person, idx) => (
                                         <span
                                           key={`${card.id}-${person.name}-${idx}`}
-                                          className={styles['card-avatar-item']}
+                                          className={styles['card-assignee-chip']}
                                         >
                                           <PersonAvatar person={person} />
+                                          <span className={styles['card-assignee-name']}>
+                                            {person.name || person.email || 'Team member'}
+                                          </span>
                                         </span>
                                       ))}
                                     </div>
@@ -2531,66 +2808,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
             </>
           )}
 
-          {/* CALENDAR TAB */}
-          {activeTab === 'calendar' && (
-            <>
-              {renderBoardToolbar()}
-              {calendarGroups.length === 0 ? (
-                <div className={styles['empty-board-notice']}>
-                  No scheduled tasks match the active filters.
-                </div>
-              ) : (
-                <div className={styles['calendar-grid']}>
-                  {calendarGroups.map(([dateLabel, items]) => (
-                    <div key={dateLabel} className={styles['calendar-day-box']}>
-                      <div className={styles['calendar-day-header']}>
-                        <span className={styles['calendar-day-label']}>{dateLabel}</span>
-                        <span className={styles['calendar-day-count']}>{items.length}</span>
-                      </div>
-
-                      {items.map((item) => {
-                        const colCfg = BOARD_COLUMNS.find((c) => c.status === item.status);
-                        return (
-                          <div key={item.id} className={styles['calendar-card']}>
-                            <div className={styles['calendar-card-head']}>
-                              <span
-                                className={`${styles['col-status-pill']} ${styles[colCfg?.toneClass || 'tone-pending']
-                                  }`}
-                              >
-                                {renderColumnStatusIcon(item.status)}
-                                <span>{item.status}</span>
-                              </span>
-                              {item.overdue && (
-                                <span className={styles['card-overdue-text']}>Overdue</span>
-                              )}
-                            </div>
-                            <strong className={styles['board-card-title']}>{item.title}</strong>
-                            <div className={styles['calendar-card-foot']}>
-                              {item.assignees.length > 0 ? (
-                                <div className={styles['card-avatar-row']}>
-                                  {item.assignees.slice(0, 3).map((person, idx) => (
-                                    <span key={idx} className={styles['card-avatar-item']}>
-                                      <PersonAvatar person={person} />
-                                    </span>
-                                  ))}
-                                </div>
-                              ) : (
-                                <span className={styles['card-meta-empty']}>Unassigned</span>
-                              )}
-                              <div className={styles['priority-inline']}>
-                                {renderPriorityFlag(item.priority)}
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-
           {/* FILES TAB */}
           {activeTab === 'files' && (
             <section
@@ -2599,7 +2816,12 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
             >
               <div className={styles['tab-panel-header']}>
                 <div>
-                  <h2 className={styles['section-title']}>Files &amp; Deliverables</h2>
+                  <div className={styles['files-panel-heading']}>
+                    <h2 className={styles['section-title']}>Files &amp; Deliverables</h2>
+                    <span className={styles['files-count-badge']}>
+                      {attachments.length} {attachments.length === 1 ? 'file' : 'files'}
+                    </span>
+                  </div>
                   <p className={styles['description-text']}>
                     Specifications, design files, and deliverables attached to {task.title}.
                   </p>
@@ -2607,6 +2829,11 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
               </div>
 
               <div className={styles['files-list']}>
+                {fileError && (
+                  <p className={styles['file-action-error']} role="alert">
+                    {fileError}
+                  </p>
+                )}
                 {attachments.length === 0 ? (
                   <div className={styles['file-row']}>
                     <div className={styles['file-row-left']}>
@@ -2624,34 +2851,78 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                     </div>
                   </div>
                 ) : (
-                  attachments.map((file) => (
-                    <div key={file.id} className={styles['file-row']}>
-                      <div className={styles['file-row-left']}>
-                        <span className={styles['file-row-icon']}>
-                          <FileText size={17} />
-                        </span>
-                        <div className={styles['file-row-meta']}>
-                          <strong>{file.name}</strong>
-                          <small>
-                            {file.kind ? `${file.kind} · ` : ''}
-                            {file.size} · Uploaded by {file.uploadedBy} · {file.uploadedAt}
-                          </small>
+                  attachments.map((file, index) => {
+                    const fileName = String(file.name || file.fileName || 'Untitled file');
+                    const mimeType = String(file.mimeType || file.mime_type || file.type || '');
+                    const extension = fileName.match(/\.([^.]+)$/)?.[1]?.toUpperCase();
+                    const size =
+                      typeof file.size === 'number'
+                        ? formatFileSize(file.size)
+                        : String(file.size || 'Size unavailable');
+                    const mimeLabel = mimeType.includes('/')
+                      ? mimeType.split('/').pop()?.toUpperCase()
+                      : undefined;
+                    const fileType = extension || mimeLabel || 'FILE';
+
+                    return (
+                      <div key={file.id || `${fileName}-${index}`} className={styles['file-row']}>
+                        <div className={styles['file-row-left']}>
+                          <span className={styles['file-row-icon']} aria-hidden="true">
+                            <FileTypeIcon fileName={fileName} mimeType={mimeType} size={22} />
+                          </span>
+                          <div className={styles['file-row-meta']}>
+                            <strong title={fileName}>{fileName}</strong>
+                            <span className={styles['file-row-details']}>
+                              <span className={styles['file-type-label']}>{fileType}</span>
+                              <span>{size}</span>
+                            </span>
+                            <small>
+                              Uploaded by{' '}
+                              {file.uploadedBy ||
+                                (file.uploadedByFirebaseUid === currentUserUid
+                                  ? 'You'
+                                  : 'Team member')}
+                              {file.uploadedAt
+                                ? ` · ${formatActivityTime(file.uploadedAt)}`
+                                : ''}
+                            </small>
+                          </div>
+                        </div>
+                        <div className={styles['file-row-actions']}>
+                          <button
+                            type="button"
+                            onClick={() => void handlePreviewFile(file)}
+                            disabled={fileBusy}
+                            aria-label={`View ${fileName}`}
+                          >
+                            <Eye size={14} />
+                            <span>View</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadFile(file)}
+                            disabled={fileBusy}
+                            aria-label={`Download ${fileName}`}
+                          >
+                            <Download size={14} />
+                            <span>Download</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveFileForMe(file)}
+                            disabled={fileBusy}
+                            aria-label={`Remove ${fileName} from your files`}
+                          >
+                            <Trash2 size={14} />
+                            <span>Remove for me</span>
+                          </button>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className={styles['row-more-btn']}
-                        aria-label={`Remove ${file.name}`}
-                        onClick={() =>
-                          setLocalFiles((prev) => prev.filter((f) => f.id !== file.id))
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
+              {renderFilePreview()}
             </section>
           )}
         </>

@@ -27,6 +27,8 @@ const {
     getProjectTaskDetails,
     getProjectTaskAttachment,
     getProjectTaskSubmissionAttachment,
+    addProjectTaskAttachments,
+    deleteProjectTaskAttachmentForUser,
     getProjectTasks,
     reviewProjectTaskSubmission,
     submitProjectTaskForReview,
@@ -115,6 +117,8 @@ router.post('/:projectId/sprints/:sprintName/complete', submitProjectSprint);
 router.post('/:projectId/sprints/:sprintName/review', reviewProjectSprint);
 router.get('/:projectId/tasks/:taskId/attachments/:attachmentIndex', getProjectTaskAttachment);
 router.get('/:projectId/tasks/:taskId/submission-attachments/:attachmentIndex', getProjectTaskSubmissionAttachment);
+router.post('/:projectId/tasks/:taskId/attachments', addProjectTaskAttachments);
+router.delete('/:projectId/tasks/:taskId/attachments/:attachmentSource/:attachmentId', deleteProjectTaskAttachmentForUser);
 router.get('/:projectId/tasks/:taskId', getProjectTaskDetails);
 router.get('/:projectId/tasks/:taskId/comments', getProjectTaskComments);
 router.post('/:projectId/tasks/:taskId/comments', createProjectTaskComment);

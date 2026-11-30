@@ -575,6 +575,9 @@ export const ProjectBoard: React.FC = () => {
         }
 
         const submittedAt = savedTask.task_submitted_at || new Date().toISOString();
+        const savedAttachments = Array.isArray(savedTask.task_submission_attachments)
+          ? savedTask.task_submission_attachments
+          : attachmentPayload;
         const submissionFields = {
           taskSubmissionStatus: savedTask.task_submission_status || 'Pending Review',
           task_submission_status: savedTask.task_submission_status || 'Pending Review',
@@ -582,8 +585,8 @@ export const ProjectBoard: React.FC = () => {
           task_submission_note: savedTask.task_submission_note ?? note,
           taskSubmissionLinks: savedTask.task_submission_links || links,
           task_submission_links: savedTask.task_submission_links || links,
-          taskSubmissionAttachments: attachmentPayload,
-          task_submission_attachments: attachmentPayload,
+          taskSubmissionAttachments: savedAttachments,
+          task_submission_attachments: savedAttachments,
           taskSubmittedAt: submittedAt,
           task_submitted_at: submittedAt
         };
@@ -725,15 +728,63 @@ export const ProjectBoard: React.FC = () => {
   );
 
   const handleUploadAttachment = useCallback(
-    (_taskId: string | number, uploaded: TaskAttachment[]) => {
-      if (uploaded.length > 0) {
+    async (
+      taskId: string | number,
+      uploaded: TaskAttachment[],
+      projectId = selectedTaskProject?.projectId
+    ) => {
+      if (!projectId) {
+        throw new Error('This task is not linked to a project.');
+      }
+      const filePayload = uploaded.map((file) => ({
+        fileName: String(file.fileName || file.name || ''),
+        mediaType: String(file.mediaType || file.mimeType || file.type || ''),
+        size: Number(file.size || 0),
+        data: String(file.data || '')
+      }));
+      try {
+        const response = await api.post(
+          `/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(String(taskId))}/attachments`,
+          { attachments: filePayload }
+        );
+        if (response?.success !== true || !Array.isArray(response?.data?.attachments)) {
+          throw new Error(response?.message || 'The server did not confirm the uploaded files.');
+        }
+        const savedAttachments: TaskAttachment[] = response.data.attachments.map(
+          (file: Record<string, unknown>) => ({
+            id: String(file.id || ''),
+            fileName: String(file.fileName || file.name || 'Attachment'),
+            name: String(file.name || file.fileName || 'Attachment'),
+            mediaType: String(file.mediaType || file.mimeType || ''),
+            mimeType: String(file.mimeType || file.mediaType || ''),
+            size:
+              typeof file.size === 'number' || typeof file.size === 'string'
+                ? file.size
+                : undefined,
+            uploadedBy: typeof file.uploadedBy === 'string' ? file.uploadedBy : undefined,
+            uploadedByFirebaseUid:
+              typeof file.uploadedByFirebaseUid === 'string'
+                ? file.uploadedByFirebaseUid
+                : undefined,
+            uploadedAt: typeof file.uploadedAt === 'string' ? file.uploadedAt : undefined,
+            attachmentIndex: Number(file.attachment_index),
+            attachmentSource: 'description' as const
+          })
+        );
         showDashboardToast(
-          `${uploaded.length} file${uploaded.length === 1 ? '' : 's'} attached to this task view.`,
+          `${savedAttachments.length} file${savedAttachments.length === 1 ? '' : 's'} uploaded.`,
           'success'
         );
+        return savedAttachments;
+      } catch (error) {
+        showDashboardToast(
+          error instanceof Error ? error.message : 'The task files could not be uploaded.',
+          'error'
+        );
+        throw error;
       }
     },
-    [showDashboardToast]
+    [selectedTaskProject?.projectId, showDashboardToast]
   );
 
   const isSelectedTaskProjectOwner =
@@ -904,6 +955,12 @@ export const ProjectBoard: React.FC = () => {
           onOpenAnalysis={() => openTaskDetails(sprintTask.id)}
           onOpenBoardTask={(taskId) => openFullTaskView(taskId, project.name, true)}
           onMoveBoardCard={handleMoveBoardCard}
+          onUploadAttachment={
+            isCurrentUserProjectCreator
+              ? (taskId, files) =>
+                  handleUploadAttachment(taskId, files, project.projectId)
+              : undefined
+          }
           currentUserUid={
             firebaseUser?.uid || currentUser.firebaseUid || currentUser.uid
           }

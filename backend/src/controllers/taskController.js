@@ -71,8 +71,11 @@ const normalizeTaskSubmissionAttachments = value => {
             return { attachments: [], error: 'Task submission attachments must total 100 MB or less.' };
         }
         attachments.push({
+            id: randomUUID(),
             fileName,
+            name: fileName,
             mediaType,
+            mimeType: mediaType,
             size: buffer.length,
             data,
             ...(item.is_voice_note === true ? { is_voice_note: true } : {})
@@ -287,7 +290,7 @@ const toProjectDateKey = value => {
         : null;
 };
 
-const normalizeTaskInput = body => {
+const normalizeTaskInput = (body, uploaderUid, uploaderName) => {
     const title = typeof body?.title === 'string' ? body.title.trim() : '';
     const description = typeof body?.description === 'string' ? body.description.trim() : '';
     const category = body?.category === undefined
@@ -303,7 +306,7 @@ const normalizeTaskInput = body => {
     const startDate = body?.startDate || null;
     const dueDate = body?.dueDate || null;
     const chatMessageId = body?.chatMessageId || null;
-    const descriptionAttachments = body?.descriptionAttachments ?? [];
+    const rawDescriptionAttachments = body?.descriptionAttachments ?? [];
     const assigneeProvided = body?.assigneeFirebaseUid !== undefined;
     const assigneeFirebaseUid = body?.assigneeFirebaseUid;
     const sprintIdProvided = body?.sprintId !== undefined;
@@ -346,9 +349,25 @@ const normalizeTaskInput = body => {
     ) {
         return { error: 'Choose a valid project member to assign this task to.' };
     }
-    if (!validTaskAttachments(descriptionAttachments)) {
+    if (!validTaskAttachments(rawDescriptionAttachments)) {
         return { error: 'Task media must be valid attachments totaling 100 MB or less.' };
     }
+    const descriptionAttachments = rawDescriptionAttachments.map(attachment => {
+        const hasStableId = uuidPattern.test(
+            typeof attachment.id === 'string' ? attachment.id : ''
+        );
+        return {
+            ...attachment,
+            id: hasStableId ? attachment.id : randomUUID(),
+            ...(!hasStableId
+                ? {
+                    uploadedBy: uploaderName || 'Team member',
+                    uploadedByFirebaseUid: uploaderUid,
+                    uploadedAt: new Date().toISOString()
+                }
+                : {})
+        };
+    });
     if (!isValidDate(startDate) || !isValidDate(dueDate)) {
         return { error: 'Task dates must use YYYY-MM-DD format.' };
     }
@@ -628,22 +647,44 @@ const getProjectTasks = async (req, res) => {
                     COALESCE((
                         SELECT jsonb_agg(
                             (attachment.value - 'data') ||
-                                jsonb_build_object('attachment_index', attachment.ordinality - 1)
+                                jsonb_build_object(
+                                    'attachment_index', attachment.ordinality - 1,
+                                    'attachment_source', 'submission'
+                                )
                             ORDER BY attachment.ordinality
                         )
                         FROM jsonb_array_elements(t.task_submission_attachments)
                             WITH ORDINALITY AS attachment(value, ordinality)
+                        WHERE NOT EXISTS (
+                            SELECT 1
+                            FROM project_task_attachment_deletions deleted
+                            WHERE deleted.task_id = t.task_id
+                              AND deleted.attachment_source = 'submission'
+                              AND deleted.attachment_id = attachment.value->>'id'
+                              AND deleted.firebase_uid = $5
+                        )
                     ), '[]'::jsonb) AS task_submission_attachments,
                     t.chat_message_id::text AS chat_message_id,
                     context_message.conversation_id::text AS chat_conversation_id,
                     COALESCE((
                         SELECT jsonb_agg(
                             (attachment.value - 'data') ||
-                                jsonb_build_object('attachment_index', attachment.ordinality - 1)
+                                jsonb_build_object(
+                                    'attachment_index', attachment.ordinality - 1,
+                                    'attachment_source', 'description'
+                                )
                             ORDER BY attachment.ordinality
                         )
                         FROM jsonb_array_elements(t.description_attachments)
                             WITH ORDINALITY AS attachment(value, ordinality)
+                        WHERE NOT EXISTS (
+                            SELECT 1
+                            FROM project_task_attachment_deletions deleted
+                            WHERE deleted.task_id = t.task_id
+                              AND deleted.attachment_source = 'description'
+                              AND deleted.attachment_id = attachment.value->>'id'
+                              AND deleted.firebase_uid = $5
+                        )
                     ), '[]'::jsonb) AS description_attachments,
                     t.status,
                     t.priority,
@@ -732,7 +773,7 @@ const getProjectTasks = async (req, res) => {
                   )
                 ORDER BY t.created_at, t.title
             `,
-            [project.project_id, req.firebaseUid, req.query.assignedToMe === 'true', sprintId]
+            [project.project_id, req.firebaseUid, req.query.assignedToMe === 'true', sprintId, req.firebaseUid]
         );
         return res.status(200).json({
             success: true,
@@ -775,9 +816,23 @@ const getProjectTaskDetails = async (req, res) => {
                     task.task_review_comment, task.task_reviewed_by_firebase_uid,
                     task.task_reviewed_at,
                     COALESCE((
-                        SELECT jsonb_agg(attachment.value - 'data' ORDER BY attachment.ordinality)
+                        SELECT jsonb_agg(
+                            (attachment.value - 'data') || jsonb_build_object(
+                                'attachment_index', attachment.ordinality - 1,
+                                'attachment_source', 'submission'
+                            )
+                            ORDER BY attachment.ordinality
+                        )
                         FROM jsonb_array_elements(task.task_submission_attachments)
                             WITH ORDINALITY AS attachment(value, ordinality)
+                        WHERE NOT EXISTS (
+                            SELECT 1
+                            FROM project_task_attachment_deletions deleted
+                            WHERE deleted.task_id = task.task_id
+                              AND deleted.attachment_source = 'submission'
+                              AND deleted.attachment_id = attachment.value->>'id'
+                              AND deleted.firebase_uid = $3
+                        )
                     ), '[]'::jsonb) AS task_submission_attachments,
                     task.status, task.priority, task.start_date, task.due_date,
                     task.assignee_firebase_uid,
@@ -785,15 +840,28 @@ const getProjectTaskDetails = async (req, res) => {
                     assignee.profile_image AS assignee_profile_image,
                     task.chat_message_id::text AS chat_message_id,
                     message.conversation_id::text AS chat_conversation_id,
-                    CASE WHEN $4::boolean THEN COALESCE((
+                    COALESCE((
                         SELECT jsonb_agg(
-                            (attachment.value - 'data') ||
-                                jsonb_build_object('attachment_index', attachment.ordinality - 1)
+                            (CASE WHEN $4::boolean
+                                THEN attachment.value - 'data'
+                                ELSE attachment.value
+                             END) || jsonb_build_object(
+                                'attachment_index', attachment.ordinality - 1,
+                                'attachment_source', 'description'
+                            )
                             ORDER BY attachment.ordinality
                         )
                         FROM jsonb_array_elements(task.description_attachments)
                             WITH ORDINALITY AS attachment(value, ordinality)
-                    ), '[]'::jsonb) ELSE task.description_attachments END AS description_attachments,
+                        WHERE NOT EXISTS (
+                            SELECT 1
+                            FROM project_task_attachment_deletions deleted
+                            WHERE deleted.task_id = task.task_id
+                              AND deleted.attachment_source = 'description'
+                              AND deleted.attachment_id = attachment.value->>'id'
+                              AND deleted.firebase_uid = $3
+                        )
+                    ), '[]'::jsonb) AS description_attachments,
                     task.created_at, task.updated_at
              FROM project_tasks task
                          JOIN projects project ON project.project_id = task.project_id
@@ -872,8 +940,17 @@ const getProjectTaskAttachment = async (req, res) => {
             `SELECT description_attachments -> $3::int AS attachment
              FROM project_tasks
              WHERE project_id = $1 AND task_id = $2::uuid
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM project_task_attachment_deletions deleted
+                   WHERE deleted.task_id = project_tasks.task_id
+                     AND deleted.attachment_source = 'description'
+                     AND deleted.attachment_id =
+                         (project_tasks.description_attachments -> $3::int) ->> 'id'
+                     AND deleted.firebase_uid = $4
+               )
              LIMIT 1`,
-            [project.project_id, req.params.taskId, Number(req.params.attachmentIndex)]
+            [project.project_id, req.params.taskId, Number(req.params.attachmentIndex), req.firebaseUid]
         );
         if (!result.rowCount || !result.rows[0].attachment) {
             return res.status(404).json({
@@ -926,8 +1003,17 @@ const getProjectTaskSubmissionAttachment = async (req, res) => {
             `SELECT task_submission_attachments -> $3::int AS attachment
              FROM project_tasks
              WHERE project_id = $1 AND task_id = $2::uuid
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM project_task_attachment_deletions deleted
+                   WHERE deleted.task_id = project_tasks.task_id
+                     AND deleted.attachment_source = 'submission'
+                     AND deleted.attachment_id =
+                         (project_tasks.task_submission_attachments -> $3::int) ->> 'id'
+                     AND deleted.firebase_uid = $4
+               )
              LIMIT 1`,
-            [project.project_id, req.params.taskId, Number(req.params.attachmentIndex)]
+            [project.project_id, req.params.taskId, Number(req.params.attachmentIndex), req.firebaseUid]
         );
         if (!result.rowCount || !result.rows[0].attachment) {
             return res.status(404).json({
@@ -947,6 +1033,249 @@ const getProjectTaskSubmissionAttachment = async (req, res) => {
             code: 'TASK_SUBMISSION_ATTACHMENT_FETCH_FAILED',
             message: 'The task submission attachment could not be retrieved.'
         });
+    }
+};
+
+const addProjectTaskAttachments = async (req, res) => {
+    let client;
+    try {
+        const { projectId, taskId } = req.params;
+        if (!uuidPattern.test(taskId || '')) {
+            return res.status(400).json({
+                success: false,
+                code: 'INVALID_TASK_ID',
+                message: 'Task ID is invalid.'
+            });
+        }
+
+        const project = await getProjectAndCheckAccess(projectId, req.firebaseUid, true);
+        if (!project) {
+            return res.status(404).json({
+                success: false,
+                code: 'PROJECT_NOT_FOUND',
+                message: 'Project not found.'
+            });
+        }
+
+        const input = req.body?.attachments;
+        if (!validTaskAttachments(input) || input.length === 0) {
+            return res.status(400).json({
+                success: false,
+                code: 'TASK_ATTACHMENTS_INVALID',
+                message: 'Choose valid files totaling 100 MB or less.'
+            });
+        }
+
+        const uploaderResult = await query(
+            'SELECT full_name FROM user_profiles WHERE firebase_uid = $1 LIMIT 1',
+            [req.firebaseUid]
+        );
+        const uploadedBy = uploaderResult.rows[0]?.full_name || 'Team member';
+        const uploaded = input.map(item => ({
+            id: randomUUID(),
+            fileName: item.fileName.trim(),
+            name: item.fileName.trim(),
+            mediaType: item.mediaType.toLowerCase(),
+            mimeType: item.mediaType.toLowerCase(),
+            size: item.size,
+            data: item.data,
+            uploadedBy,
+            uploadedByFirebaseUid: req.firebaseUid,
+            uploadedAt: new Date().toISOString()
+        }));
+
+        client = await pool.connect();
+        await client.query('BEGIN');
+        const taskResult = await client.query(
+            `SELECT description_attachments
+             FROM project_tasks
+             WHERE project_id = $1 AND task_id = $2::uuid
+             FOR UPDATE`,
+            [project.project_id, taskId]
+        );
+        if (!taskResult.rowCount) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({
+                success: false,
+                code: 'TASK_NOT_FOUND',
+                message: 'Task not found.'
+            });
+        }
+
+        const existing = taskResult.rows[0].description_attachments || [];
+        const existingBytes = existing.reduce((sum, item) => sum + Number(item.size || 0), 0);
+        const newBytes = uploaded.reduce((sum, item) => sum + item.size, 0);
+        if (existing.length + uploaded.length > 10 || existingBytes + newBytes > maxTaskAttachmentBytes) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({
+                success: false,
+                code: 'TASK_ATTACHMENT_LIMIT_EXCEEDED',
+                message: 'A task can have no more than 10 files or 100 MB of attached files.'
+            });
+        }
+
+        await client.query(
+            `UPDATE project_tasks
+             SET description_attachments =
+                     COALESCE(description_attachments, '[]'::jsonb) || $3::jsonb,
+                 updated_at = NOW()
+             WHERE project_id = $1 AND task_id = $2::uuid`,
+            [project.project_id, taskId, JSON.stringify(uploaded)]
+        );
+        await client.query('COMMIT');
+
+        return res.status(201).json({
+            success: true,
+            data: {
+                attachments: uploaded.map(({ data, ...metadata }, index) => ({
+                    ...metadata,
+                    attachment_index: existing.length + index,
+                    attachment_source: 'description'
+                }))
+            }
+        });
+    } catch (error) {
+        if (client) await client.query('ROLLBACK').catch(() => {});
+        console.error('Add project task attachments error:', error);
+        return res.status(500).json({
+            success: false,
+            code: 'PROJECT_TASK_ATTACHMENT_ADD_FAILED',
+            message: 'The task files could not be uploaded.'
+        });
+    } finally {
+        client?.release();
+    }
+};
+
+const deleteProjectTaskAttachmentForUser = async (req, res) => {
+    let client;
+    try {
+        const { projectId, taskId, attachmentId, attachmentSource } = req.params;
+        if (!uuidPattern.test(taskId || '') || !uuidPattern.test(attachmentId || '')) {
+            return res.status(400).json({
+                success: false,
+                code: 'INVALID_ATTACHMENT',
+                message: 'The task file reference is invalid.'
+            });
+        }
+        if (!['description', 'submission'].includes(attachmentSource)) {
+            return res.status(400).json({
+                success: false,
+                code: 'INVALID_ATTACHMENT_SOURCE',
+                message: 'The task file source is invalid.'
+            });
+        }
+
+        const project = await getProjectAndCheckAccess(projectId, req.firebaseUid);
+        if (!project) {
+            return res.status(404).json({
+                success: false,
+                code: 'PROJECT_NOT_FOUND',
+                message: 'Project not found.'
+            });
+        }
+
+        client = await pool.connect();
+        await client.query('BEGIN');
+        const taskResult = await client.query(
+            `SELECT description_attachments, task_submission_attachments
+             FROM project_tasks
+             WHERE project_id = $1 AND task_id = $2::uuid
+             FOR UPDATE`,
+            [project.project_id, taskId]
+        );
+        if (!taskResult.rowCount) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({
+                success: false,
+                code: 'TASK_NOT_FOUND',
+                message: 'Task not found.'
+            });
+        }
+
+        const task = taskResult.rows[0];
+        const column = attachmentSource === 'description'
+            ? 'description_attachments'
+            : 'task_submission_attachments';
+        const attachments = task[column] || [];
+        if (!attachments.some(item => item.id === attachmentId)) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({
+                success: false,
+                code: 'TASK_ATTACHMENT_NOT_FOUND',
+                message: 'The task file no longer exists.'
+            });
+        }
+
+        await client.query(
+            `INSERT INTO project_task_attachment_deletions (
+                 task_id, attachment_source, attachment_id, firebase_uid
+             )
+             VALUES ($1::uuid, $2, $3, $4)
+             ON CONFLICT DO NOTHING`,
+            [taskId, attachmentSource, attachmentId, req.firebaseUid]
+        );
+        const sharingResult = await client.query(
+            `WITH active_members AS (
+                 SELECT creator_firebase_uid AS firebase_uid
+                 FROM projects
+                 WHERE project_id = $1
+                 UNION
+                 SELECT invited_firebase_uid
+                 FROM project_invitations
+                 WHERE project_id = $1
+                   AND status = 'accepted'
+                   AND invited_firebase_uid IS NOT NULL
+             )
+             SELECT COUNT(*)::int AS member_count,
+                    COUNT(deleted.firebase_uid)::int AS deleted_count
+             FROM active_members active_member
+             LEFT JOIN project_task_attachment_deletions deleted
+               ON deleted.task_id = $2::uuid
+              AND deleted.attachment_source = $3
+              AND deleted.attachment_id = $4
+              AND deleted.firebase_uid = active_member.firebase_uid`,
+            [project.project_id, taskId, attachmentSource, attachmentId]
+        );
+        const { member_count: memberCount, deleted_count: deletedCount } =
+            sharingResult.rows[0];
+        const permanentlyDeleted = deletedCount >= memberCount;
+        if (permanentlyDeleted) {
+            const remainingAttachments = attachments.filter(item => item.id !== attachmentId);
+            await client.query(
+                `UPDATE project_tasks
+                 SET ${column} = $3::jsonb, updated_at = NOW()
+                 WHERE project_id = $1 AND task_id = $2::uuid`,
+                [project.project_id, taskId, JSON.stringify(remainingAttachments)]
+            );
+            await client.query(
+                `DELETE FROM project_task_attachment_deletions
+                 WHERE task_id = $1::uuid
+                   AND attachment_source = $2
+                   AND attachment_id = $3`,
+                [taskId, attachmentSource, attachmentId]
+            );
+        }
+        await client.query('COMMIT');
+
+        return res.status(200).json({
+            success: true,
+            data: {
+                deletedForCurrentUser: true,
+                permanentlyDeleted,
+                remainingMembers: Math.max(0, memberCount - deletedCount)
+            }
+        });
+    } catch (error) {
+        if (client) await client.query('ROLLBACK').catch(() => {});
+        console.error('Delete project task attachment for user error:', error);
+        return res.status(500).json({
+            success: false,
+            code: 'PROJECT_TASK_ATTACHMENT_DELETE_FAILED',
+            message: 'The task file could not be removed from your view.'
+        });
+    } finally {
+        client?.release();
     }
 };
 
@@ -973,7 +1302,7 @@ const submitProjectTaskForReview = async (req, res) => {
         const submissionNote = typeof req.body?.submissionNote === 'string'
             ? req.body.submissionNote.trim()
             : '';
-        const { attachments, error: attachmentError } =
+        const { attachments: parsedAttachments, error: attachmentError } =
             normalizeTaskSubmissionAttachments(req.body?.submissionAttachments);
         const { links, error: linksError } =
             normalizeTaskSubmissionLinks(req.body?.submissionLinks);
@@ -984,6 +1313,17 @@ const submitProjectTaskForReview = async (req, res) => {
                 message: attachmentError || linksError
             });
         }
+        const uploaderResult = await query(
+            'SELECT full_name FROM user_profiles WHERE firebase_uid = $1 LIMIT 1',
+            [req.firebaseUid]
+        );
+        const uploadedBy = uploaderResult.rows[0]?.full_name || 'Team member';
+        const attachments = parsedAttachments.map(attachment => ({
+            ...attachment,
+            uploadedBy,
+            uploadedByFirebaseUid: req.firebaseUid,
+            uploadedAt: new Date().toISOString()
+        }));
         if (submissionNote.length > 5000 ||
             (!submissionNote && !attachments.length && !links.length)) {
             return res.status(400).json({
@@ -1048,6 +1388,12 @@ const submitProjectTaskForReview = async (req, res) => {
         }
 
         const submittedAt = new Date().toISOString();
+        await client.query(
+            `DELETE FROM project_task_attachment_deletions
+             WHERE task_id = $1::uuid
+               AND attachment_source = 'submission'`,
+            [taskId]
+        );
         const saved = await client.query(
             `UPDATE project_tasks
              SET task_submission_status = 'Pending Review',
@@ -1102,7 +1448,18 @@ const submitProjectTaskForReview = async (req, res) => {
             success: true,
             message: 'Task submitted for review.',
             ...(notificationWarning ? { notificationWarning } : {}),
-            data: { task: saved.rows[0] }
+            data: {
+                task: {
+                    ...saved.rows[0],
+                    task_submission_attachments: attachments.map(
+                        ({ data, ...metadata }, index) => ({
+                            ...metadata,
+                            attachment_index: index,
+                            attachment_source: 'submission'
+                        })
+                    )
+                }
+            }
         });
     } catch (error) {
         await client?.query('ROLLBACK').catch(rollbackError => {
@@ -1439,7 +1796,11 @@ const createProjectTaskComment = async (req, res) => {
 };
 
 const createProjectTask = async (req, res) => {
-    const normalized = normalizeTaskInput(req.body);
+    const normalized = normalizeTaskInput(
+        req.body,
+        req.firebaseUid,
+        req.firebaseUser?.name || req.firebaseUser?.displayName || req.firebaseEmail
+    );
     if (normalized.error) {
         return res.status(400).json({
             success: false,
@@ -1565,7 +1926,11 @@ const updateProjectTask = async (req, res) => {
             message: 'Task ID is invalid.'
         });
     }
-    const normalized = normalizeTaskInput(req.body);
+    const normalized = normalizeTaskInput(
+        req.body,
+        req.firebaseUid,
+        req.firebaseUser?.name || req.firebaseUser?.displayName || req.firebaseEmail
+    );
     if (normalized.error) {
         return res.status(400).json({
             success: false,
@@ -1622,7 +1987,9 @@ const updateProjectTask = async (req, res) => {
         }
 
         const previousTask = await query(
-            `SELECT due_date, status, title, task_submission_status, assignee_firebase_uid FROM project_tasks
+            `SELECT due_date, status, title, task_submission_status,
+                    assignee_firebase_uid
+             FROM project_tasks
              WHERE project_id = $1 AND task_id = $2::uuid LIMIT 1`,
             [project.project_id, req.params.taskId]
         );
@@ -1711,6 +2078,21 @@ const updateProjectTask = async (req, res) => {
             });
         }
         let notificationWarning = null;
+        try {
+            await query(
+                `DELETE FROM project_task_attachment_deletions
+                 WHERE task_id = $1::uuid
+                   AND attachment_source = 'description'
+                   AND NOT (attachment_id = ANY($2::text[]))`,
+                [
+                    req.params.taskId,
+                    normalized.value.descriptionAttachments.map(attachment => attachment.id)
+                ]
+            );
+        } catch (cleanupError) {
+            console.error('Task was updated, but removed attachment deletion records could not be cleared:', cleanupError);
+            notificationWarning = 'The task was updated, but removed attachment access records could not be cleared.';
+        }
         const previousAssigneeUid = previousTask.rows[0].assignee_firebase_uid;
         if (
             normalized.value.assigneeProvided &&
@@ -1727,7 +2109,9 @@ const updateProjectTask = async (req, res) => {
                 });
             } catch (notificationError) {
                 console.error('Task was updated, but its assignee could not be notified:', notificationError);
-                notificationWarning = 'The task was updated, but its assignee could not be notified.';
+                notificationWarning = notificationWarning
+                    ? `${notificationWarning} The assignee could not be notified.`
+                    : 'The task was updated, but its assignee could not be notified.';
             }
         }
         const previousDueDate = previousTask.rows[0].due_date
@@ -2252,8 +2636,10 @@ const deleteProjectTask = async (req, res) => {
 };
 
 module.exports = {
+    addProjectTaskAttachments,
     createProjectTask,
     createProjectTaskComment,
+    deleteProjectTaskAttachmentForUser,
     deleteProjectTask,
     getProjectTaskDependencies,
     getProjectTaskComments,
