@@ -14,7 +14,10 @@
   flex-direction: column;
   overflow: hidden;
   background: #ffffff;
-  box-shadow: -16px 0 40px rgba(15, 23, 42, 0.18);
+  box-shadow:
+    -2px 0 6px rgba(15, 23, 42, 0.025),
+    -10px 0 24px rgba(15, 23, 42, 0.04),
+    -26px 0 56px rgba(15, 23, 42, 0.065);
   animation: slide-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
@@ -26,7 +29,7 @@
   gap: 16px;
   padding: 15px 20px;
   border-bottom: 1px solid #e2e8f0;
-  background: #ffffff;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.1), #ffffff 68%);
 }
 
 .title-wrap {

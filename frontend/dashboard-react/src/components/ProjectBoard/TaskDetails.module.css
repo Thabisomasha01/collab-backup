@@ -500,6 +500,32 @@
   margin-top: 10px;
 }
 
+.task-viewer-aside :global(.task-media-picker) {
+  gap: 0;
+}
+
+.task-viewer-aside :global(.task-media-action) {
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.task-viewer-aside :global(.task-media-action + .task-media-action)::before {
+  content: '|';
+  margin-right: 8px;
+  color: var(--ink-400);
+  font-weight: 400;
+}
+
+.task-viewer-aside :global(.task-media-action:hover:not(:disabled)) {
+  border: 0;
+  background: transparent;
+}
+
 .aside-submission-content .aside-description {
   margin-top: 0;
   white-space: pre-wrap;

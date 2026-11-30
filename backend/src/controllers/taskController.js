@@ -1000,6 +1000,7 @@ const submitProjectTaskForReview = async (req, res) => {
         const taskResult = await client.query(
             `SELECT task.task_id, task.title, task.status,
                     task.task_submission_status,
+                    task.assignee_firebase_uid,
                     project.name AS project_name,
                     project.creator_firebase_uid AS project_creator_firebase_uid,
                     project.creator_initials
@@ -1019,15 +1020,12 @@ const submitProjectTaskForReview = async (req, res) => {
         }
 
         const task = taskResult.rows[0];
-        if (
-            project.creator_firebase_uid !== req.firebaseUid &&
-            !projectSprintMemberUids(project).includes(req.firebaseUid)
-        ) {
+        if (task.assignee_firebase_uid !== req.firebaseUid) {
             await client.query('ROLLBACK');
             return res.status(403).json({
                 success: false,
                 code: 'TASK_SUBMISSION_FORBIDDEN',
-                message: 'Only the project owner or a project sprint member can submit this task for review.'
+                message: 'Only the user assigned to this task can submit it for review.'
             });
         }
         if (task.status !== 'In progress') {

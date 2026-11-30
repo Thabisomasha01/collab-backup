@@ -907,22 +907,18 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     const completedSubtasks = subtasks.filter((subtask) => subtask.done).length;
     const submissionStatus = task.taskSubmissionStatus || 'Not submitted';
     const currentUid = currentUserUid?.trim().toLowerCase();
-    const isCurrentUserTaskMember = Boolean(
-      currentUid &&
-        task.sprintMembers?.some((member) =>
-          [
-            member.firebaseUid,
-            member.firebase_uid,
-            member.uid,
-            member.userId
-          ].some((uid) => String(uid || '').trim().toLowerCase() === currentUid)
-        )
-    );
+    const assignedUid = String(
+      task.assigneeFirebaseUid || task.assignee_firebase_uid || ''
+    )
+      .trim()
+      .toLowerCase();
+    const isCurrentUserAssigned = Boolean(currentUid && assignedUid === currentUid);
+    const isSubmittableStatus = !['Pending Review', 'Completed'].includes(submissionStatus);
     const canSubmitTask = Boolean(
       onSubmitTask &&
         (task.taskId || task.task_id) &&
-        (isProjectOwner || isCurrentUserTaskMember) &&
-        !['Pending Review', 'Completed'].includes(submissionStatus)
+        isCurrentUserAssigned &&
+        isSubmittableStatus
     );
     const savedSubmissionAttachments = task.taskSubmissionAttachments || [];
 
@@ -1212,6 +1208,13 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                 Move the task to In Progress before submitting it for review.
               </p>
             )}
+            {onSubmitTask &&
+              !isCurrentUserAssigned &&
+              isSubmittableStatus && (
+                <p className={styles['aside-muted']}>
+                  Only the user assigned to this task can submit it for review.
+                </p>
+              )}
 
             {isProjectOwner &&
               submissionStatus === 'Pending Review' &&
