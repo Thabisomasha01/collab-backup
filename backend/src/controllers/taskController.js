@@ -1372,32 +1372,40 @@ const createProjectTaskComment = async (req, res) => {
             'Project member';
         const result = await query(
             `
-                INSERT INTO project_task_comments (
-                    task_id,
-                    author_firebase_uid,
-                    author_name,
-                    author_email,
-                    body,
-                    attachments
+                WITH inserted_comment AS (
+                    INSERT INTO project_task_comments (
+                        task_id,
+                        author_firebase_uid,
+                        author_name,
+                        author_email,
+                        body,
+                        attachments
+                    )
+                    SELECT
+                        task_id,
+                        $3,
+                        $4,
+                        $5,
+                        $6,
+                        $7::jsonb
+                    FROM project_tasks
+                    WHERE project_id = $1
+                      AND task_id = $2::uuid
+                    RETURNING
+                        comment_id,
+                        author_firebase_uid,
+                        author_name,
+                        author_email,
+                        body,
+                        attachments,
+                        created_at
                 )
                 SELECT
-                    task_id,
-                    $3,
-                    $4,
-                    $5,
-                    $6,
-                    $7::jsonb
-                FROM project_tasks
-                WHERE project_id = $1
-                  AND task_id = $2::uuid
-                RETURNING
-                    comment_id,
-                    author_firebase_uid,
-                    author_name,
-                    author_email,
-                    body,
-                    attachments,
-                    created_at
+                    inserted_comment.*,
+                    COALESCE(author_profile.profile_image, '') AS author_profile_image
+                FROM inserted_comment
+                LEFT JOIN user_profiles author_profile
+                  ON author_profile.firebase_uid = inserted_comment.author_firebase_uid
             `,
             [
                 project.project_id,

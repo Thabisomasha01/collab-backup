@@ -6,7 +6,12 @@ import {
   useDashboard
 } from '../../context/DashboardContext';
 import { api } from '../../services/api';
-import type { MediaAttachment, Project, ProjectMember, TaskItem } from '../../types/dashboard';
+import type {
+  MediaAttachment,
+  Project,
+  ProjectMember,
+  TaskItem
+} from '../../types/dashboard';
 import type {
   BoardCardItem,
   BoardColumnStatus,
@@ -71,6 +76,16 @@ function toBoardStatus(status?: string): BoardColumnStatus {
   if (normalized === 'done') return 'Done';
   if (normalized === 'launched') return 'Launched';
   return 'Pending';
+}
+
+function toBoardTaskStatus(task: TaskItem): BoardColumnStatus {
+  const submissionStatus = String(
+    task.taskSubmissionStatus || task.submission_status || ''
+  )
+    .trim()
+    .toLowerCase();
+  if (submissionStatus === 'pending review') return 'Pending';
+  return toBoardStatus(task.status);
 }
 
 function toTaskStatus(status: BoardColumnStatus): TaskItem['status'] {
@@ -476,7 +491,7 @@ export const ProjectBoard: React.FC = () => {
       return {
         id: String(item.taskId || item.id),
         title: item.title,
-        status: toBoardStatus(item.status),
+        status: toBoardTaskStatus(item),
         assignees: item.assignees || [],
         assignedUserUids: item.assigneeFirebaseUid
           ? [item.assigneeFirebaseUid]
@@ -721,6 +736,10 @@ export const ProjectBoard: React.FC = () => {
     [showDashboardToast]
   );
 
+  const isSelectedTaskProjectOwner =
+    selectedTaskProject?.creatorFirebaseUid ===
+    (firebaseUser?.uid || currentUser.firebaseUid || currentUser.uid);
+
   const taskDrawer = project && selectedTaskViewId !== null ? (
     <div
       className={drawerStyles.overlay}
@@ -764,10 +783,7 @@ export const ProjectBoard: React.FC = () => {
             error={taskError}
             onRetry={() => setRetryCounter((n) => n + 1)}
             asideMode
-            isProjectOwner={
-              selectedTaskProject?.creatorFirebaseUid ===
-              (firebaseUser?.uid || currentUser.firebaseUid || currentUser.uid)
-            }
+            isProjectOwner={isSelectedTaskProjectOwner}
             currentUserUid={
               firebaseUser?.uid || currentUser.firebaseUid || currentUser.uid
             }
@@ -778,14 +794,18 @@ export const ProjectBoard: React.FC = () => {
               if (activeViewerTask) openTaskDetails(activeViewerTask.id);
             }}
             onMoveBoardCard={handleMoveBoardCard}
-            onAddTask={() => {
-              setActiveModal({
-                type: 'createTask',
-                projectId: selectedTaskProject?.projectId || project.projectId
-              });
-            }}
+            onAddTask={
+              isSelectedTaskProjectOwner
+                ? () => {
+                    setActiveModal({
+                      type: 'createTask',
+                      projectId: selectedTaskProject?.projectId || project.projectId
+                    });
+                  }
+                : undefined
+            }
             onAssignTeamMember={
-              isCurrentUserProjectCreator
+              isSelectedTaskProjectOwner
                 ? () => {
                     const sprintId = activeViewerTask?.sprintId || activeViewerTask?.sprint_id;
                     if (!selectedTaskProject?.projectId || !sprintId) {
@@ -802,7 +822,9 @@ export const ProjectBoard: React.FC = () => {
             }
             onAddComment={handleAddComment}
             onToggleSubtask={handleToggleSubtask}
-            onUploadAttachment={handleUploadAttachment}
+            onUploadAttachment={
+              isSelectedTaskProjectOwner ? handleUploadAttachment : undefined
+            }
           />
         </div>
       </aside>
@@ -848,7 +870,7 @@ export const ProjectBoard: React.FC = () => {
       boardItems: sprintTasks.map((task) => ({
         id: String(task.id),
         title: task.title,
-        status: toBoardStatus(task.status),
+        status: toBoardTaskStatus(task),
         assignees: task.assignees || task.sprintMembers || [],
         assignedUserUids: task.assigneeFirebaseUid
           ? [task.assigneeFirebaseUid]
@@ -878,7 +900,7 @@ export const ProjectBoard: React.FC = () => {
           loading={sprintTasksLoading}
           error={sprintTasksError}
           onRetry={() => setSprintTasksRetryCount((count) => count + 1)}
-          isProjectOwner={true}
+          isProjectOwner={isCurrentUserProjectCreator}
           onOpenAnalysis={() => openTaskDetails(sprintTask.id)}
           onOpenBoardTask={(taskId) => openFullTaskView(taskId, project.name, true)}
           onMoveBoardCard={handleMoveBoardCard}
@@ -886,13 +908,17 @@ export const ProjectBoard: React.FC = () => {
             firebaseUser?.uid || currentUser.firebaseUid || currentUser.uid
           }
           currentUserEmail={firebaseUser?.email || currentUser.email}
-          onAddTask={() => {
-            setActiveModal({
-              type: 'createTask',
-              projectId: project.projectId,
-              sprintId: String(sprintId)
-            });
-          }}
+          onAddTask={
+            isCurrentUserProjectCreator
+              ? () => {
+                  setActiveModal({
+                    type: 'createTask',
+                    projectId: project.projectId,
+                    sprintId: String(sprintId)
+                  });
+                }
+              : undefined
+          }
           onAssignTeamMember={
             isCurrentUserProjectCreator
               ? () => {

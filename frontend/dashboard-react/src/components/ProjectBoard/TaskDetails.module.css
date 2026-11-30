@@ -215,20 +215,43 @@
 
 .aside-attachments {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  overflow: hidden;
   margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
 }
 
-.aside-attachment {
+.aside-attachment-table-head,
+.aside-attachment-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 54px 58px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.aside-attachment-table-head {
+  color: var(--ink-500);
+  background: var(--surface-soft);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.aside-attachment-row {
+  min-height: 48px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-600);
+  font-size: 10px;
+}
+
+.aside-attachment-file {
   display: flex;
   min-width: 0;
   align-items: center;
   gap: 8px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #ffffff;
 }
 
 .aside-attachment-icon {
@@ -238,8 +261,7 @@
   flex: 0 0 auto;
   place-items: center;
   border-radius: 5px;
-  color: var(--red-700);
-  background: var(--red-100);
+  background: var(--surface-soft);
 }
 
 .aside-attachment-icon svg {
@@ -247,29 +269,36 @@
   height: 21px;
 }
 
-.aside-attachment-info {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 3px;
+.aside-attachment-extension {
+  color: var(--ink-700);
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
-.aside-attachment-info strong,
-.aside-attachment-info small {
+.aside-attachment-file > strong {
   overflow: hidden;
+  color: var(--ink-700);
+  font-size: 10px;
+  font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.aside-attachment-info strong {
-  color: var(--ink-700);
-  font-size: 10px;
-  font-weight: 650;
-}
-
-.aside-attachment-info small {
+.aside-attachment-size {
   color: var(--ink-500);
   font-size: 9px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.aside-attachment-link {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--blue-700);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .aside-section > .aside-muted {
@@ -372,11 +401,33 @@
   content: '';
 }
 
-.aside-subtasks,
-.aside-comments {
+.aside-subtasks {
   display: flex;
   flex-direction: column;
   gap: 7px;
+}
+
+.aside-submission-conversation {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8f9fb;
+}
+
+.aside-comments {
+  display: flex;
+  max-height: 300px;
+  flex-direction: column;
+  gap: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8f9fb;
 }
 
 .aside-subtask {
@@ -421,33 +472,85 @@
   white-space: nowrap;
 }
 
-.aside-comment {
-  padding: 9px 10px;
-  border: 1px solid #edf0f4;
-  border-radius: 8px;
-  background: #ffffff;
+.aside-submission-message {
+  display: flex;
+  align-items: flex-end;
+  gap: 7px;
 }
 
-.aside-comment strong {
-  color: var(--ink-900);
-  font-size: 10px;
+.aside-submission-message.is-own-message {
+  justify-content: flex-end;
 }
 
-.aside-comment p {
-  margin: 5px 0;
+.aside-person-avatar {
+  margin-bottom: 2px;
+}
+
+.aside-submission-message-content {
+  display: grid;
+  min-width: 0;
+  max-width: min(85%, 420px);
+  gap: 4px;
+}
+
+.aside-message-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 0 3px;
+}
+
+.aside-submission-message.is-own-message .aside-message-meta {
+  justify-content: flex-end;
+}
+
+.aside-message-meta strong {
+  overflow: hidden;
   color: var(--ink-700);
-  font-size: 11px;
+  font-size: 9px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aside-message-meta small {
+  flex: 0 0 auto;
+  color: var(--ink-400);
+  font-size: 8px;
+}
+
+.aside-submission-bubble {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #e8ebf0;
+  border-radius: 12px 12px 12px 3px;
+  color: var(--ink-700);
+  background: #f4f6f8;
+  font-size: 10px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-.aside-comment small {
-  color: var(--ink-500);
-  font-size: 9px;
+.aside-submission-message.is-own-message .aside-submission-bubble {
+  border-color: #b9e3fb;
+  border-radius: 12px 12px 3px 12px;
+  color: #174b6a;
+  background: #dff2ff;
+}
+
+.aside-submission-bubble p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.aside-submission-bubble p + * {
+  margin-top: 7px;
 }
 
 .aside-comment-form {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-top: 10px;
 }
@@ -463,7 +566,7 @@
 }
 
 .aside-comment-form > button {
-  justify-self: end;
+  flex: 0 0 auto;
   min-height: 30px;
   padding: 0 11px;
   border: 0;
@@ -472,6 +575,14 @@
   background: var(--blue-600);
   font-size: 10px;
   font-weight: 650;
+}
+
+.aside-comment-form > :global(.task-media-editor) {
+  flex-basis: 100%;
+}
+
+.aside-comment-form > .aside-form-error {
+  flex-basis: 100%;
 }
 
 .aside-comment-form > button:disabled,
@@ -500,6 +611,19 @@
   margin-top: 10px;
 }
 
+.aside-review-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 9px;
+}
+
+.aside-submission-timeline {
+  margin: 0 0 0 37px;
+  color: var(--ink-500);
+  font-size: 9px;
+  font-style: italic;
+}
+
 .task-viewer-aside :global(.task-media-picker) {
   gap: 0;
 }
@@ -524,64 +648,6 @@
 .task-viewer-aside :global(.task-media-action:hover:not(:disabled)) {
   border: 0;
   background: transparent;
-}
-
-.aside-submission-content .aside-description {
-  margin-top: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.aside-submission-links {
-  display: grid;
-  gap: 5px;
-  margin: 0;
-  padding-left: 18px;
-  font-size: 10px;
-  overflow-wrap: anywhere;
-}
-
-.aside-submission-links a {
-  color: var(--blue-700);
-}
-
-.aside-submission-files {
-  display: grid;
-  gap: 8px;
-}
-
-.aside-submission-file {
-  display: grid;
-  gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  color: var(--ink-700);
-  font-size: 10px;
-  overflow-wrap: anywhere;
-}
-
-.aside-submission-file > button {
-  justify-self: start;
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: var(--blue-700);
-  background: #ffffff;
-  font-size: 10px;
-}
-
-.aside-review-feedback {
-  padding: 9px;
-  border-radius: 8px;
-  color: var(--ink-700);
-  background: var(--surface-soft);
-  font-size: 10px;
-}
-
-.aside-review-feedback p {
-  margin: 5px 0 0;
-  white-space: pre-wrap;
 }
 
 .aside-submission-form textarea,

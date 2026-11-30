@@ -9,6 +9,7 @@ import {
   FileText,
   Flag,
   Kanban,
+  Link2,
   List as ListIcon,
   MoreHorizontal,
   Plus,
@@ -32,7 +33,7 @@ import type {
 import type { MediaAttachment } from '../../types/dashboard';
 import { PersonAvatar } from './PersonAvatar';
 import { TaskMediaEditor, TaskMediaPlayers } from '../TaskMediaEditor';
-import { api } from '../../services/api';
+import { FileTypeIcon, formatFileSize } from '../../utils/fileIcons';
 import styles from './TaskDetails.module.css';
 
 type TaskViewerTab = 'overview' | 'list' | 'board' | 'calendar' | 'files';
@@ -169,12 +170,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
   const [reviewComment, setReviewComment] = useState<string>('');
   const [reviewError, setReviewError] = useState<string>('');
   const [reviewBusy, setReviewBusy] = useState<boolean>(false);
-  const [loadedSubmissionAttachments, setLoadedSubmissionAttachments] = useState<
-    Record<number, MediaAttachment>
-  >({});
-  const [loadingSubmissionAttachment, setLoadingSubmissionAttachment] = useState<number | null>(
-    null
-  );
   const [shareCopied, setShareCopied] = useState<boolean>(false);
   const [, setEditingTitle] = useState<boolean>(false);
 
@@ -195,6 +190,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const commentsListRef = useRef<HTMLDivElement | null>(null);
   const taskViewerClassName = `${styles['task-viewer-shell']} ${
     asideMode ? styles['task-viewer-aside'] : ''
   }`;
@@ -208,6 +204,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     setAssigneeFilter('all');
     setPriorityFilter('all');
     setStatusFilter('all');
+    setActiveAsideTab('subtasks');
   }, [task?.id]);
 
   useEffect(() => {
@@ -217,7 +214,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     setSubmissionError('');
     setReviewComment('');
     setReviewError('');
-    setLoadedSubmissionAttachments({});
   }, [task?.id]);
 
   useEffect(() => {
@@ -272,8 +268,44 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     };
   }, [task?.owner, project]);
 
+  const submissionAuthor: ProjectMember = useMemo(() => {
+    const assignedUid = String(task?.assigneeFirebaseUid || '');
+    const submittedUid = String(task?.taskSubmittedByFirebaseUid || assignedUid);
+    const assignee = assignees.find((person) => {
+      const uid = String(person.firebaseUid || person.firebase_uid || person.uid || '');
+      return uid && uid === (submittedUid || assignedUid);
+    });
+    const name = task?.assigneeName || assignee?.name || 'Assigned teammate';
+    return {
+      ...assignee,
+      firebaseUid: submittedUid || assignedUid || undefined,
+      name,
+      initials: assignee?.initials,
+      profileImage:
+        task?.assigneeProfileImage ||
+        assignee?.profileImage ||
+        assignee?.profile_image ||
+        assignee?.photoURL ||
+        ''
+    };
+  }, [task, assignees]);
+
   const subtasks: TaskSubtask[] = Array.isArray(task?.subtasks) ? task.subtasks : [];
   const comments: TaskComment[] = propComments || task?.commentsList || [];
+  const asideTabs: Array<{ id: TaskAsideTab; label: string }> = [
+    { id: 'subtasks', label: 'Subtasks' },
+    { id: 'comments', label: 'Comments' },
+    { id: 'activities', label: 'Activities' }
+  ];
+  const submissionLinks = Array.isArray(task?.taskSubmissionLinks)
+    ? task.taskSubmissionLinks.filter((link) => typeof link === 'string' && link.trim())
+    : [];
+
+  useEffect(() => {
+    if (activeAsideTab === 'comments' && commentsListRef.current) {
+      commentsListRef.current.scrollTop = commentsListRef.current.scrollHeight;
+    }
+  }, [activeAsideTab, comments.length, task?.id]);
 
   const attachments: TaskAttachment[] = useMemo(() => {
     const fromTask = [
@@ -529,7 +561,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
       const saved = await onSubmitTask(task.id, note, links, submissionAttachments);
       if (saved) {
         setSubmissionAttachments([]);
-        setLoadedSubmissionAttachments({});
         setSubmissionError('');
       } else {
         setSubmissionError('The task submission could not be saved. Please try again.');
@@ -557,41 +588,12 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     }
   };
 
-  const handleLoadSubmissionAttachment = async (
-    attachment: MediaAttachment,
-    fallbackIndex: number
-  ) => {
-    if (!task?.projectId || !onSubmitTask) return;
-    const attachmentIndex = Number(
-      attachment.attachment_index ?? attachment.attachmentIndex ?? fallbackIndex
-    );
-    if (!Number.isInteger(attachmentIndex) || attachmentIndex < 0) return;
-    setLoadingSubmissionAttachment(attachmentIndex);
-    setSubmissionError('');
-    try {
-      const response = await api.get(
-        `/projects/${encodeURIComponent(task.projectId)}/tasks/${encodeURIComponent(String(task.taskId || task.task_id || task.id))}/submission-attachments/${attachmentIndex}`
-      );
-      const loaded = response?.data?.attachment;
-      if (!loaded || typeof loaded.data !== 'string') {
-        throw new Error('The task attachment could not be loaded.');
-      }
-      setLoadedSubmissionAttachments((previous) => ({
-        ...previous,
-        [attachmentIndex]: loaded
-      }));
-    } catch (error) {
-      setSubmissionError(
-        error instanceof Error ? error.message : 'The task attachment could not be loaded.'
-      );
-    } finally {
-      setLoadingSubmissionAttachment(null);
-    }
-  };
-
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
-    if (!task || !files || files.length === 0) return;
+    if (!isProjectOwner || !task || !files || files.length === 0) {
+      event.target.value = '';
+      return;
+    }
     const mapped: TaskAttachment[] = Array.from(files).map((file, idx) => {
       const kb = file.size / 1024;
       const size = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(kb))} KB`;
@@ -920,8 +922,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
         isCurrentUserAssigned &&
         isSubmittableStatus
     );
-    const savedSubmissionAttachments = task.taskSubmissionAttachments || [];
-
     return (
       <div className={`${taskViewerClassName} ${styles['task-aside']}`}>
         <input
@@ -951,7 +951,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                 Status
               </dt>
               <dd>
-                {task.status || 'To do'}
+                {submissionStatus === 'Pending Review' ? 'Pending' : task.status || 'To do'}
               </dd>
             </div>
             <div className={styles['aside-metadata-item']}>
@@ -1054,33 +1054,101 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                   d="M18 6h-6a2 2 0 0 0-2-2H6C4.346 4 3 5.346 3 7v10c0 1.654 1.346 3 3 3h12c1.654 0 3-1.346 3-3V9c0-1.654-1.346-3-3-3M6 6h4a2 2 0 0 0 2 2h6a1 1 0 0 1 1 1H5V7a1 1 0 0 1 1-1m12 12H6a1 1 0 0 1-1-1v-7h14v7a1 1 0 0 1-1 1"
                 />
               </svg>
-              Attachments ({attachments.length})
+              Attachments ({attachments.length + submissionLinks.length})
             </h3>
-            <button
-              type="button"
-              className={styles['aside-upload-button']}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Plus size={13} />
-              Attach
-            </button>
+            {isProjectOwner && (
+              <button
+                type="button"
+                className={styles['aside-upload-button']}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Plus size={13} />
+                Attach
+              </button>
+            )}
           </div>
-          {attachments.length > 0 ? (
-            <div className={styles['aside-attachments']}>
-              {attachments.map((file, index) => (
-                <div
-                  key={file.id || `${file.name || 'attachment'}-${index}`}
-                  className={styles['aside-attachment']}
-                >
-                  <span className={styles['aside-attachment-icon']} aria-hidden="true">
-                    <FileText size={16} />
-                  </span>
-                  <span className={styles['aside-attachment-info']}>
-                    <strong>{file.name || 'Attachment'}</strong>
-                    <small>{file.size || file.kind || 'File'}</small>
-                  </span>
-                </div>
-              ))}
+          {attachments.length > 0 || submissionLinks.length > 0 ? (
+            <div
+              className={styles['aside-attachments']}
+              role="table"
+              aria-label="Task attachments and links"
+            >
+              <div className={styles['aside-attachment-table-head']} role="row">
+                <span role="columnheader">File or link</span>
+                <span role="columnheader">Type</span>
+                <span role="columnheader">Size</span>
+              </div>
+              {attachments.map((file, index) => {
+                const fileName = String(
+                  file.fileName || file.file_name || file.filename || file.name || 'Attachment'
+                );
+                const mimeType = String(
+                  file.mediaType || file.mimeType || file.mime_type || file.type || ''
+                );
+                const extension = fileName.match(/\.([^.]+)$/)?.[1]?.toUpperCase() || '';
+                const numericSize =
+                  typeof file.size === 'number'
+                    ? file.size
+                    : typeof file.size === 'string' && /^\d+$/.test(file.size)
+                      ? Number(file.size)
+                      : undefined;
+                const displaySize =
+                  numericSize !== undefined
+                    ? formatFileSize(numericSize)
+                    : String(file.size || '—');
+
+                return (
+                  <div
+                    key={file.id || `${fileName}-${index}`}
+                    className={styles['aside-attachment-row']}
+                    role="row"
+                  >
+                    <span className={styles['aside-attachment-file']} role="cell">
+                      <span className={styles['aside-attachment-icon']} aria-hidden="true">
+                        <FileTypeIcon fileName={fileName} mimeType={mimeType} size={21} />
+                      </span>
+                      <strong title={fileName}>{fileName}</strong>
+                    </span>
+                    <span className={styles['aside-attachment-extension']} role="cell">
+                      {extension ? `.${extension}` : '—'}
+                    </span>
+                    <span className={styles['aside-attachment-size']} role="cell">
+                      {displaySize}
+                    </span>
+                  </div>
+                );
+              })}
+              {submissionLinks.map((rawLink, index) => {
+                const link = rawLink.trim();
+                return (
+                  <div
+                    key={`submission-link-${index}-${link}`}
+                    className={styles['aside-attachment-row']}
+                    role="row"
+                  >
+                    <span className={styles['aside-attachment-file']} role="cell">
+                      <span className={styles['aside-attachment-icon']} aria-hidden="true">
+                        <Link2 size={17} />
+                      </span>
+                      <a
+                        className={styles['aside-attachment-link']}
+                        href={link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={link}
+                      >
+                        {link}
+                      </a>
+                    </span>
+                    <span className={styles['aside-attachment-extension']} role="cell">
+                      Link
+                    </span>
+                    <span className={styles['aside-attachment-size']} role="cell">
+                      —
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <p className={styles['aside-muted']}>No attachments yet.</p>
@@ -1098,65 +1166,94 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
             </h3>
             {submissionStatus !== 'Not submitted' && (
               <div className={styles['aside-submission-content']}>
-                {task.taskSubmittedAt && (
-                  <small className={styles['aside-muted']}>
-                    Submitted {formatActivityTime(task.taskSubmittedAt)}
-                  </small>
-                )}
-                {task.taskSubmissionNote && (
-                  <p className={styles['aside-description']}>{task.taskSubmissionNote}</p>
-                )}
-                {task.taskSubmissionLinks && task.taskSubmissionLinks.length > 0 && (
-                  <ul className={styles['aside-submission-links']}>
-                    {task.taskSubmissionLinks.map((link, index) => (
-                      <li key={`${link}-${index}`}>
-                        <a href={link} target="_blank" rel="noopener noreferrer">
-                          {link}
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {savedSubmissionAttachments.length > 0 && (
-                  <div className={styles['aside-submission-files']}>
-                    {savedSubmissionAttachments.map((attachment, index) => {
-                      const attachmentIndex = Number(
-                        attachment.attachment_index ?? attachment.attachmentIndex ?? index
-                      );
-                      const loaded = loadedSubmissionAttachments[attachmentIndex];
-                      return (
-                        <div
-                          key={attachment.id || attachment.fileName || attachment.name || index}
-                          className={styles['aside-submission-file']}
-                        >
-                          <span>{attachment.fileName || attachment.name || 'Submitted file'}</span>
-                          {!loaded && (
-                            <button
-                              type="button"
-                              disabled={loadingSubmissionAttachment === attachmentIndex}
-                              onClick={() =>
-                                void handleLoadSubmissionAttachment(attachment, index)
-                              }
-                            >
-                              {loadingSubmissionAttachment === attachmentIndex
-                                ? 'Loading…'
-                                : 'Open'}
-                            </button>
-                          )}
-                          {loaded && (
-                            <TaskMediaPlayers attachments={[loaded]} />
-                          )}
+                <div className={styles['aside-submission-conversation']}>
+                  <article
+                    className={`${styles['aside-submission-message']} ${
+                      currentUserUid && submissionAuthor.firebaseUid === currentUserUid
+                        ? styles['is-own-message']
+                        : ''
+                    }`}
+                  >
+                    {!(currentUserUid && submissionAuthor.firebaseUid === currentUserUid) && (
+                      <PersonAvatar
+                        className={styles['aside-person-avatar']}
+                        size={30}
+                        person={submissionAuthor}
+                      />
+                    )}
+                    <div className={styles['aside-submission-message-content']}>
+                      <div className={styles['aside-message-meta']}>
+                        <strong>{submissionAuthor.name}</strong>
+                        <small>
+                          {task.taskSubmittedAt
+                            ? `Submitted ${formatActivityTime(task.taskSubmittedAt)}`
+                            : 'Submitted for review'}
+                        </small>
+                      </div>
+                      <div className={styles['aside-submission-bubble']}>
+                        <p>
+                          {task.taskSubmissionNote ||
+                            (submissionStatus === 'Pending Review'
+                              ? 'Submitted for review.'
+                              : 'Task submission')}
+                        </p>
+                      </div>
+                    </div>
+                    {currentUserUid && submissionAuthor.firebaseUid === currentUserUid && (
+                      <PersonAvatar
+                        className={styles['aside-person-avatar']}
+                        size={30}
+                        person={submissionAuthor}
+                      />
+                    )}
+                  </article>
+                  {task.taskReviewComment && (
+                    <article
+                      className={`${styles['aside-submission-message']} ${
+                        currentUserUid && task.taskReviewedByFirebaseUid === currentUserUid
+                          ? styles['is-own-message']
+                          : ''
+                      }`}
+                    >
+                      {!(currentUserUid && task.taskReviewedByFirebaseUid === currentUserUid) && (
+                        <PersonAvatar
+                          className={styles['aside-person-avatar']}
+                          size={30}
+                          person={ownerPerson}
+                        />
+                      )}
+                      <div className={styles['aside-submission-message-content']}>
+                        <div className={styles['aside-message-meta']}>
+                          <strong>{ownerPerson.name || 'Project Owner'}</strong>
+                          <small>
+                            {task.taskReviewedAt
+                              ? formatActivityTime(task.taskReviewedAt)
+                              : 'Review feedback'}
+                          </small>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-                {task.taskReviewComment && (
-                  <div className={styles['aside-review-feedback']}>
-                    <strong>Review feedback</strong>
-                    <p>{task.taskReviewComment}</p>
-                  </div>
-                )}
+                        <div className={styles['aside-submission-bubble']}>
+                          <strong className={styles['aside-review-label']}>
+                            Review feedback
+                          </strong>
+                          <p>{task.taskReviewComment}</p>
+                        </div>
+                      </div>
+                      {currentUserUid &&
+                        task.taskReviewedByFirebaseUid === currentUserUid && (
+                          <PersonAvatar
+                            className={styles['aside-person-avatar']}
+                            size={30}
+                            person={ownerPerson}
+                          />
+                        )}
+                    </article>
+                  )}
+                  {submissionStatus === 'Pending Review' && (
+                    <p className={styles['aside-submission-timeline']}>
+                      Waiting for the project owner to review this submission.
+                    </p>
+                  )}
+                </div>
               </div>
             )}
             {submissionError && (
@@ -1259,11 +1356,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
         <div className={styles['aside-tabs-wrap']}>
           <div className={styles['aside-tabs']} role="tablist" aria-label="Task details">
-            {([
-              ['subtasks', 'Subtasks'],
-              ['comments', 'Comments'],
-              ['activities', 'Activities']
-            ] as const).map(([tab, label]) => (
+            {asideTabs.map(({ id: tab, label }) => (
               <button
                 key={tab}
                 type="button"
@@ -1342,20 +1435,56 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
           {activeAsideTab === 'comments' && (
             <section className={styles['aside-tab-panel']} role="tabpanel">
               {comments.length > 0 ? (
-                <div className={styles['aside-comments']}>
-                  {comments.map((comment, index) => (
-                    <article
-                      key={comment.id || index}
-                      className={styles['aside-comment']}
-                    >
-                      <strong>{comment.authorName || comment.author || 'Teammate'}</strong>
-                      <p>{comment.text || comment.body || ''}</p>
-                      {comment.attachments && (
-                        <TaskMediaPlayers attachments={comment.attachments} />
-                      )}
-                      <small>{formatActivityTime(comment.createdAt || comment.created_at)}</small>
-                    </article>
-                  ))}
+                <div ref={commentsListRef} className={styles['aside-comments']}>
+                  {comments.map((comment, index) => {
+                    const authorName = comment.authorName || comment.author || 'Teammate';
+                    const authorProfileImage =
+                      comment.authorProfileImage ||
+                      comment.author_profile_image ||
+                      comment.profileImage ||
+                      '';
+                    const isOwnMessage =
+                      Boolean(currentUserUid) && comment.authorUid === currentUserUid;
+                    return (
+                      <article
+                        key={comment.id || index}
+                        className={`${styles['aside-submission-message']} ${
+                          isOwnMessage ? styles['is-own-message'] : ''
+                        }`}
+                      >
+                        {!isOwnMessage && (
+                          <PersonAvatar
+                            className={styles['aside-person-avatar']}
+                            size={28}
+                            person={{ name: authorName, profileImage: authorProfileImage }}
+                          />
+                        )}
+                        <div className={styles['aside-submission-message-content']}>
+                          <div className={styles['aside-message-meta']}>
+                            <strong>{authorName}</strong>
+                            <small>
+                              {formatActivityTime(comment.createdAt || comment.created_at)}
+                            </small>
+                          </div>
+                          <div className={styles['aside-submission-bubble']}>
+                            {(comment.text || comment.body) && (
+                              <p>{comment.text || comment.body}</p>
+                            )}
+                            {comment.attachments && comment.attachments.length > 0 && (
+                              <TaskMediaPlayers attachments={comment.attachments} />
+                            )}
+                          </div>
+                        </div>
+                        {isOwnMessage && (
+                          <PersonAvatar
+                            className={styles['aside-person-avatar']}
+                            size={28}
+                            person={{ name: authorName, profileImage: authorProfileImage }}
+                          />
+                        )}
+                      </article>
+                    );
+                  })}
                 </div>
               ) : (
                 <p className={styles['aside-muted']}>No comments yet.</p>
@@ -1557,7 +1686,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                 Add Sticky Note
               </button>
 
-              {activeTab === 'files' && (
+              {activeTab === 'files' && isProjectOwner && (
                 <button
                   type="button"
                   className={`${styles['header-outline-btn']} ${styles['upload-file-header-btn']}`}
@@ -1600,53 +1729,55 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
           </div>
 
           {/* 3 Quick Action Cards Row (Overview tab) */}
-          {activeTab === 'overview' && (
+          {activeTab === 'overview' && isProjectOwner && (
             <div className={styles['quick-actions-grid']}>
-              <button
-                type="button"
-                className={styles['quick-action-card']}
-                onClick={onAddTask}
-              >
-                <span className={styles['quick-action-icon-box']} aria-hidden="true">
-                  <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" focusable="false">
-                    <g fill="none" stroke="currentColor" strokeLinecap="square" strokeMiterlimit="3.5" strokeWidth="1.5">
-                      <path d="M3 11a2 2 0 0 1 2-2h3.5l2 2H19a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
-                      <path d="m6 9l-.75-4.5l5-.75L11 11m3 0l.75-8l5 .75L19 11" />
-                    </g>
-                  </svg>
-                  <span className={styles['quick-action-plus-badge']}>+</span>
-                </span>
-                <span className={styles['quick-action-text']}>
-                  <span className={styles['quick-action-title']}>Create Task</span>
-                  <span className={styles['quick-action-subtitle']}>
-                    Add a new task to this project
-                  </span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className={styles['quick-action-card']}
-                onClick={onAssignTeamMember}
-                disabled={!onAssignTeamMember}
-                title={!onAssignTeamMember ? 'Only project owners can assign team members.' : undefined}
-              >
-                <span
-                  className={`${styles['quick-action-icon-box']} ${styles['assign-team-icon-box']}`}
-                  aria-hidden="true"
+              {onAddTask && (
+                <button
+                  type="button"
+                  className={styles['quick-action-card']}
+                  onClick={onAddTask}
                 >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" focusable="false">
-                    <path fill="currentColor" d="M9.175 10.825Q8 9.65 8 8t1.175-2.825T12 4t2.825 1.175T16 8t-1.175 2.825T12 12t-2.825-1.175M4 20v-2.8q0-.85.438-1.562T5.6 14.55q1.55-.775 3.15-1.162T12 13t3.25.388t3.15 1.162q.725.375 1.163 1.088T20 17.2V20z" />
-                  </svg>
-                  <span className={styles['quick-action-plus-badge']}>+</span>
-                </span>
-                <span className={styles['quick-action-text']}>
-                  <span className={styles['quick-action-title']}>Assign Team Member</span>
-                  <span className={styles['quick-action-subtitle']}>
-                    Organize assignees to this task
+                  <span className={styles['quick-action-icon-box']} aria-hidden="true">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" focusable="false">
+                      <g fill="none" stroke="currentColor" strokeLinecap="square" strokeMiterlimit="3.5" strokeWidth="1.5">
+                        <path d="M3 11a2 2 0 0 1 2-2h3.5l2 2H19a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                        <path d="m6 9l-.75-4.5l5-.75L11 11m3 0l.75-8l5 .75L19 11" />
+                      </g>
+                    </svg>
+                    <span className={styles['quick-action-plus-badge']}>+</span>
                   </span>
-                </span>
-              </button>
+                  <span className={styles['quick-action-text']}>
+                    <span className={styles['quick-action-title']}>Create Task</span>
+                    <span className={styles['quick-action-subtitle']}>
+                      Add a new task to this project
+                    </span>
+                  </span>
+                </button>
+              )}
+
+              {onAssignTeamMember && (
+                <button
+                  type="button"
+                  className={styles['quick-action-card']}
+                  onClick={onAssignTeamMember}
+                >
+                  <span
+                    className={`${styles['quick-action-icon-box']} ${styles['assign-team-icon-box']}`}
+                    aria-hidden="true"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 24 24" focusable="false">
+                      <path fill="currentColor" d="M9.175 10.825Q8 9.65 8 8t1.175-2.825T12 4t2.825 1.175T16 8t-1.175 2.825T12 12t-2.825-1.175M4 20v-2.8q0-.85.438-1.562T5.6 14.55q1.55-.775 3.15-1.162T12 13t3.25.388t3.15 1.162q.725.375 1.163 1.088T20 17.2V20z" />
+                    </svg>
+                    <span className={styles['quick-action-plus-badge']}>+</span>
+                  </span>
+                  <span className={styles['quick-action-text']}>
+                    <span className={styles['quick-action-title']}>Assign Team Member</span>
+                    <span className={styles['quick-action-subtitle']}>
+                      Organize assignees to this task
+                    </span>
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -2484,7 +2615,11 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                       </span>
                       <div className={styles['file-row-meta']}>
                         <strong>No files attached yet</strong>
-                        <small>Click &ldquo;Upload a File&rdquo; to attach assets to this task.</small>
+                        <small>
+                          {isProjectOwner
+                            ? 'Click “Upload a File” to attach assets to this task.'
+                            : 'The project owner can attach assets to this task.'}
+                        </small>
                       </div>
                     </div>
                   </div>
