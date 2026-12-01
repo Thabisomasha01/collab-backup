@@ -118,7 +118,7 @@ function toBoardStatus(status?: string): BoardColumnStatus {
   if (normalized === 'to do' || normalized === 'todo') return 'To do';
   if (normalized === 'in progress') return 'In Progress';
   if (normalized === 'done') return 'Done';
-  if (normalized === 'launched') return 'Launched';
+  if (normalized === 'backlog' || normalized === 'launched') return 'Backlog';
   return 'Pending';
 }
 
@@ -134,8 +134,7 @@ function toBoardTaskStatus(task: TaskItem): BoardColumnStatus {
 
 function toTaskStatus(status: BoardColumnStatus): TaskItem['status'] {
   if (status === 'In Progress') return 'In progress';
-  if (status === 'Pending') return 'Backlog';
-  if (status === 'Launched') return 'Done';
+  if (status === 'Pending' || status === 'Backlog') return 'Backlog';
   return status;
 }
 

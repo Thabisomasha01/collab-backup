@@ -41,7 +41,7 @@ export interface TaskSubtask {
   assignees?: ProjectMember[];
 }
 
-export type BoardColumnStatus = 'To do' | 'In Progress' | 'Pending' | 'Done' | 'Launched';
+export type BoardColumnStatus = 'To do' | 'In Progress' | 'Pending' | 'Done' | 'Backlog';
 
 export interface BoardCardItem {
   id: string;

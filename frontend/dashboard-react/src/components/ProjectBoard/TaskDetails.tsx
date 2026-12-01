@@ -96,7 +96,7 @@ const BOARD_COLUMNS: Array<{
     { status: 'In Progress', toneClass: 'tone-in-progress' },
     { status: 'Pending', toneClass: 'tone-pending' },
     { status: 'Done', toneClass: 'tone-done' },
-    { status: 'Launched', toneClass: 'tone-launched' }
+    { status: 'Backlog', toneClass: 'tone-backlog' }
   ];
 
 function formatDate(value?: string | null): string {
@@ -448,7 +448,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
         (!dueDateKey ||
           dueDateKey >= todayDateKey ||
           item.status === 'Done' ||
-          item.status === 'Launched')
+          item.status === 'Backlog')
       ) return false;
       if (dueFilter === 'unscheduled' && dueDateKey) return false;
       if (assigneeFilter !== 'all') {
@@ -532,7 +532,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
               ...card,
               status: nextStatus,
               progress:
-                nextStatus === 'Done' || nextStatus === 'Launched'
+                nextStatus === 'Done'
                   ? 100
                   : nextStatus === 'In Progress'
                     ? card.progress || 45
@@ -908,7 +908,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
   const renderColumnStatusIcon = (status: BoardColumnStatus) => {
     if (status === 'In Progress') return <Clock size={12} strokeWidth={2.2} />;
-    if (status === 'Done' || status === 'Launched') {
+    if (status === 'Done') {
       return <CheckCircle2 size={12} strokeWidth={2.2} />;
     }
     return <Circle size={12} strokeWidth={2.2} />;
@@ -1838,8 +1838,28 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                     value={commentDraft}
                     onChange={(event) => setCommentDraft(event.target.value)}
                   />
-                  <button type="submit" disabled={commentBusy}>
-                    {commentBusy ? 'Posting…' : 'Post'}
+                  <button
+                    type="submit"
+                    aria-label={commentBusy ? 'Posting comment' : 'Post comment'}
+                    title={commentBusy ? 'Posting comment' : 'Post comment'}
+                    disabled={commentBusy}
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="1em"
+                      height="1em"
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                    >
+                      <path
+                        fill="none"
+                        stroke="currentColor"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M9.912 12H4L2.023 4.135A.7.7 0 0 1 2 3.995c-.022-.721.772-1.221 1.46-.891L22 12L3.46 20.896c-.68.327-1.464-.159-1.46-.867a.7.7 0 0 1 .033-.186L3.5 15"
+                      />
+                    </svg>
                   </button>
                   <TaskMediaEditor
                     className="task-media-comment-actions"
@@ -1860,13 +1880,32 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
           {activeAsideTab === 'activities' && (
             <section className={styles['aside-tab-panel']} role="tabpanel">
-              {activityItems.map((item) => (
-                <div key={item.id} className={styles['aside-activity']}>
-                  <span className={styles['aside-activity-dot']} aria-hidden="true" />
-                  <span>{item.text}</span>
-                  <small>{item.time}</small>
-                </div>
-              ))}
+              <div className={styles['aside-activity-list']}>
+                {activityItems.map((item) => {
+                  const commentMarker = ' commented: ';
+                  const commentIndex = item.text.indexOf(commentMarker);
+                  const isComment = commentIndex > 0;
+                  return (
+                    <article key={item.id} className={styles['aside-activity']}>
+                      <span className={styles['aside-activity-dot']} aria-hidden="true" />
+                      <div className={styles['aside-activity-content']}>
+                        <p>
+                          {isComment ? (
+                            <>
+                              <strong>{item.text.slice(0, commentIndex)}</strong>
+                              {' commented: '}
+                              {item.text.slice(commentIndex + commentMarker.length)}
+                            </>
+                          ) : (
+                            item.text
+                          )}
+                        </p>
+                        <time>{item.time}</time>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
               {activityItems.length >= 3 && (
                 <button
                   type="button"
@@ -2435,7 +2474,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                     ) : (
                       filteredBoardItems.map((item) => {
                         const isCompleted =
-                          item.status === 'Done' || item.status === 'Launched';
+                          item.status === 'Done';
                         const canMoveItem = isAssignedToCurrentUser(item);
                         const colCfg = BOARD_COLUMNS.find((c) => c.status === item.status);
 
@@ -2550,7 +2589,9 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                         setDraggingCardId(null);
                       }}
                     >
-                      <div className={styles['board-column-header']}>
+                      <div
+                        className={`${styles['board-column-header']} ${styles[col.toneClass]}`}
+                      >
                         <span
                           className={`${styles['col-status-pill']} ${styles[col.toneClass]}`}
                         >
@@ -2621,7 +2662,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
                       <div className={styles['board-card-list']}>
                         {colCards.map((card) => {
-                          const isCompleted = card.status === 'Done' || card.status === 'Launched';
+                          const isCompleted = card.status === 'Done';
                           const isMenuOpen = openCardMenuId === card.id;
                           const canMoveCard = isAssignedToCurrentUser(card);
                           const cardColumn = BOARD_COLUMNS.find(
@@ -2663,9 +2704,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                             >
                               <div className={styles['board-card-top']}>
                                 <div className={styles['board-card-identity']}>
-                                  <span className={styles['board-card-reference']}>
-                                    #{card.id.length > 6 ? card.id.slice(-4).toUpperCase() : card.id}
-                                  </span>
                                   <span
                                     className={`${styles['board-card-status']} ${styles[cardColumn?.toneClass || 'tone-pending']}`}
                                   >
