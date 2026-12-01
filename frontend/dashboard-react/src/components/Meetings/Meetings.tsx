@@ -42,8 +42,6 @@ function getSafeMeetingUrl(value?: string | null): string | null {
 export const Meetings: React.FC = () => {
   const {
     meetings,
-    projects,
-    setActiveModal,
     openMeteredMeetingModal,
     deleteProjectMeeting,
     showDashboardConfirmation,
@@ -88,8 +86,9 @@ export const Meetings: React.FC = () => {
       await deleteProjectMeeting(meeting);
       addAuditLog('Project meeting canceled', `Meeting "${meeting.title}" canceled.`, 'trash');
       showDashboardToast('Meeting cancelled.', 'info');
-    } catch (error: any) {
-      showDashboardToast(error?.message || 'Unable to cancel this meeting.', 'error');
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unable to cancel this meeting.';
+      showDashboardToast(message, 'error');
     } finally {
       setCancellingId(null);
     }
@@ -197,78 +196,30 @@ export const Meetings: React.FC = () => {
       id="meetings-page-container"
       className={cx('meetings-page-container')}
       style={{ display: 'flex' }}
-      aria-label="Meetings"
+      aria-label="Calendar"
     >
-      <header className={cx('meetings-page-header')}>
-        <div className={cx('meetings-page-heading')}>
-          <p className={cx('meetings-page-eyebrow')}>TEAM SCHEDULE</p>
-          <p>Plan team syncs, keep meeting details together, and open the shared meeting link.</p>
-        </div>
-        <div className={cx('meetings-page-header-actions', 'admin-tabs-nav')}>
-          <button
-            type="button"
-            className="outline-button-action"
-            id="cal-add-reminder-btn"
-            disabled={!projects.length}
-            onClick={() => setActiveModal({ type: 'createReminder' })}
-          >
-            + Add Reminder
-          </button>
-          <button
-            type="button"
-            className="admin-tab-btn"
-            disabled={!projects.length}
-            onClick={() => setActiveModal({ type: 'scheduleMeeting', isInstant: true })}
-          >
-            Start instant meeting
-          </button>
-          <button
-            type="button"
-            className="admin-tab-btn active"
-            disabled={!projects.length}
-            onClick={() => setActiveModal({ type: 'scheduleMeeting', isInstant: false })}
-          >
-            Schedule meeting
-          </button>
-        </div>
-      </header>
-
       <div id="calendar-container" className="calendar-container" style={{ display: 'flex' }}>
         <ActualCalendarGrid />
       </div>
 
-      {!meetings.length && !projects.length ? (
-        <p className={cx('meetings-page-empty')}>
-          Join or create a project to schedule a team meeting.
-        </p>
-      ) : (
-        <>
-          <section className={cx('meetings-page-group')}>
-            <div className={cx('meetings-page-group-heading')}>
-              <h2>Upcoming meetings</h2>
-              <span>{upcoming.length}</span>
-            </div>
-            {!upcoming.length ? (
-              <p className={cx('meetings-page-empty')}>
-                No upcoming meetings. Schedule one to get your team together.
-              </p>
-            ) : (
-              <div className={cx('meetings-page-list')}>
-                {upcoming.map(renderMeetingCard)}
-              </div>
-            )}
-          </section>
+      {upcoming.length > 0 && (
+        <section className={cx('meetings-page-group')}>
+          <div className={cx('meetings-page-group-heading')}>
+            <h2>Upcoming meetings</h2>
+            <span>{upcoming.length}</span>
+          </div>
+          <div className={cx('meetings-page-list')}>{upcoming.map(renderMeetingCard)}</div>
+        </section>
+      )}
 
-          {past.length > 0 && (
-            <section className={cx('meetings-page-group')}>
-              <div className={cx('meetings-page-group-heading')}>
-                <h2>Past meetings</h2>
-                <span>{past.length}</span>
-              </div>
-              <div className={cx('meetings-page-list')}>{past.map(renderMeetingCard)}</div>
-            </section>
-          )}
-        </>
+      {past.length > 0 && (
+        <section className={cx('meetings-page-group')}>
+          <div className={cx('meetings-page-group-heading')}>
+            <h2>Past meetings</h2>
+            <span>{past.length}</span>
+          </div>
+          <div className={cx('meetings-page-list')}>{past.map(renderMeetingCard)}</div>
+        </section>
       )}
     </section>
   );

@@ -711,8 +711,14 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
   };
 
   const getAttachmentDataUrl = async (file: TaskAttachment): Promise<string> => {
+    const directDataUrl = String(file.data || file.dataUrl || file.data_url || '');
+    if (directDataUrl.startsWith('data:')) return directDataUrl;
+
     const projectId = String(project?.projectId || '');
     const taskId = String(task?.taskId || task?.task_id || task?.id || '');
+    if (taskId.startsWith('sprint-')) {
+      throw new Error('This sprint attachment is not available as a stored task file.');
+    }
     const source = file.attachmentSource === 'submission' ? 'submission' : 'description';
     const index = Number(file.attachmentIndex);
     if (!projectId || !taskId || !Number.isSafeInteger(index) || index < 0) {
@@ -787,6 +793,11 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     setFileBusy(true);
     setFileError('');
     try {
+      if (taskId.startsWith('sprint-')) {
+        setHiddenAttachmentIds((current) => new Set(current).add(attachmentId));
+        setLocalFiles((current) => current.filter((item) => String(item.id || '') !== attachmentId));
+        return;
+      }
       const response = await api.delete(
         `/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/attachments/${source}/${encodeURIComponent(attachmentId)}`
       );

@@ -97,22 +97,13 @@
 
 }
 
-.add-project-label {
+.tiny-plus {
 
-    padding: 0;
-    border: 0;
     background: none;
-    color: #A1A1AA;
-    font: inherit;
-    letter-spacing: inherit;
-    cursor: pointer;
-
-}
-
-.add-project-label:hover,
-.add-project-label:focus-visible {
-
+    border: 0;
     color: #71717A;
+    font-size: 16px;
+    cursor: pointer;
 
 }
 
@@ -197,19 +188,9 @@
 
 }
 
-.project-task-open:hover,
-.project-task-open.is-active {
-
-    width: 100%;
-    border-radius: 6px;
-    background: #FDF3C9;
-
-}
-
 .project-task-open:hover .project-task-title,
 .project-task-open.is-active .project-task-title {
-
-    color: #B7791F;
+    color: #71717A;
     font-weight: 600;
 
 }

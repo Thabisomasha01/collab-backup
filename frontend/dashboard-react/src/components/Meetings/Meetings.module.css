@@ -606,9 +606,8 @@
     min-width: 0;
     flex-direction: column;
     gap: 22px;
-    padding: 28px clamp(18px, 3vw, 42px) 40px;
-    overflow-y: auto;
-    background: #F8F8FA;
+    padding: 0;
+    background: transparent;
 
 }
 
@@ -1050,7 +1049,7 @@
 .meetings-page-container {
 
         gap: 17px;
-        padding: 22px 14px 30px;
+        padding: 0;
     
 }
 

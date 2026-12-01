@@ -1,6 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useDashboard } from '../../context/DashboardContext';
-import type { TaskItem } from '../../types/dashboard';
+import {
+  Bell,
+  Calendar as CalendarIcon,
+  CheckSquare,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Filter,
+  Link2,
+  Pencil,
+  Pin,
+  Plus,
+  Trash2,
+  Users,
+  Video,
+  X
+} from 'lucide-react';
+import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
+import type { MeetingRecord, ProjectMember, ReminderRecord, TaskItem } from '../../types/dashboard';
 import { createCx } from '../../utils/cx';
 import {
   getDateDayOffset,
@@ -28,6 +46,21 @@ const MONTH_NAMES = [
   'December'
 ];
 
+const SHORT_MONTH_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec'
+];
+
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const COMPACT_WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
@@ -39,6 +72,32 @@ const STATUS_BADGE: Record<string, string> = {
   Backlog: 'Backlog'
 };
 
+type EventTone = 'peach' | 'rose' | 'teal' | 'sage' | 'indigo' | 'olive';
+type CalendarFilterKey = 'all' | 'meetings' | 'pinned' | 'reminders';
+
+interface CalendarTimelineEvent {
+  id: string;
+  kind: 'meeting' | 'reminder' | 'task';
+  title: string;
+  subtitle: string;
+  dateKey: string;
+  startMinutes: number;
+  endMinutes: number;
+  startLabel: string;
+  endLabel: string;
+  tone: EventTone;
+  pinned?: boolean;
+  isLive?: boolean;
+  isEnded?: boolean;
+  meeting?: MeetingRecord;
+  reminder?: ReminderRecord;
+  task?: TaskItem;
+  attendees: ProjectMember[];
+  hostName?: string;
+}
+
+const HOUR_ROW_HEIGHT = 92;
+
 function formatHumanDateLabel(dateKey?: string | null): string {
   if (!isValidDateKey(dateKey)) return 'Not selected';
   return new Intl.DateTimeFormat(undefined, {
@@ -46,6 +105,86 @@ function formatHumanDateLabel(dateKey?: string | null): string {
     day: 'numeric',
     year: 'numeric'
   }).format(parseLocalDate(dateKey));
+}
+
+function parseTimeToMinutes(timeStr?: string | null, fallbackMinutes = 9 * 60): number {
+  const raw = String(timeStr || '').trim();
+  const match = raw.match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return fallbackMinutes;
+  const h = Math.min(23, Math.max(0, Number(match[1])));
+  const m = Math.min(59, Math.max(0, Number(match[2])));
+  return h * 60 + m;
+}
+
+function formatHourAxisLabel(hour24: number): string {
+  const normalized = ((hour24 % 24) + 24) % 24;
+  const period = normalized >= 12 ? 'pm' : 'am';
+  const hour12 = normalized % 12 === 0 ? 12 : normalized % 12;
+  return `${String(hour12).padStart(2, '0')} ${period}`;
+}
+
+function formatTime12h(minutes: number): string {
+  const clamped = Math.max(0, Math.min(24 * 60 - 1, minutes));
+  const h24 = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+function formatTime24Short(minutes: number): string {
+  const clamped = Math.max(0, Math.min(24 * 60 - 1, minutes));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function getSafeMeetingUrl(value?: string | null): string | null {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw, window.location.origin);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Monday-first 7-day week matching the reference UI (Mon, 06 .. Sun, 12).
+ */
+function getWeekDaysForDate(anchorDateKey: string): Array<{
+  dateKey: string;
+  dayNum: number;
+  weekdayShort: string;
+  isWeekend: boolean;
+}> {
+  const anchor = isValidDateKey(anchorDateKey) ? parseLocalDate(anchorDateKey) : new Date();
+  const dayOfWeek = anchor.getDay();
+  const diffFromMonday = (dayOfWeek + 6) % 7;
+  const startOfWeek = new Date(
+    anchor.getFullYear(),
+    anchor.getMonth(),
+    anchor.getDate() - diffFromMonday
+  );
+
+  return Array.from({ length: 7 }, (_, idx) => {
+    const d = new Date(
+      startOfWeek.getFullYear(),
+      startOfWeek.getMonth(),
+      startOfWeek.getDate() + idx
+    );
+    const dateKey = toLocalDateKey(d);
+    return {
+      dateKey,
+      dayNum: d.getDate(),
+      weekdayShort: WEEKDAY_NAMES[d.getDay()],
+      isWeekend: d.getDay() === 0 || d.getDay() === 6
+    };
+  });
 }
 
 function getMonthGridDays(year: number, month: number) {
@@ -97,223 +236,1226 @@ function getMonthGridDays(year: number, month: number) {
   return cells;
 }
 
+const TONE_CYCLE: EventTone[] = ['peach', 'teal', 'rose', 'sage', 'indigo', 'olive'];
+
+function pickTone(seed: string, kind: 'meeting' | 'reminder' | 'task'): EventTone {
+  if (kind === 'reminder') return 'olive';
+  if (kind === 'task') return 'indigo';
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return TONE_CYCLE[Math.abs(hash) % TONE_CYCLE.length];
+}
+
+function formatIcsTimestamp(dateKey: string, minutes: number): string {
+  const compactDate = dateKey.replace(/-/g, '');
+  const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
+  const mm = String(minutes % 60).padStart(2, '0');
+  return `${compactDate}T${hh}${mm}00`;
+}
+
+function escapeIcsText(value: string): string {
+  return String(value || '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\n/g, '\\n')
+    .replace(/,/g, '\\,')
+    .replace(/;/g, '\\;');
+}
+
 export const ActualCalendarGrid: React.FC = () => {
-  const { meetings, reminders, accessibleTasks, setActiveModal } = useDashboard();
+  const {
+    currentUser,
+    meetings,
+    reminders,
+    accessibleTasks,
+    accessibleMembers,
+    projects,
+    setActiveModal,
+    openMeteredMeetingModal,
+    openTaskDetails,
+    deleteProjectMeeting,
+    showDashboardConfirmation,
+    showDashboardToast,
+    addAuditLog
+  } = useDashboard();
 
-  const today = new Date();
-  const [calMonth, setCalMonth] = useState(today.getMonth());
-  const [calYear, setCalYear] = useState(today.getFullYear());
-  const [calFilter, setCalFilter] = useState<'all' | 'meeting' | 'reminder'>('all');
-  const [selectedCalDate, setSelectedCalDate] = useState<string>(toLocalDateKey(today));
+  const [nowTick, setNowTick] = useState(() => new Date());
+  const todayStr = toLocalDateKey(nowTick);
 
-  const todayStr = toLocalDateKey(today);
-  const cells = useMemo(() => getMonthGridDays(calYear, calMonth), [calYear, calMonth]);
+  const [selectedCalDate, setSelectedCalDate] = useState<string>(() => toLocalDateKey(new Date()));
+  const [calViewMode, setCalViewMode] = useState<'week' | 'month'>('week');
+  const [calFilter, setCalFilter] = useState<CalendarFilterKey>('all');
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
+  const [viewDropdownOpen, setViewDropdownOpen] = useState(false);
+  const [newEventMenuOpen, setNewEventMenuOpen] = useState(false);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
+  const [popoverDayIndex, setPopoverDayIndex] = useState<number>(0);
+  const [cancellingEventId, setCancellingEventId] = useState<string | null>(null);
 
-  const handlePrevMonth = () => {
-    setCalMonth((prev) => {
-      if (prev === 0) {
-        setCalYear((y) => y - 1);
-        return 11;
+  const cardRef = useRef<HTMLElement>(null);
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setNowTick(new Date()), 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (!target.closest('[data-cal-menu="true"]')) {
+        setMonthPickerOpen(false);
+        setFilterDropdownOpen(false);
+        setViewDropdownOpen(false);
+        setNewEventMenuOpen(false);
       }
-      return prev - 1;
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMonthPickerOpen(false);
+        setFilterDropdownOpen(false);
+        setViewDropdownOpen(false);
+        setNewEventMenuOpen(false);
+        setSelectedEventId(null);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const anchorDate = useMemo(
+    () => (isValidDateKey(selectedCalDate) ? parseLocalDate(selectedCalDate) : new Date()),
+    [selectedCalDate]
+  );
+  const calMonth = anchorDate.getMonth();
+  const calYear = anchorDate.getFullYear();
+
+  const weekDays = useMemo(() => getWeekDaysForDate(selectedCalDate), [selectedCalDate]);
+  const monthCells = useMemo(() => getMonthGridDays(calYear, calMonth), [calYear, calMonth]);
+
+  const timelineEvents = useMemo<CalendarTimelineEvent[]>(() => {
+    const list: CalendarTimelineEvent[] = [];
+    const nowMs = nowTick.getTime();
+
+    if (calFilter === 'all' || calFilter === 'meetings' || calFilter === 'pinned') {
+      meetings.forEach((m) => {
+        if (!m.date) return;
+        if (calFilter === 'pinned' && !m.pinned) return;
+        const startMins = parseTimeToMinutes(m.startTime || m.time, 9 * 60);
+        let endMins = parseTimeToMinutes(m.endTime, startMins + 60);
+        if (endMins <= startMins) endMins = Math.min(23 * 60 + 55, startMins + 55);
+        const startDateObj = new Date(`${m.date}T${formatTime24Short(startMins)}:00`);
+        const endDateObj = new Date(`${m.date}T${formatTime24Short(endMins)}:00`);
+        const isLive = !m.isEnded && startDateObj.getTime() <= nowMs && endDateObj.getTime() >= nowMs;
+        list.push({
+          id: `meeting-${m.id}`,
+          kind: 'meeting',
+          title: m.title,
+          subtitle: m.projectName ? `Meeting with ${m.projectName}` : 'Team meeting',
+          dateKey: m.date,
+          startMinutes: startMins,
+          endMinutes: endMins,
+          startLabel: formatTime12h(startMins),
+          endLabel: formatTime12h(endMins),
+          tone: m.pinned ? 'peach' : pickTone(m.id || m.title, 'meeting'),
+          pinned: Boolean(m.pinned),
+          isLive,
+          isEnded: Boolean(m.isEnded),
+          meeting: m,
+          attendees: Array.isArray(m.attendees) ? m.attendees : [],
+          hostName: m.hostName || m.host
+        });
+      });
+    }
+
+    if (calFilter === 'all' || calFilter === 'reminders') {
+      reminders.forEach((r) => {
+        if (!r.date) return;
+        const startMins = parseTimeToMinutes(r.timeValue || r.time, 10 * 60);
+        const endMins = Math.min(23 * 60 + 55, startMins + 50);
+        list.push({
+          id: `reminder-${r.id}`,
+          kind: 'reminder',
+          title: r.title,
+          subtitle: r.projectName ? `Reminder · ${r.projectName}` : 'Calendar reminder',
+          dateKey: r.date,
+          startMinutes: startMins,
+          endMinutes: endMins,
+          startLabel: formatTime12h(startMins),
+          endLabel: formatTime12h(endMins),
+          tone: 'olive',
+          reminder: r,
+          attendees: []
+        });
+      });
+    }
+
+    if (calFilter === 'all') {
+      accessibleTasks.forEach((t, idx) => {
+        const dueKey = t.date || t.due_date;
+        if (!dueKey || !isValidDateKey(dueKey)) return;
+        const baseHour = 13 + (idx % 4);
+        const startMins = baseHour * 60;
+        const endMins = startMins + 55;
+        list.push({
+          id: `task-${t.id}`,
+          kind: 'task',
+          title: t.title,
+          subtitle: `${t.project || 'Project'} · ${t.status}`,
+          dateKey: dueKey,
+          startMinutes: startMins,
+          endMinutes: endMins,
+          startLabel: formatTime12h(startMins),
+          endLabel: formatTime12h(endMins),
+          tone: t.status === 'Done' ? 'sage' : 'indigo',
+          task: t,
+          attendees: Array.isArray(t.sprintMembers) ? t.sprintMembers : []
+        });
+      });
+    }
+
+    return list;
+  }, [accessibleTasks, calFilter, meetings, nowTick, reminders]);
+
+  const weekDateKeys = useMemo(() => new Set(weekDays.map((d) => d.dateKey)), [weekDays]);
+
+  const weekEvents = useMemo(
+    () => timelineEvents.filter((ev) => weekDateKeys.has(ev.dateKey)),
+    [timelineEvents, weekDateKeys]
+  );
+
+  const { startHour, endHour } = useMemo(() => {
+    let minH = 8;
+    let maxH = 17;
+    weekEvents.forEach((ev) => {
+      minH = Math.min(minH, Math.floor(ev.startMinutes / 60));
+      maxH = Math.max(maxH, Math.ceil(ev.endMinutes / 60));
     });
+    if (weekDateKeys.has(todayStr)) {
+      const currentH = nowTick.getHours();
+      minH = Math.min(minH, currentH);
+      maxH = Math.max(maxH, currentH + 1);
+    }
+    return {
+      startHour: Math.max(0, minH),
+      endHour: Math.min(23, Math.max(minH + 5, maxH))
+    };
+  }, [nowTick, todayStr, weekDateKeys, weekEvents]);
+
+  const hoursList = useMemo(() => {
+    const list: number[] = [];
+    for (let h = startHour; h <= endHour; h++) {
+      list.push(h);
+    }
+    return list;
+  }, [endHour, startHour]);
+
+  useEffect(() => {
+    if (calViewMode !== 'week' || !timelineScrollRef.current) return;
+    let targetHour = startHour;
+    if (weekEvents.length > 0) {
+      const earliest = Math.min(...weekEvents.map((e) => Math.floor(e.startMinutes / 60)));
+      targetHour = Math.max(startHour, earliest);
+    } else if (weekDateKeys.has(todayStr)) {
+      targetHour = Math.max(startHour, nowTick.getHours() - 1);
+    }
+    const offset = Math.max(0, (targetHour - startHour) * HOUR_ROW_HEIGHT - 12);
+    timelineScrollRef.current.scrollTop = offset;
+  }, [calViewMode, startHour, selectedCalDate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectedEvent = useMemo(
+    () => timelineEvents.find((ev) => ev.id === selectedEventId) || null,
+    [selectedEventId, timelineEvents]
+  );
+
+  const handleNavigate = (direction: -1 | 1) => {
+    const base = isValidDateKey(selectedCalDate) ? parseLocalDate(selectedCalDate) : new Date();
+    if (calViewMode === 'week') {
+      base.setDate(base.getDate() + direction * 7);
+    } else {
+      base.setMonth(base.getMonth() + direction);
+    }
+    setSelectedCalDate(toLocalDateKey(base));
+    setSelectedEventId(null);
   };
 
-  const handleNextMonth = () => {
-    setCalMonth((prev) => {
-      if (prev === 11) {
-        setCalYear((y) => y + 1);
-        return 0;
-      }
-      return prev + 1;
-    });
+  const handleShiftYear = (direction: -1 | 1) => {
+    const base = isValidDateKey(selectedCalDate) ? parseLocalDate(selectedCalDate) : new Date();
+    base.setFullYear(base.getFullYear() + direction);
+    setSelectedCalDate(toLocalDateKey(base));
+    setSelectedEventId(null);
+  };
+
+  const handleSelectMonth = (monthIdx: number) => {
+    const base = isValidDateKey(selectedCalDate) ? parseLocalDate(selectedCalDate) : new Date();
+    base.setMonth(monthIdx);
+    setSelectedCalDate(toLocalDateKey(base));
+    setMonthPickerOpen(false);
+    setSelectedEventId(null);
   };
 
   const handleGoToday = () => {
-    const now = new Date();
-    setCalYear(now.getFullYear());
-    setCalMonth(now.getMonth());
-    setSelectedCalDate(toLocalDateKey(now));
+    setSelectedCalDate(toLocalDateKey(new Date()));
+    setMonthPickerOpen(false);
+    setSelectedEventId(null);
   };
 
+  const handleOpenCreateModal = (action: 'schedule' | 'instant' | 'reminder') => {
+    setNewEventMenuOpen(false);
+    if (!projects.length) {
+      showDashboardToast('Create or join a project first to schedule events.', 'info');
+      setActiveModal({ type: 'createProject' });
+      return;
+    }
+    if (action === 'reminder') {
+      setActiveModal({ type: 'createReminder', defaultDate: selectedCalDate });
+      return;
+    }
+    setActiveModal({
+      type: 'scheduleMeeting',
+      defaultDate: selectedCalDate,
+      isInstant: action === 'instant'
+    });
+  };
+
+  const handleSyncGoogleCalendar = () => {
+    if (!meetings.length && !reminders.length) {
+      showDashboardToast(
+        'No scheduled meetings or reminders to export yet. Create an event first.',
+        'info'
+      );
+      return;
+    }
+
+    const lines: string[] = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Collab Team Schedule//EN',
+      'CALSCALE:GREGORIAN'
+    ];
+
+    meetings.forEach((m) => {
+      if (!m.date) return;
+      const startMins = parseTimeToMinutes(m.startTime || m.time, 9 * 60);
+      const endMins = Math.max(startMins + 30, parseTimeToMinutes(m.endTime, startMins + 60));
+      lines.push(
+        'BEGIN:VEVENT',
+        `UID:meeting-${m.id}@collab`,
+        `DTSTART:${formatIcsTimestamp(m.date, startMins)}`,
+        `DTEND:${formatIcsTimestamp(m.date, endMins)}`,
+        `SUMMARY:${escapeIcsText(m.title)}`,
+        `DESCRIPTION:${escapeIcsText(m.projectName ? `Meeting with ${m.projectName}` : 'Team meeting')}`,
+        'END:VEVENT'
+      );
+    });
+
+    reminders.forEach((r) => {
+      if (!r.date) return;
+      const startMins = parseTimeToMinutes(r.timeValue || r.time, 10 * 60);
+      lines.push(
+        'BEGIN:VEVENT',
+        `UID:reminder-${r.id}@collab`,
+        `DTSTART:${formatIcsTimestamp(r.date, startMins)}`,
+        `DTEND:${formatIcsTimestamp(r.date, startMins + 30)}`,
+        `SUMMARY:${escapeIcsText(r.title)}`,
+        `DESCRIPTION:${escapeIcsText(r.projectName ? `Reminder · ${r.projectName}` : 'Reminder')}`,
+        'END:VEVENT'
+      );
+    });
+
+    lines.push('END:VCALENDAR');
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'team-calendar.ics';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showDashboardToast('Exported team-calendar.ics — import into Google Calendar.', 'success');
+  };
+
+  const handleShareMeetingLink = async (eventItem: CalendarTimelineEvent) => {
+    const meetingUrl =
+      getSafeMeetingUrl(eventItem.meeting?.meetingUrl || eventItem.meeting?.location) ||
+      window.location.href;
+    try {
+      await navigator.clipboard.writeText(meetingUrl);
+      showDashboardToast('Meeting link copied to clipboard.', 'success');
+    } catch {
+      showDashboardToast('Unable to copy meeting link.', 'error');
+    }
+  };
+
+  const handleCancelSelectedMeeting = async (meeting: MeetingRecord) => {
+    const confirmed = await showDashboardConfirmation({
+      title: 'Cancel this meeting?',
+      message: `"${meeting.title}" will be removed from the project schedule.`,
+      confirmLabel: 'Cancel meeting',
+      destructive: true
+    });
+    if (!confirmed) return;
+
+    setCancellingEventId(`meeting-${meeting.id}`);
+    try {
+      await deleteProjectMeeting(meeting);
+      addAuditLog('Project meeting canceled', `Meeting "${meeting.title}" canceled.`, 'trash');
+      showDashboardToast('Meeting cancelled.', 'info');
+      setSelectedEventId(null);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Unable to cancel this meeting.';
+      showDashboardToast(message, 'error');
+    } finally {
+      setCancellingEventId(null);
+    }
+  };
+
+  const totalVisibleEvents = timelineEvents.length;
+
+  const filterLabel =
+    calFilter === 'meetings'
+      ? 'Meetings'
+      : calFilter === 'pinned'
+        ? 'Pinned'
+        : calFilter === 'reminders'
+          ? 'Reminders'
+          : 'Filter';
+
+  const currentMinutesNow = nowTick.getHours() * 60 + nowTick.getMinutes();
+  const currentTimeTopPx = ((currentMinutesNow - startHour * 60) / 60) * HOUR_ROW_HEIGHT;
+  const showCurrentTimeLine =
+    calViewMode === 'week' &&
+    weekDateKeys.has(todayStr) &&
+    currentMinutesNow >= startHour * 60 &&
+    currentMinutesNow <= (endHour + 1) * 60;
+  const todayColIndex = weekDays.findIndex((d) => d.dateKey === todayStr);
+
+  const visibleHeaderMembers = accessibleMembers.slice(0, 3);
+  const extraHeaderMembers = Math.max(0, accessibleMembers.length - visibleHeaderMembers.length);
+
+  const currentUserAvatar = getAvatarSource(currentUser);
+  const currentUserInitials =
+    currentUser?.initials || getUserInitials(currentUser?.name || currentUser?.email);
+
   return (
-    <section className={cx('actual-calendar-card')}>
-      <div className={cx('cal-controls-row')}>
-        <div className={cx('cal-month-nav')}>
-          <button
-            type="button"
-            className={cx('cal-nav-btn')}
-            id="cal-prev-month"
-            title="Previous Month"
-            onClick={handlePrevMonth}
-          >
-            &lsaquo;
-          </button>
-          <h3 id="cal-month-year-label">
-            {MONTH_NAMES[calMonth]} {calYear}
-          </h3>
-          <button
-            type="button"
-            className={cx('cal-nav-btn')}
-            id="cal-next-month"
-            title="Next Month"
-            onClick={handleNextMonth}
-          >
-            &rsaquo;
-          </button>
-          <button
-            type="button"
-            className={cx('cal-today-btn')}
-            id="cal-today-btn"
-            onClick={handleGoToday}
-          >
-            Today
-          </button>
+    <section
+      ref={cardRef}
+      className={cx('actual-calendar-card', 'cal-modern-card')}
+      aria-label="Schedule calendar"
+    >
+      {/* Top Page Header matching Reference Picture */}
+      <div className={cx('cal-modern-page-head')}>
+        <div className={cx('cal-modern-page-title-block')}>
+          <h2 className={cx('cal-modern-page-title')}>Calendar</h2>
+          <p className={cx('cal-modern-page-subtitle')}>
+            Your Personalized Calendar: The Smart Way to Stay on Top of Things
+          </p>
         </div>
 
-        <div className={cx('cal-filter-pills')} role="group" aria-label="Calendar filters">
+        <div className={cx('cal-modern-page-right')}>
           <button
             type="button"
-            className={cx('cal-filter-pill', { active: calFilter === 'all' })}
-            onClick={() => setCalFilter('all')}
+            className={cx('cal-modern-sync-btn')}
+            onClick={handleSyncGoogleCalendar}
           >
-            All Events
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+              className={cx('cal-gcal-svg')}
+            >
+              <rect x="3" y="3" width="18" height="18" rx="3" fill="#FFFFFF" stroke="#E2E8F0" />
+              <path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v2H3V6Z" fill="#4285F4" />
+              <path d="M18 3a3 3 0 0 1 3 3v2h-3V3Z" fill="#1967D2" />
+              <path d="M16 18h5v-2.5L16 21v-3Z" fill="#EA4335" />
+              <path d="M18 8h3v8h-3V8Z" fill="#FBBC04" />
+              <path d="M6 18h10v3H6a3 3 0 0 1-3-3h3Z" fill="#34A853" />
+              <text
+                x="12"
+                y="15.8"
+                textAnchor="middle"
+                fontSize="8.5"
+                fontWeight="700"
+                fill="#1E293B"
+                fontFamily="DM Sans, sans-serif"
+              >
+                31
+              </text>
+            </svg>
+            <span>Sync Google Calendar</span>
           </button>
-          <button
-            type="button"
-            className={cx('cal-filter-pill', { active: calFilter === 'meeting' })}
-            onClick={() => setCalFilter('meeting')}
-          >
-            Pinned Meetings
-          </button>
-          <button
-            type="button"
-            className={cx('cal-filter-pill', { active: calFilter === 'reminder' })}
-            onClick={() => setCalFilter('reminder')}
-          >
-            Reminders
-          </button>
+
+          <div className={cx('cal-modern-user-chip')}>
+            {currentUserAvatar ? (
+              <img
+                src={currentUserAvatar}
+                alt={currentUser?.name || 'User'}
+                className={cx('cal-modern-user-avatar')}
+              />
+            ) : (
+              <span className={cx('cal-modern-user-avatar-fallback')}>{currentUserInitials}</span>
+            )}
+            <div className={cx('cal-modern-user-meta')}>
+              <span className={cx('cal-modern-user-name')}>
+                {currentUser?.name || 'Team Member'}
+              </span>
+              {currentUser?.email && (
+                <span className={cx('cal-modern-user-email')}>{currentUser.email}</span>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
-      <div className={cx('cal-month-table-wrap')}>
-        <div className={cx('cal-weekdays-row')}>
-          {WEEKDAY_NAMES.map((day) => (
-            <div key={day}>{day}</div>
-          ))}
-        </div>
+      {/* Row 2 Toolbar matching Reference Picture */}
+      <div className={cx('cal-modern-toolbar')}>
+        <div className={cx('cal-modern-left')}>
+          <div className={cx('cal-modern-dropdown-wrap')} data-cal-menu="true">
+            <button
+              type="button"
+              id="cal-month-year-label"
+              className={cx('cal-modern-month-trigger')}
+              aria-expanded={monthPickerOpen}
+              onClick={() => {
+                setMonthPickerOpen((prev) => !prev);
+                setFilterDropdownOpen(false);
+                setViewDropdownOpen(false);
+                setNewEventMenuOpen(false);
+              }}
+            >
+              <span>
+                {MONTH_NAMES[calMonth]} {calYear}
+              </span>
+              <ChevronDown size={16} />
+            </button>
 
-        <div className={cx('cal-days-month-grid')} id="cal-days-month-grid">
-          {cells.map((cell) => {
-            const isToday = cell.dateKey === todayStr;
-            const isSelected = cell.dateKey === selectedCalDate;
-
-            const dayMeetings =
-              calFilter === 'all' || calFilter === 'meeting'
-                ? meetings.filter((m) => m.date === cell.dateKey)
-                : [];
-            const dayReminders =
-              calFilter === 'all' || calFilter === 'reminder'
-                ? reminders.filter((r) => r.date === cell.dateKey)
-                : [];
-            const dayTasks =
-              calFilter === 'all'
-                ? accessibleTasks.filter((t) => {
-                    const dueKey = t.date || t.due_date;
-                    const startKey = t.startDate || t.start_date;
-                    if (!dueKey) return false;
-                    if (dueKey === cell.dateKey) return true;
-                    if (startKey && cell.dateKey >= startKey && cell.dateKey <= dueKey) return true;
-                    return false;
-                  })
-                : [];
-
-            return (
-              <div
-                key={cell.dateKey}
-                className={cx('cal-month-day-cell', {
-                  'other-month': cell.otherMonth,
-                  'is-today': isToday
-                })}
-                data-date={cell.dateKey}
-                style={
-                  isSelected
-                    ? {
-                        borderColor: '#1C1C1F',
-                        borderWidth: '1.5px',
-                        boxShadow: 'inset 0 0 0 1px #1C1C1F'
-                      }
-                    : undefined
-                }
-                onClick={() => {
-                  setSelectedCalDate(cell.dateKey);
-                  setActiveModal({ type: 'daySchedule', dateKey: cell.dateKey });
-                }}
-              >
-                <div className={cx('cal-day-num')}>
-                  <span>{cell.dayNum}</span>
-                  {isToday && (
-                    <span
-                      style={{
-                        fontSize: '9px',
-                        background: '#F5B800',
-                        color: '#1C1C1F',
-                        padding: '1px 5px',
-                        borderRadius: '4px'
-                      }}
-                    >
-                      TODAY
-                    </span>
-                  )}
+            {monthPickerOpen && (
+              <div className={cx('cal-month-picker-popover')} role="dialog" aria-label="Choose date">
+                <div className={cx('cal-mp-year-row')}>
+                  <button
+                    type="button"
+                    className={cx('cal-modern-icon-btn')}
+                    aria-label="Previous year"
+                    onClick={() => handleShiftYear(-1)}
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
+                  <span className={cx('cal-mp-year-label')}>{calYear}</span>
+                  <button
+                    type="button"
+                    className={cx('cal-modern-icon-btn')}
+                    aria-label="Next year"
+                    onClick={() => handleShiftYear(1)}
+                  >
+                    <ChevronRight size={15} />
+                  </button>
                 </div>
 
-                {dayMeetings.map((m) => (
-                  <div
-                    key={m.id}
-                    className={cx('cal-event-pin', 'meeting')}
-                    title={`${m.time || ''} — ${m.title} (${m.projectName || ''})`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedCalDate(cell.dateKey);
-                      setActiveModal({ type: 'daySchedule', dateKey: cell.dateKey });
-                    }}
-                  >
-                    📍 {(m.startTime || m.time || '').slice(0, 5)} {m.title}
-                  </div>
-                ))}
+                <div className={cx('cal-mp-months-grid')}>
+                  {SHORT_MONTH_NAMES.map((label, idx) => (
+                    <button
+                      key={label}
+                      type="button"
+                      className={cx('cal-mp-month-btn', { active: idx === calMonth })}
+                      onClick={() => handleSelectMonth(idx)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
 
-                {dayReminders.map((r) => (
-                  <div
-                    key={r.id}
-                    className={cx('cal-event-pin', 'reminder')}
-                    title={r.title}
+                <div className={cx('cal-mp-week-actions')}>
+                  <button
+                    type="button"
+                    id="cal-prev-month"
+                    className={cx('cal-modern-today-btn')}
+                    onClick={() => handleNavigate(-1)}
                   >
-                    🔔 {(r.time || '').slice(0, 5)} {r.title}
-                  </div>
-                ))}
+                    Prev {calViewMode === 'week' ? 'week' : 'month'}
+                  </button>
+                  <button
+                    type="button"
+                    id="cal-today-btn"
+                    className={cx('cal-modern-today-btn', 'is-primary')}
+                    onClick={handleGoToday}
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
+                    id="cal-next-month"
+                    className={cx('cal-modern-today-btn')}
+                    onClick={() => handleNavigate(1)}
+                  >
+                    Next {calViewMode === 'week' ? 'week' : 'month'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
 
-                {dayTasks.map((t) => {
-                  const isEnd = (t.date || t.due_date) === cell.dateKey;
-                  const isStart = (t.startDate || t.start_date) === cell.dateKey;
-                  const spanLabel = isStart && !isEnd ? 'Start: ' : !isStart && !isEnd ? '↳ ' : '';
+          <div className={cx('cal-modern-summary-row')}>
+            {accessibleMembers.length > 0 && (
+              <div className={cx('cal-modern-avatar-stack')} aria-hidden="true">
+                {visibleHeaderMembers.map((member, idx) => {
+                  const src = getAvatarSource(member);
+                  const initials = member.initials || getUserInitials(member.name || member.email);
+                  return src ? (
+                    <img
+                      key={member.email || member.firebaseUid || idx}
+                      src={src}
+                      alt=""
+                      className={cx('cal-modern-avatar-img')}
+                    />
+                  ) : (
+                    <span
+                      key={member.email || member.firebaseUid || idx}
+                      className={cx('cal-modern-avatar-fallback')}
+                    >
+                      {initials}
+                    </span>
+                  );
+                })}
+                {extraHeaderMembers > 0 && (
+                  <span className={cx('cal-modern-avatar-more')}>+{extraHeaderMembers}</span>
+                )}
+              </div>
+            )}
+            <span className={cx('cal-modern-summary-text')}>
+              <span>
+                {accessibleMembers.length} {accessibleMembers.length === 1 ? 'Member' : 'Members'}
+              </span>
+              <span aria-hidden="true">•</span>
+              <span>
+                <CalendarIcon size={13} className={cx('cal-inline-icon')} /> {totalVisibleEvents}{' '}
+                {totalVisibleEvents === 1 ? 'Event' : 'Events'}
+              </span>
+            </span>
+          </div>
+        </div>
+
+        <div className={cx('cal-modern-actions')}>
+          <div className={cx('cal-modern-dropdown-wrap')} data-cal-menu="true">
+            <button
+              type="button"
+              className={cx('cal-modern-outline-btn', { 'is-active': calFilter !== 'all' })}
+              aria-expanded={filterDropdownOpen}
+              onClick={() => {
+                setFilterDropdownOpen((prev) => !prev);
+                setViewDropdownOpen(false);
+                setMonthPickerOpen(false);
+                setNewEventMenuOpen(false);
+              }}
+            >
+              <span>{filterLabel}</span>
+              <Filter size={14} />
+            </button>
+
+            {filterDropdownOpen && (
+              <div className={cx('cal-modern-dropdown-menu')} role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx('cal-modern-dropdown-item', { active: calFilter === 'all' })}
+                  onClick={() => {
+                    setCalFilter('all');
+                    setFilterDropdownOpen(false);
+                  }}
+                >
+                  All Events
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx('cal-modern-dropdown-item', { active: calFilter === 'meetings' })}
+                  onClick={() => {
+                    setCalFilter('meetings');
+                    setFilterDropdownOpen(false);
+                  }}
+                >
+                  All Meetings
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx('cal-modern-dropdown-item', { active: calFilter === 'pinned' })}
+                  onClick={() => {
+                    setCalFilter('pinned');
+                    setFilterDropdownOpen(false);
+                  }}
+                >
+                  Pinned Meetings
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx('cal-modern-dropdown-item', { active: calFilter === 'reminders' })}
+                  onClick={() => {
+                    setCalFilter('reminders');
+                    setFilterDropdownOpen(false);
+                  }}
+                >
+                  Reminders
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className={cx('cal-modern-dropdown-wrap')} data-cal-menu="true">
+            <button
+              type="button"
+              className={cx('cal-modern-outline-btn')}
+              aria-expanded={viewDropdownOpen}
+              onClick={() => {
+                setViewDropdownOpen((prev) => !prev);
+                setFilterDropdownOpen(false);
+                setMonthPickerOpen(false);
+                setNewEventMenuOpen(false);
+              }}
+            >
+              <span>{calViewMode === 'week' ? 'Week' : 'Month'}</span>
+              <ChevronDown size={14} />
+            </button>
+
+            {viewDropdownOpen && (
+              <div className={cx('cal-modern-dropdown-menu')} role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx('cal-modern-dropdown-item', { active: calViewMode === 'week' })}
+                  onClick={() => {
+                    setCalViewMode('week');
+                    setViewDropdownOpen(false);
+                  }}
+                >
+                  Week View
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx('cal-modern-dropdown-item', { active: calViewMode === 'month' })}
+                  onClick={() => {
+                    setCalViewMode('month');
+                    setViewDropdownOpen(false);
+                  }}
+                >
+                  Month View
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className={cx('cal-modern-dropdown-wrap')} data-cal-menu="true">
+            <button
+              type="button"
+              className={cx('cal-modern-primary-btn')}
+              aria-expanded={newEventMenuOpen}
+              onClick={() => {
+                setNewEventMenuOpen((prev) => !prev);
+                setFilterDropdownOpen(false);
+                setViewDropdownOpen(false);
+                setMonthPickerOpen(false);
+              }}
+            >
+              <span>New Event</span>
+              <Plus size={15} />
+            </button>
+
+            {newEventMenuOpen && (
+              <div className={cx('cal-modern-dropdown-menu')} role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx('cal-modern-dropdown-item')}
+                  onClick={() => handleOpenCreateModal('schedule')}
+                >
+                  Schedule meeting
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx('cal-modern-dropdown-item')}
+                  onClick={() => handleOpenCreateModal('instant')}
+                >
+                  Start instant meeting
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={cx('cal-modern-dropdown-item')}
+                  onClick={() => handleOpenCreateModal('reminder')}
+                >
+                  Add reminder
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Calendar Canvas */}
+      {calViewMode === 'week' ? (
+        <div className={cx('cal-timeline-wrap')}>
+          <div className={cx('cal-timeline-scroll')} ref={timelineScrollRef}>
+            <div className={cx('cal-timeline-shell')}>
+              {/* Sticky Day Header Row */}
+              <div className={cx('cal-timeline-header')}>
+                <div className={cx('cal-time-gutter-head')} />
+                {weekDays.map((day) => {
+                  const isToday = day.dateKey === todayStr;
                   return (
-                    <div
-                      key={t.id}
-                      className={cx('cal-event-pin', 'work')}
-                      title={`${t.project}: ${t.title}`}
+                    <button
+                      key={day.dateKey}
+                      type="button"
+                      className={cx('cal-timeline-day-head', {
+                        'is-today': isToday
+                      })}
+                      onClick={() => {
+                        setSelectedCalDate(day.dateKey);
+                        setActiveModal({ type: 'daySchedule', dateKey: day.dateKey });
+                      }}
                     >
                       <span>
-                        {spanLabel}
-                        {t.title}
+                        {day.weekdayShort}, {String(day.dayNum).padStart(2, '0')}
                       </span>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
-            );
-          })}
+
+              {/* Body Grid */}
+              <div
+                className={cx('cal-timeline-body')}
+                style={{ height: `${hoursList.length * HOUR_ROW_HEIGHT}px` }}
+              >
+                {/* Left Hour Axis */}
+                <div className={cx('cal-time-gutter')}>
+                  {hoursList.map((hour) => (
+                    <div
+                      key={hour}
+                      className={cx('cal-time-label')}
+                      style={{ height: `${HOUR_ROW_HEIGHT}px` }}
+                    >
+                      <span>{formatHourAxisLabel(hour)}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* 7 Day Columns */}
+                <div className={cx('cal-timeline-columns')}>
+                  <div className={cx('cal-hour-gridlines')} aria-hidden="true">
+                    {hoursList.map((hour) => (
+                      <div
+                        key={hour}
+                        className={cx('cal-hour-gridline')}
+                        style={{ height: `${HOUR_ROW_HEIGHT}px` }}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Current time red indicator line */}
+                  {showCurrentTimeLine && (
+                    <div
+                      className={cx('cal-current-time-line')}
+                      style={{ top: `${currentTimeTopPx}px` }}
+                      aria-hidden="true"
+                    >
+                      <div
+                        className={cx('cal-current-time-solid')}
+                        style={{
+                          left: `${Math.max(0, todayColIndex) * (100 / 7)}%`,
+                          width: `${100 / 7}%`
+                        }}
+                      >
+                        <span className={cx('cal-current-time-dot')} />
+                      </div>
+                    </div>
+                  )}
+
+                  {weekDays.map((day, dayIndex) => {
+                    const isToday = day.dateKey === todayStr;
+                    const dayEvents = weekEvents
+                      .filter((ev) => ev.dateKey === day.dateKey)
+                      .sort((a, b) => a.startMinutes - b.startMinutes);
+
+                    return (
+                      <div
+                        key={day.dateKey}
+                        className={cx('cal-timeline-col', {
+                          'has-hatched': isToday,
+                          'is-shaded': !isToday && day.isWeekend && dayEvents.length === 0
+                        })}
+                        onClick={() => {
+                          setSelectedEventId(null);
+                          setSelectedCalDate(day.dateKey);
+                        }}
+                      >
+                        {dayEvents.map((ev, evIdx) => {
+                          const topPx = Math.max(
+                            4,
+                            ((ev.startMinutes - startHour * 60) / 60) * HOUR_ROW_HEIGHT
+                          );
+                          const durationMins = Math.max(50, ev.endMinutes - ev.startMinutes);
+                          const heightPx = Math.max(
+                            72,
+                            (durationMins / 60) * HOUR_ROW_HEIGHT - 8
+                          );
+                          const isSelectedCard = selectedEventId === ev.id || ev.isLive;
+
+                          const prevEv = evIdx > 0 ? dayEvents[evIdx - 1] : null;
+                          const overlapsPrev =
+                            prevEv && ev.startMinutes < prevEv.endMinutes && evIdx % 2 === 1;
+
+                          return (
+                            <button
+                              key={ev.id}
+                              type="button"
+                              className={cx('cal-timeline-event', `tone-${ev.tone}`, {
+                                'is-highlighted': isSelectedCard,
+                                'is-shifted': Boolean(overlapsPrev)
+                              })}
+                              style={{
+                                top: `${topPx}px`,
+                                height: `${heightPx}px`
+                              }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedCalDate(day.dateKey);
+                                setPopoverDayIndex(dayIndex);
+                                setSelectedEventId((prev) => (prev === ev.id ? null : ev.id));
+                              }}
+                            >
+                              {isSelectedCard && (
+                                <svg
+                                  width="16"
+                                  height="16"
+                                  viewBox="0 0 24 24"
+                                  fill="currentColor"
+                                  aria-hidden="true"
+                                  className={cx('cal-event-sparkle')}
+                                >
+                                  <path d="M12 2l1.6 5.4L19 9l-5.4 1.6L12 16l-1.6-5.4L5 9l5.4-1.6L12 2zm7 12l.8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14z" />
+                                </svg>
+                              )}
+
+                              <span className={cx('cal-event-icon-badge')} aria-hidden="true">
+                                {ev.kind === 'meeting' ? (
+                                  ev.pinned ? (
+                                    <Pin size={14} />
+                                  ) : (
+                                    <Video size={14} />
+                                  )
+                                ) : ev.kind === 'reminder' ? (
+                                  <Bell size={14} />
+                                ) : (
+                                  <CheckSquare size={14} />
+                                )}
+                              </span>
+
+                              <div className={cx('cal-event-card-footer')}>
+                                <span className={cx('cal-event-card-title')}>{ev.title}</span>
+                                <span className={cx('cal-event-card-time')}>
+                                  {ev.startLabel} - {ev.endLabel}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Floating Event Detail Popover anchored in visible viewport */}
+          {selectedEvent && (
+            <aside
+              className={cx('cal-event-popover', {
+                'align-left': popoverDayIndex >= 4
+              })}
+              role="dialog"
+              aria-label={selectedEvent.title}
+            >
+              <div className={cx('cal-popover-top')}>
+                <div className={cx('cal-popover-title-chip')}>
+                  <span className={cx('cal-popover-monogram')}>
+                    {selectedEvent.title.trim().charAt(0).toUpperCase() || 'E'}
+                  </span>
+                  <span className={cx('cal-popover-chip-text')}>{selectedEvent.title}</span>
+                </div>
+
+                <div className={cx('cal-popover-top-actions')}>
+                  <button
+                    type="button"
+                    className={cx('cal-popover-icon-btn')}
+                    title="Edit or open day schedule"
+                    aria-label="Open day schedule"
+                    onClick={() =>
+                      setActiveModal({ type: 'daySchedule', dateKey: selectedEvent.dateKey })
+                    }
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  {selectedEvent.meeting?.canCancel && (
+                    <button
+                      type="button"
+                      className={cx('cal-popover-icon-btn', 'is-danger')}
+                      title="Cancel meeting"
+                      aria-label="Cancel meeting"
+                      disabled={cancellingEventId === selectedEvent.id}
+                      onClick={() => {
+                        if (selectedEvent.meeting) {
+                          void handleCancelSelectedMeeting(selectedEvent.meeting);
+                        }
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={cx('cal-popover-icon-btn')}
+                    aria-label="Close event details"
+                    onClick={() => setSelectedEventId(null)}
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              </div>
+
+              <div className={cx('cal-popover-body')}>
+                <p className={cx('cal-popover-kicker')}>
+                  {selectedEvent.kind === 'meeting'
+                    ? 'Event'
+                    : selectedEvent.kind === 'reminder'
+                      ? 'Reminder'
+                      : 'Task'}{' '}
+                  on{' '}
+                  {new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(
+                    parseLocalDate(selectedEvent.dateKey)
+                  )}
+                </p>
+                <h4 className={cx('cal-popover-heading')}>{selectedEvent.title}</h4>
+                <p className={cx('cal-popover-subtitle')}>{selectedEvent.subtitle}</p>
+
+                <div className={cx('cal-popover-time-chips')}>
+                  <span className={cx('cal-popover-meta-box')}>
+                    <Clock size={13} />
+                    <span>
+                      {formatTime24Short(selectedEvent.startMinutes)} -{' '}
+                      {formatTime24Short(selectedEvent.endMinutes)}
+                    </span>
+                  </span>
+                  <span className={cx('cal-popover-meta-box')}>
+                    {new Intl.DateTimeFormat(undefined, {
+                      day: '2-digit',
+                      month: 'long'
+                    }).format(parseLocalDate(selectedEvent.dateKey))}
+                  </span>
+                </div>
+
+                {selectedEvent.kind === 'meeting' && (
+                  <div className={cx('cal-popover-section')}>
+                    <span className={cx('cal-popover-section-label')}>Attendees:</span>
+                    <div className={cx('cal-popover-attendees-row')}>
+                      <div className={cx('cal-modern-avatar-stack')}>
+                        {selectedEvent.attendees.slice(0, 4).map((person, idx) => {
+                          const src = getAvatarSource(person);
+                          const initials =
+                            person.initials || getUserInitials(person.name || person.email);
+                          return src ? (
+                            <img
+                              key={person.firebaseUid || person.email || idx}
+                              src={src}
+                              alt={person.name || 'Attendee'}
+                              className={cx('cal-modern-avatar-img')}
+                            />
+                          ) : (
+                            <span
+                              key={person.firebaseUid || person.email || idx}
+                              className={cx('cal-modern-avatar-fallback')}
+                            >
+                              {initials}
+                            </span>
+                          );
+                        })}
+                        {selectedEvent.attendees.length > 4 && (
+                          <span className={cx('cal-modern-avatar-more')}>
+                            +{selectedEvent.attendees.length - 4}
+                          </span>
+                        )}
+                        {selectedEvent.attendees.length === 0 && (
+                          <span className={cx('cal-popover-empty-attendees')}>
+                            <Users size={13} /> Team invitees
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        className={cx('cal-popover-share-btn')}
+                        onClick={() => void handleShareMeetingLink(selectedEvent)}
+                      >
+                        <Link2 size={13} />
+                        <span>Share link</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {selectedEvent.hostName && (
+                  <p className={cx('cal-popover-host-line')}>
+                    Hosted by <strong>{selectedEvent.hostName}</strong>
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className={cx('cal-popover-cta')}
+                onClick={() => {
+                  if (selectedEvent.meeting && !selectedEvent.isEnded) {
+                    openMeteredMeetingModal(selectedEvent.meeting);
+                    setSelectedEventId(null);
+                  } else if (selectedEvent.task) {
+                    openTaskDetails(selectedEvent.task.id);
+                    setSelectedEventId(null);
+                  } else {
+                    setActiveModal({ type: 'daySchedule', dateKey: selectedEvent.dateKey });
+                    setSelectedEventId(null);
+                  }
+                }}
+              >
+                {selectedEvent.meeting && !selectedEvent.isEnded
+                  ? 'Join to Meeting'
+                  : selectedEvent.task
+                    ? 'Open Task Details'
+                    : 'View Day Schedule'}
+              </button>
+            </aside>
+          )}
         </div>
-      </div>
+      ) : (
+        /* Month View accessible via Week/Month dropdown */
+        <div className={cx('cal-month-table-wrap')}>
+          <div className={cx('cal-weekdays-row')}>
+            {WEEKDAY_NAMES.map((day) => (
+              <div key={day}>{day}</div>
+            ))}
+          </div>
+
+          <div className={cx('cal-days-month-grid')} id="cal-days-month-grid">
+            {monthCells.map((cell) => {
+              const isToday = cell.dateKey === todayStr;
+              const isSelected = cell.dateKey === selectedCalDate;
+
+              const dayMeetings =
+                calFilter === 'all' || calFilter === 'meetings' || calFilter === 'pinned'
+                  ? meetings.filter(
+                      (m) => m.date === cell.dateKey && (calFilter !== 'pinned' || m.pinned)
+                    )
+                  : [];
+              const dayReminders =
+                calFilter === 'all' || calFilter === 'reminders'
+                  ? reminders.filter((r) => r.date === cell.dateKey)
+                  : [];
+              const dayTasks =
+                calFilter === 'all'
+                  ? accessibleTasks.filter((t) => {
+                      const dueKey = t.date || t.due_date;
+                      const startKey = t.startDate || t.start_date;
+                      if (!dueKey) return false;
+                      if (dueKey === cell.dateKey) return true;
+                      if (startKey && cell.dateKey >= startKey && cell.dateKey <= dueKey)
+                        return true;
+                      return false;
+                    })
+                  : [];
+
+              return (
+                <div
+                  key={cell.dateKey}
+                  className={cx('cal-month-day-cell', {
+                    'other-month': cell.otherMonth,
+                    'is-today': isToday
+                  })}
+                  data-date={cell.dateKey}
+                  style={
+                    isSelected
+                      ? {
+                          borderColor: '#FF5722',
+                          borderWidth: '1.5px',
+                          boxShadow: 'inset 0 0 0 1px #FF5722'
+                        }
+                      : undefined
+                  }
+                  onClick={() => {
+                    setSelectedCalDate(cell.dateKey);
+                    setActiveModal({ type: 'daySchedule', dateKey: cell.dateKey });
+                  }}
+                >
+                  <div className={cx('cal-day-num')}>
+                    <span>{cell.dayNum}</span>
+                    {isToday && <span className={cx('cal-today-pill')}>TODAY</span>}
+                  </div>
+
+                  {dayMeetings.map((m) => (
+                    <div
+                      key={m.id}
+                      className={cx('cal-event-pin', 'meeting')}
+                      title={`${m.time || ''} — ${m.title} (${m.projectName || ''})`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedCalDate(cell.dateKey);
+                        setActiveModal({ type: 'daySchedule', dateKey: cell.dateKey });
+                      }}
+                    >
+                      {(m.startTime || m.time || '').slice(0, 5)} {m.title}
+                    </div>
+                  ))}
+
+                  {dayReminders.map((r) => (
+                    <div key={r.id} className={cx('cal-event-pin', 'reminder')} title={r.title}>
+                      {(r.time || '').slice(0, 5)} {r.title}
+                    </div>
+                  ))}
+
+                  {dayTasks.map((t) => {
+                    const isEnd = (t.date || t.due_date) === cell.dateKey;
+                    const isStart = (t.startDate || t.start_date) === cell.dateKey;
+                    const spanLabel =
+                      isStart && !isEnd ? 'Start: ' : !isStart && !isEnd ? '↳ ' : '';
+                    return (
+                      <div
+                        key={t.id}
+                        className={cx('cal-event-pin', 'work')}
+                        title={`${t.project}: ${t.title}`}
+                      >
+                        <span>
+                          {spanLabel}
+                          {t.title}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </section>
   );
 };

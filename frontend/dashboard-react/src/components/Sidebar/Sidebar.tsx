@@ -164,9 +164,10 @@ export const Sidebar: React.FC = () => {
       </nav>
 
       <div className={cx('nav-label')}>
+        <span>ADD PROJECTS</span>
         <button
           id="add-project"
-          className={cx('add-project-label')}
+          className={cx('tiny-plus')}
           type="button"
           aria-label="Add project"
           onClick={() => {
@@ -174,7 +175,7 @@ export const Sidebar: React.FC = () => {
             setActiveModal({ type: 'createProject' });
           }}
         >
-          ADD PROJECTS+
+          +
         </button>
       </div>
 

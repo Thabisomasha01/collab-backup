@@ -454,6 +454,14 @@ export const ProjectBoard: React.FC = () => {
     );
     let cancelled = false;
 
+    if (taskId.startsWith('sprint-')) {
+      setFetchedTask(null);
+      setTaskComments([]);
+      setTaskLoading(false);
+      setTaskError('');
+      return;
+    }
+
     setFetchedTask(null);
     setTaskLoading(!selectedTaskBase);
     setTaskError('');
