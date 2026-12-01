@@ -873,6 +873,7 @@ export const ProjectBoard: React.FC = () => {
         tabIndex={-1}
       >
         <header className={drawerStyles.header}>
+          <div className={drawerStyles['header-banner']} aria-hidden="true" />
           <div className={drawerStyles['title-wrap']}>
             <span className={drawerStyles['project-name']}>
               {selectedTaskProject?.name || project.name}
