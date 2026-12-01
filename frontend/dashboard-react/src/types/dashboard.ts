@@ -266,6 +266,9 @@ export interface TaskItem {
   sprintMembers?: ProjectMember[];
   assigneeFirebaseUid?: string | null;
   assignee_firebase_uid?: string | null;
+  assigneeFirebaseUids?: string[];
+  assignee_firebase_uids?: string[];
+  assignees?: ProjectMember[];
   assigneeName?: string;
   assigneeProfileImage?: string;
   submission_status?: string;

@@ -1987,6 +1987,7 @@ interface SprintAssignmentTask {
   title: string;
   status: string;
   assignee_firebase_uid: string | null;
+  assignee_firebase_uids?: string[];
   assignee_name?: string | null;
 }
 
@@ -2014,7 +2015,9 @@ const AssignSprintTaskModal: React.FC<{ projectId: string; sprintId: string }> =
   );
   const [tasks, setTasks] = useState<SprintAssignmentTask[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState('');
-  const [selectedMemberUid, setSelectedMemberUid] = useState('');
+  const [selectedMemberUids, setSelectedMemberUids] = useState<string[]>([]);
+  const [assignAllMembers, setAssignAllMembers] = useState(false);
+  const [unassignAllMembers, setUnassignAllMembers] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -2025,7 +2028,9 @@ const AssignSprintTaskModal: React.FC<{ projectId: string; sprintId: string }> =
     setLoadError('');
     setTasks([]);
     setSelectedTaskId('');
-    setSelectedMemberUid('');
+    setSelectedMemberUids([]);
+    setAssignAllMembers(false);
+    setUnassignAllMembers(false);
 
     api
       .get<{ data?: { tasks?: SprintAssignmentTask[] } }>(
@@ -2059,15 +2064,23 @@ const AssignSprintTaskModal: React.FC<{ projectId: string; sprintId: string }> =
     if (!selectedTask) return;
     setSubmitting(true);
     try {
+      const assigneeFirebaseUids = assignAllMembers
+        ? members.map((member) => member.firebaseUid)
+        : unassignAllMembers
+          ? []
+          : selectedMemberUids;
       const response = await api.patch(
         `/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(sprintId)}/tasks/${encodeURIComponent(selectedTask.task_id)}/assignee`,
-        { assigneeFirebaseUid: selectedMemberUid || null }
+        { assigneeFirebaseUids }
       );
+      const assignedMemberNames = members
+        .filter((member) => assigneeFirebaseUids.includes(member.firebaseUid))
+        .map((member) => member.name);
       addAuditLog(
         'Task assignment updated',
-        `${selectedTask.title} assigned to ${
-          members.find((member) => member.firebaseUid === selectedMemberUid)?.name || 'no one'
-        }.`,
+        assignedMemberNames.length
+          ? `${selectedTask.title} assigned to ${assignedMemberNames.join(', ')}.`
+          : `${selectedTask.title} has no assignees.`,
         'checkCircle'
       );
       showDashboardToast(
@@ -2104,7 +2117,7 @@ const AssignSprintTaskModal: React.FC<{ projectId: string; sprintId: string }> =
             <span className="messages-create-eyebrow">ASSIGN TEAM MEMBER</span>
             <h2>Assign Sprint Task</h2>
             <p className="modal-copy">
-              Choose a task in this sprint, then select an accepted project member.
+              Choose a task in this sprint, then select accepted project members.
             </p>
           </div>
           <button type="button" className="close-modal" aria-label="Close" onClick={closeModal}>
@@ -2142,7 +2155,15 @@ const AssignSprintTaskModal: React.FC<{ projectId: string; sprintId: string }> =
                       checked={selectedTaskId === item.task_id}
                       onChange={() => {
                         setSelectedTaskId(item.task_id);
-                        setSelectedMemberUid(item.assignee_firebase_uid || '');
+                        setSelectedMemberUids(
+                          item.assignee_firebase_uids?.length
+                            ? item.assignee_firebase_uids
+                            : item.assignee_firebase_uid
+                              ? [item.assignee_firebase_uid]
+                              : []
+                        );
+                        setAssignAllMembers(false);
+                        setUnassignAllMembers(false);
                       }}
                     />
                   </label>
@@ -2153,51 +2174,105 @@ const AssignSprintTaskModal: React.FC<{ projectId: string; sprintId: string }> =
 
           {selectedTask && (
             <fieldset className="project-task-assignment-members">
-              <legend>Assign to a project member</legend>
+              <legend>Assign project members</legend>
               {members.length ? (
-                <div
-                  className="project-task-assignee-options"
-                  role="radiogroup"
-                  aria-label="Project members"
-                >
-                  <label
-                    className={`project-task-assignee-option${selectedMemberUid ? '' : ' selected'}`}
+                <>
+                  <p className="modal-copy">
+                    Members already assigned are checked and unavailable for duplicate assignment.
+                  </p>
+                  <div
+                    className="project-task-assignee-options project-task-assignment-mode"
+                    role="radiogroup"
+                    aria-label="Assignment mode"
                   >
-                    <span className="project-task-assignee-option-avatar">—</span>
-                    <span>Unassigned</span>
-                    <input
-                      type="radio"
-                      name="sprint-task-assignee"
-                      checked={!selectedMemberUid}
-                      onChange={() => setSelectedMemberUid('')}
-                    />
-                  </label>
-                  {members.map((member) => {
-                    const uid = String(member.firebaseUid || '');
-                    const image = member.profileImage || '';
-                    return (
-                      <label
-                        key={uid}
-                        className={`project-task-assignee-option${selectedMemberUid === uid ? ' selected' : ''}`}
-                      >
-                        <span className="project-task-assignee-option-avatar">
-                          {image ? (
-                            <img src={image} alt="" />
-                          ) : (
-                            member.initials || getUserInitials(member.name || 'Project member')
-                          )}
-                        </span>
-                        <span>{member.name}</span>
-                        <input
-                          type="radio"
-                          name="sprint-task-assignee"
-                          checked={selectedMemberUid === uid}
-                          onChange={() => setSelectedMemberUid(uid)}
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
+                    <label className={`project-task-assignee-option${!assignAllMembers && !unassignAllMembers ? ' selected' : ''}`}>
+                      <span className="project-task-assignee-option-avatar">✓</span>
+                      <span>Choose members</span>
+                      <input
+                        type="radio"
+                        name="sprint-task-assignment-mode"
+                        checked={!assignAllMembers && !unassignAllMembers}
+                        onChange={() => {
+                          setAssignAllMembers(false);
+                          setUnassignAllMembers(false);
+                        }}
+                      />
+                    </label>
+                    <label className={`project-task-assignee-option${assignAllMembers ? ' selected' : ''}`}>
+                      <span className="project-task-assignee-option-avatar">◎</span>
+                      <span>Assign all members</span>
+                      <input
+                        type="radio"
+                        name="sprint-task-assignment-mode"
+                        checked={assignAllMembers}
+                        onChange={() => {
+                          setAssignAllMembers(true);
+                          setUnassignAllMembers(false);
+                        }}
+                      />
+                    </label>
+                    <label className={`project-task-assignee-option${unassignAllMembers ? ' selected' : ''}`}>
+                      <span className="project-task-assignee-option-avatar">—</span>
+                      <span>Unassign everyone</span>
+                      <input
+                        type="radio"
+                        name="sprint-task-assignment-mode"
+                        checked={unassignAllMembers}
+                        onChange={() => {
+                          setAssignAllMembers(false);
+                          setUnassignAllMembers(true);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div
+                    className="project-task-assignee-options project-task-assignee-checkboxes"
+                    aria-label="Project members"
+                  >
+                    {members.map((member) => {
+                      const uid = String(member.firebaseUid || '');
+                      const image = member.profileImage || '';
+                      const alreadyAssigned = Boolean(
+                        selectedTask.assignee_firebase_uids?.includes(uid) ||
+                          (!selectedTask.assignee_firebase_uids?.length &&
+                            selectedTask.assignee_firebase_uid === uid)
+                      );
+                      const checked =
+                        !unassignAllMembers &&
+                        (assignAllMembers || alreadyAssigned || selectedMemberUids.includes(uid));
+                      return (
+                        <label
+                          key={uid}
+                          className={`project-task-assignee-option${checked ? ' selected' : ''}${alreadyAssigned ? ' already-assigned' : ''}`}
+                        >
+                          <span className="project-task-assignee-option-avatar">
+                            {image ? (
+                              <img src={image} alt="" />
+                            ) : (
+                              member.initials || getUserInitials(member.name || 'Project member')
+                            )}
+                          </span>
+                          <span>
+                            {member.name}
+                            {alreadyAssigned && <small className="project-task-assigned-label">Already assigned</small>}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={assignAllMembers || unassignAllMembers || alreadyAssigned}
+                            onChange={(event) => {
+                              setSelectedMemberUids((current) =>
+                                event.target.checked
+                                  ? [...new Set([...current, uid])]
+                                  : current.filter((selectedUid) => selectedUid !== uid)
+                              );
+                            }}
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
               ) : (
                 <p className="modal-copy">No accepted project members are available to assign.</p>
               )}

@@ -1942,6 +1942,19 @@ body.dark-mode .project-task-row-meta-value, [data-theme="dark"] .project-task-r
 
 }
 
+.project-task-assignment-modal .project-task-assignment-mode {
+
+    max-height: none;
+    margin-bottom: 8px;
+
+}
+
+.project-task-assignment-modal .project-task-assignee-checkboxes {
+
+    overflow-y: auto;
+
+}
+
 .modal label.project-task-assignee-option {
 
     display: grid;
@@ -1953,6 +1966,24 @@ body.dark-mode .project-task-row-meta-value, [data-theme="dark"] .project-task-r
     border: 1px solid #E5EBE9;
     border-radius: 8px;
     cursor: pointer;
+
+}
+
+.project-task-assignee-option.already-assigned {
+
+    cursor: not-allowed;
+    opacity: .76;
+
+}
+
+.project-task-assigned-label {
+
+    display: block;
+    margin-top: 2px;
+    color: #64748B;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: normal;
 
 }
 
@@ -1988,12 +2019,19 @@ body.dark-mode .project-task-row-meta-value, [data-theme="dark"] .project-task-r
 
 }
 
-.project-task-assignee-option input[type="radio"] {
+.project-task-assignee-option input[type="radio"],
+.project-task-assignee-option input[type="checkbox"] {
 
     width: 16px;
     height: 16px;
     margin: 0;
     accent-color: #287B6E;
+
+}
+
+.project-task-assignee-option input[type="checkbox"] {
+
+    border-radius: 4px;
 
 }
 

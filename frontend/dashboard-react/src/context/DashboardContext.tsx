@@ -264,6 +264,31 @@ export function normalizeTaskRecord(task: any, project: Project): TaskItem {
     sprintMembers,
     assigneeFirebaseUid: task.assignee_firebase_uid || task.assigneeFirebaseUid || null,
     assignee_firebase_uid: task.assignee_firebase_uid || task.assigneeFirebaseUid || null,
+    assigneeFirebaseUids: Array.isArray(task.assignee_firebase_uids)
+      ? task.assignee_firebase_uids
+      : Array.isArray(task.assigneeFirebaseUids)
+        ? task.assigneeFirebaseUids
+        : task.assignee_firebase_uid || task.assigneeFirebaseUid
+          ? [task.assignee_firebase_uid || task.assigneeFirebaseUid]
+          : undefined,
+    assignee_firebase_uids: Array.isArray(task.assignee_firebase_uids)
+      ? task.assignee_firebase_uids
+      : Array.isArray(task.assigneeFirebaseUids)
+        ? task.assigneeFirebaseUids
+        : task.assignee_firebase_uid || task.assigneeFirebaseUid
+          ? [task.assignee_firebase_uid || task.assigneeFirebaseUid]
+          : undefined,
+    assignees: Array.isArray(task.assignees)
+      ? task.assignees.map((member: any) => ({
+          ...member,
+          uid: member.uid || member.firebaseUid || member.firebase_uid || '',
+          firebaseUid: member.firebaseUid || member.firebase_uid || member.uid || undefined,
+          firebase_uid: member.firebase_uid || member.firebaseUid || member.uid || undefined,
+          name: member.name || member.full_name || 'Team Member',
+          profileImage: member.profileImage || member.profile_image || member.photoURL || '',
+          profile_image: member.profile_image || member.profileImage || member.photoURL || ''
+        }))
+      : [],
     assigneeName: task.assignee_name || task.assigneeName || '',
     assigneeProfileImage: task.assignee_profile_image || task.assigneeProfileImage || '',
     taskSubmissionStatus: task.task_submission_status || task.taskSubmissionStatus || 'Not submitted',

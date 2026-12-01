@@ -41,7 +41,7 @@ import styles from './TaskDetails.module.css';
 
 type TaskViewerTab = 'overview' | 'list' | 'board' | 'files';
 type TaskAsideTab = 'subtasks' | 'comments' | 'activities';
-type DueFilterKey = 'all' | 'march17' | 'overdue' | 'unscheduled';
+type DueFilterKey = 'all' | 'overdue' | 'unscheduled' | `date:${string}`;
 type PriorityFilterKey = 'all' | TaskPriority;
 type ToolbarDropdown = 'due' | 'assignee' | 'priority' | 'advance' | null;
 
@@ -413,15 +413,44 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     return Array.from(map.values());
   }, [assignees]);
 
+  const dueDateOptions = useMemo(() => {
+    const dateKeys = [...new Set(
+      boardItems
+        .map((item) => item.dueDateKey?.slice(0, 10))
+        .filter((date): date is string => Boolean(date && /^\d{4}-\d{2}-\d{2}$/.test(date)))
+    )].sort();
+    return dateKeys.map((date) => ({
+      key: `date:${date}` as DueFilterKey,
+      date,
+      label: formatDate(date)
+    }));
+  }, [boardItems]);
+
+  const todayDateKey = (() => {
+    const today = new Date();
+    return [
+      today.getFullYear(),
+      String(today.getMonth() + 1).padStart(2, '0'),
+      String(today.getDate()).padStart(2, '0')
+    ].join('-');
+  })();
+
   const filteredBoardItems = useMemo(() => {
     return boardItems.filter((item) => {
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (priorityFilter !== 'all') {
         if ((item.priority || '') !== priorityFilter) return false;
       }
-      if (dueFilter === 'march17' && !String(item.due || '').includes('March 17')) return false;
-      if (dueFilter === 'overdue' && !item.overdue) return false;
-      if (dueFilter === 'unscheduled' && Boolean(item.due)) return false;
+      const dueDateKey = item.dueDateKey?.slice(0, 10);
+      if (dueFilter.startsWith('date:') && dueDateKey !== dueFilter.slice(5)) return false;
+      if (
+        dueFilter === 'overdue' &&
+        (!dueDateKey ||
+          dueDateKey >= todayDateKey ||
+          item.status === 'Done' ||
+          item.status === 'Launched')
+      ) return false;
+      if (dueFilter === 'unscheduled' && dueDateKey) return false;
       if (assigneeFilter !== 'all') {
         if (assigneeFilter === 'unassigned') {
           if (item.assignees.length > 0) return false;
@@ -431,7 +460,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
       }
       return true;
     });
-  }, [boardItems, statusFilter, priorityFilter, dueFilter, assigneeFilter]);
+  }, [boardItems, statusFilter, priorityFilter, dueFilter, assigneeFilter, todayDateKey]);
 
   const activeAdvanceCount = statusFilter !== 'all' ? 1 : 0;
   const hasAnyFilter =
@@ -442,12 +471,12 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
   const dueFilterLabel =
     dueFilter === 'all'
-      ? 'March 17 - 20'
-      : dueFilter === 'march17'
-        ? 'March 17'
-        : dueFilter === 'overdue'
-          ? 'Overdue'
-          : 'No date';
+      ? 'All'
+      : dueFilter === 'overdue'
+        ? 'Overdue'
+        : dueFilter === 'unscheduled'
+          ? 'No date'
+          : dueDateOptions.find((option) => option.key === dueFilter)?.label || 'All';
 
   const priorityFilterLabel =
     priorityFilter === 'all'
@@ -923,14 +952,12 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
           </button>
           {openToolbarDropdown === 'due' && (
             <div className={styles['toolbar-popover']} role="menu">
-              {(
-                [
-                  ['all', 'All (March 17 - 20)'],
-                  ['march17', 'March 17'],
-                  ['overdue', 'Overdue'],
-                  ['unscheduled', 'No date']
-                ] as const
-              ).map(([key, label]) => (
+              {[
+                { key: 'all' as DueFilterKey, label: 'All' },
+                ...dueDateOptions,
+                { key: 'overdue' as DueFilterKey, label: 'Overdue' },
+                { key: 'unscheduled' as DueFilterKey, label: 'No date' }
+              ].map(({ key, label }) => (
                 <button
                   key={key}
                   type="button"
@@ -1152,7 +1179,12 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     )
       .trim()
       .toLowerCase();
-    const isCurrentUserAssigned = Boolean(currentUid && assignedUid === currentUid);
+    const assignedUids = Array.isArray(task.assigneeFirebaseUids)
+      ? task.assigneeFirebaseUids.map((uid) => uid.trim().toLowerCase())
+      : [];
+    const isCurrentUserAssigned = Boolean(
+      currentUid && (assignedUid === currentUid || assignedUids.includes(currentUid))
+    );
     const isSubmittableStatus = !['Pending Review', 'Completed'].includes(submissionStatus);
     const canSubmitTask = Boolean(
       onSubmitTask &&
@@ -1226,7 +1258,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                       key={member.firebaseUid || member.firebase_uid || member.email || `${member.name}-${index}`}
                       className={styles['aside-assignee']}
                     >
-                      <PersonAvatar person={member} size={20} />
                       <span>{member.name || member.email || 'Team member'}</span>
                     </span>
                   ))
@@ -2103,43 +2134,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                       )}
                     </div>
                   )}
-                </section>
-
-                <hr className={styles['section-divider']} />
-
-                <section aria-labelledby="task-assignee-heading">
-                  <h2 id="task-assignee-heading" className={styles['section-title']}>
-                    Assignee
-                  </h2>
-                  <div className={styles['assignees-row']}>
-                    {assignees.length > 0 ? (
-                      assignees.map((member, idx) => (
-                        <div
-                          key={member.uid || member.firebaseUid || member.email || `${member.name}-${idx}`}
-                          className={styles['assignee-item']}
-                        >
-                          <PersonAvatar person={member} />
-                          <div className={styles['assignee-info']}>
-                            <span className={styles['assignee-name']}>
-                              {member.name || 'Team Member'}
-                            </span>
-                            {member.role ? (
-                              <span className={styles['assignee-role']}>{member.role}</span>
-                            ) : (
-                              <button
-                                type="button"
-                                className={styles['add-role-btn']}
-                              >
-                                + Add role
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <p className={styles['description-text']}>No assignees listed.</p>
-                    )}
-                  </div>
                 </section>
 
                 <hr className={styles['section-divider']} />

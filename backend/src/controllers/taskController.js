@@ -4,39 +4,94 @@ const { pool, query } = require('../config/db');
 const MAX_TASK_SUBMISSION_MEDIA_BYTES = 100 * 1024 * 1024;
 const MAX_TASK_SUBMISSION_ATTACHMENTS = 10;
 
-const sprintMemberUids = sprint => {
-    const members = Array.isArray(sprint?.memberFirebaseUids)
-        ? sprint.memberFirebaseUids
-        : Array.isArray(sprint?.member_firebase_uids)
-            ? sprint.member_firebase_uids
-            : [sprint?.assigneeFirebaseUid || sprint?.assignee_firebase_uid];
-    return [...new Set(members
-        .filter(uid => typeof uid === 'string')
-        .map(uid => uid.trim())
-        .filter(Boolean))];
-};
-
-const projectSprintMemberUids = project => [...new Set(
-    (Array.isArray(project?.sprints) ? project.sprints : [])
-        .flatMap(sprintMemberUids)
-)];
-
-const notifyTaskAssignee = async ({ recipientUid, actorUid, project, taskId, taskTitle }) => {
-    if (!recipientUid || recipientUid === actorUid) return;
-    await query(
-        `INSERT INTO notifications (
-             recipient_firebase_uid, project_id, related_task_id,
-             type, title, detail, avatar, tone_class
-         )
-         VALUES ($1, $2, $3, 'task_assigned',
-                 'You were assigned a task', $4, '✓', 'blue-bg')`,
-        [
-            recipientUid,
-            project.project_id,
-            taskId,
-            `You were assigned "${taskTitle}" in ${project.name}.`
-        ]
-    );
+const notifyTaskParticipants = async ({
+    projectId,
+    taskId,
+    taskTitle,
+    actorUid,
+    actorName,
+    type,
+    title,
+    detail,
+    toneClass = 'blue-bg',
+    recipientUids
+}) => {
+    const actorInitials = String(actorName || '')
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map(part => part[0] || '')
+        .join('')
+        .toUpperCase() || '•';
+    try {
+        if (recipientUids) {
+            await query(
+                `INSERT INTO notifications (
+                     recipient_firebase_uid, project_id, related_task_id,
+                     type, title, detail, avatar, tone_class
+                 )
+                 SELECT DISTINCT recipient_uid, $2, $3::uuid, $4, $5, $6, $7, $8
+                 FROM unnest($1::text[]) AS recipients(recipient_uid)
+                 WHERE recipient_uid IS NOT NULL
+                   AND recipient_uid <> $9`,
+                [
+                    recipientUids,
+                    projectId,
+                    taskId,
+                    type,
+                    title,
+                    detail,
+                    actorInitials,
+                    toneClass,
+                    actorUid
+                ]
+            );
+        } else {
+            await query(
+                `WITH recipients AS (
+                     SELECT project.creator_firebase_uid AS firebase_uid
+                     FROM projects project
+                     WHERE project.project_id = $1
+                     UNION
+                     SELECT assigned.firebase_uid
+                     FROM project_tasks task
+                     CROSS JOIN LATERAL unnest(
+                         CASE
+                             WHEN cardinality(task.assignee_firebase_uids) > 0
+                                 THEN task.assignee_firebase_uids
+                             WHEN task.assignee_firebase_uid IS NOT NULL
+                                 THEN ARRAY[task.assignee_firebase_uid]
+                             ELSE '{}'::text[]
+                         END
+                     ) AS assigned(firebase_uid)
+                     WHERE task.project_id = $1
+                       AND task.task_id = $2::uuid
+                 )
+                 INSERT INTO notifications (
+                     recipient_firebase_uid, project_id, related_task_id,
+                     type, title, detail, avatar, tone_class
+                 )
+                 SELECT firebase_uid, $1, $2::uuid, $4, $5, $6, $7, $8
+                 FROM recipients
+                 WHERE firebase_uid IS NOT NULL
+                   AND firebase_uid <> $3`,
+                [
+                    projectId,
+                    taskId,
+                    actorUid,
+                    type,
+                    title,
+                    detail,
+                    actorInitials,
+                    toneClass
+                ]
+            );
+        }
+        return null;
+    } catch (error) {
+        console.error(`Task notification "${type}" for "${taskTitle}" could not be created:`, error);
+        return 'The task action completed, but one or more participants could not be notified.';
+    }
 };
 
 const normalizeTaskSubmissionAttachments = value => {
@@ -488,13 +543,8 @@ const markDependencyWarnings = async (taskId, reason, actorUid, taskTitle) => {
     if (!updated.rowCount) return;
     const dependentIds = [...new Set(updated.rows.map(row => row.dependent_task_id))];
     const dependents = await query(
-        `SELECT dependent.task_id, dependent.project_id,
-                project.creator_firebase_uid,
-                COALESCE((
-                    SELECT jsonb_agg(sprint.details)
-                    FROM project_sprints sprint
-                    WHERE sprint.project_id = project.project_id
-                ), '[]'::jsonb) AS sprints
+        `SELECT dependent.task_id, dependent.project_id, dependent.title,
+                project.name AS project_name
          FROM project_tasks dependent
          JOIN projects project ON project.project_id = dependent.project_id
          WHERE dependent.task_id = ANY($1::uuid[])`,
@@ -505,28 +555,22 @@ const markDependencyWarnings = async (taskId, reason, actorUid, taskTitle) => {
         : reason === 'blocked_and_due_date_postponed'
             ? `A predecessor task for "${taskTitle}" is blocked and has a later due date.`
             : `A predecessor task for "${taskTitle}" has a later due date.`;
-    const notifications = new Set();
+    let notificationWarning = null;
     for (const dependent of dependents.rows) {
-        const recipients = new Set([
-            dependent.creator_firebase_uid,
-            ...projectSprintMemberUids(dependent)
-        ]);
-        for (const recipientUid of recipients) {
-            if (!recipientUid || recipientUid === actorUid) continue;
-            const key = `${recipientUid}:${dependent.task_id}`;
-            if (notifications.has(key)) continue;
-            notifications.add(key);
-            await query(
-                `INSERT INTO notifications (
-                     recipient_firebase_uid, project_id, related_task_id,
-                     type, title, detail, avatar, tone_class
-                 )
-                 VALUES ($1, $2, $3, 'task_dependency_warning',
-                         'Task dependency needs attention', $4, '!', 'orange-bg')`,
-                [recipientUid, dependent.project_id, dependent.task_id, detail]
-            );
-        }
+        const warning = await notifyTaskParticipants({
+            projectId: dependent.project_id,
+            taskId: dependent.task_id,
+            taskTitle: dependent.title,
+            actorUid,
+            actorName: 'A project member',
+            type: 'task_dependency_warning',
+            title: 'Task dependency needs attention',
+            detail: `${detail} in ${dependent.project_name}`,
+            toneClass: 'orange-bg'
+        });
+        if (warning) notificationWarning = warning;
     }
+    return notificationWarning;
 };
 
 const getProjectAndCheckAccess = async (projectId, firebaseUid, ownerOnly = false) => {
@@ -689,8 +733,10 @@ const getProjectTasks = async (req, res) => {
                     t.status,
                     t.priority,
                     t.assignee_firebase_uid,
+                    t.assignee_firebase_uids,
                     assignee.full_name AS assignee_name,
                     assignee.profile_image AS assignee_profile_image,
+                    COALESCE(assignee_profiles.members, '[]'::jsonb) AS assignees,
                     COALESCE(dependencies.items, '[]'::jsonb) AS dependencies,
                     COALESCE(dependencies.has_warning, FALSE) AS has_dependency_warning,
                     t.start_date,
@@ -704,6 +750,15 @@ const getProjectTasks = async (req, res) => {
                   ON assigned_sprint.sprint_id = t.sprint_id
                 LEFT JOIN user_profiles assignee
                   ON assignee.firebase_uid = t.assignee_firebase_uid
+                LEFT JOIN LATERAL (
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'firebaseUid', assigned.firebase_uid,
+                        'name', profile.full_name,
+                        'profileImage', profile.profile_image
+                    ) ORDER BY assigned.ordinality) AS members
+                    FROM unnest(t.assignee_firebase_uids) WITH ORDINALITY AS assigned(firebase_uid, ordinality)
+                    LEFT JOIN user_profiles profile ON profile.firebase_uid = assigned.firebase_uid
+                ) assignee_profiles ON TRUE
                 LEFT JOIN messages context_message
                   ON context_message.message_id = t.chat_message_id
                  AND EXISTS (
@@ -753,6 +808,7 @@ const getProjectTasks = async (req, res) => {
                     $3::boolean = FALSE
                     OR p.creator_firebase_uid = $2
                     OR t.assignee_firebase_uid = $2
+                    OR $2 = ANY(t.assignee_firebase_uids)
                     OR EXISTS (
                         SELECT 1
                         FROM project_sprints sprint
@@ -836,8 +892,10 @@ const getProjectTaskDetails = async (req, res) => {
                     ), '[]'::jsonb) AS task_submission_attachments,
                     task.status, task.priority, task.start_date, task.due_date,
                     task.assignee_firebase_uid,
+                    task.assignee_firebase_uids,
                     assignee.full_name AS assignee_name,
                     assignee.profile_image AS assignee_profile_image,
+                    COALESCE(assignee_profiles.members, '[]'::jsonb) AS assignees,
                     task.chat_message_id::text AS chat_message_id,
                     message.conversation_id::text AS chat_conversation_id,
                     COALESCE((
@@ -869,6 +927,17 @@ const getProjectTaskDetails = async (req, res) => {
                              ON assigned_sprint.sprint_id = task.sprint_id
                          LEFT JOIN user_profiles assignee
                              ON assignee.firebase_uid = task.assignee_firebase_uid
+                         LEFT JOIN LATERAL (
+                             SELECT jsonb_agg(jsonb_build_object(
+                                 'firebaseUid', assigned.firebase_uid,
+                                 'name', profile.full_name,
+                                 'profileImage', profile.profile_image
+                             ) ORDER BY assigned.ordinality) AS members
+                             FROM unnest(task.assignee_firebase_uids)
+                                 WITH ORDINALITY AS assigned(firebase_uid, ordinality)
+                             LEFT JOIN user_profiles profile
+                                 ON profile.firebase_uid = assigned.firebase_uid
+                         ) assignee_profiles ON TRUE
                          LEFT JOIN messages message
                              ON message.message_id = task.chat_message_id
                             AND EXISTS (
@@ -1087,7 +1156,7 @@ const addProjectTaskAttachments = async (req, res) => {
         client = await pool.connect();
         await client.query('BEGIN');
         const taskResult = await client.query(
-            `SELECT description_attachments
+            `SELECT title, description_attachments
              FROM project_tasks
              WHERE project_id = $1 AND task_id = $2::uuid
              FOR UPDATE`,
@@ -1124,8 +1193,19 @@ const addProjectTaskAttachments = async (req, res) => {
         );
         await client.query('COMMIT');
 
+        const notificationWarning = await notifyTaskParticipants({
+            projectId: project.project_id,
+            taskId,
+            taskTitle: taskResult.rows[0].title,
+            actorUid: req.firebaseUid,
+            actorName: uploadedBy,
+            type: 'task_files_added',
+            title: 'Files added to a task',
+            detail: `${uploadedBy} added ${uploaded.length === 1 ? 'a file' : `${uploaded.length} files`} to "${taskResult.rows[0].title}" in ${project.name}.`
+        });
         return res.status(201).json({
             success: true,
+            ...(notificationWarning ? { notificationWarning } : {}),
             data: {
                 attachments: uploaded.map(({ data, ...metadata }, index) => ({
                     ...metadata,
@@ -1178,7 +1258,7 @@ const deleteProjectTaskAttachmentForUser = async (req, res) => {
         client = await pool.connect();
         await client.query('BEGIN');
         const taskResult = await client.query(
-            `SELECT description_attachments, task_submission_attachments
+            `SELECT title, description_attachments, task_submission_attachments
              FROM project_tasks
              WHERE project_id = $1 AND task_id = $2::uuid
              FOR UPDATE`,
@@ -1258,8 +1338,27 @@ const deleteProjectTaskAttachmentForUser = async (req, res) => {
         }
         await client.query('COMMIT');
 
+        let notificationWarning = null;
+        if (permanentlyDeleted) {
+            const actorName =
+                req.firebaseUser?.name ||
+                req.firebaseUser?.displayName ||
+                req.firebaseEmail ||
+                'A project member';
+            notificationWarning = await notifyTaskParticipants({
+                projectId: project.project_id,
+                taskId,
+                taskTitle: task.title,
+                actorUid: req.firebaseUid,
+                actorName,
+                type: 'task_file_deleted',
+                title: 'A task file was removed',
+                detail: `${actorName} permanently removed a file from "${task.title}" in ${project.name}.`
+            });
+        }
         return res.status(200).json({
             success: true,
+            ...(notificationWarning ? { notificationWarning } : {}),
             data: {
                 deletedForCurrentUser: true,
                 permanentlyDeleted,
@@ -1341,6 +1440,7 @@ const submitProjectTaskForReview = async (req, res) => {
             `SELECT task.task_id, task.title, task.status,
                     task.task_submission_status,
                     task.assignee_firebase_uid,
+                    task.assignee_firebase_uids,
                     project.name AS project_name,
                     project.creator_firebase_uid AS project_creator_firebase_uid,
                     project.creator_initials
@@ -1360,7 +1460,10 @@ const submitProjectTaskForReview = async (req, res) => {
         }
 
         const task = taskResult.rows[0];
-        if (task.assignee_firebase_uid !== req.firebaseUid) {
+        if (
+            task.assignee_firebase_uid !== req.firebaseUid &&
+            !(task.assignee_firebase_uids || []).includes(req.firebaseUid)
+        ) {
             await client.query('ROLLBACK');
             return res.status(403).json({
                 success: false,
@@ -1420,29 +1523,22 @@ const submitProjectTaskForReview = async (req, res) => {
         if (!saved.rowCount) throw new Error('Task submission did not persist.');
         await client.query('COMMIT');
 
-        let notificationWarning = null;
-        if (task.project_creator_firebase_uid !== req.firebaseUid) {
-            try {
-                await query(
-                    `INSERT INTO notifications (
-                        recipient_firebase_uid, project_id, related_task_id,
-                        type, title, detail, avatar, tone_class
-                     )
-                     VALUES ($1, $2, $3, 'task_submitted_for_review', $4, $5, $6, 'orange-bg')`,
-                    [
-                        task.project_creator_firebase_uid,
-                        project.project_id,
-                        taskId,
-                        'Project task ready for review',
-                        `${req.firebaseUser?.name || req.firebaseUser?.displayName || req.firebaseEmail || 'A project member'} submitted "${task.title}" in "${task.project_name}" for review.`,
-                        task.creator_initials || '•'
-                    ]
-                );
-            } catch (notificationError) {
-                console.error('Task submission saved, but its notification could not be created:', notificationError);
-                notificationWarning = 'The submission was saved, but the project owner could not be notified.';
-            }
-        }
+        const actorName =
+            req.firebaseUser?.name ||
+            req.firebaseUser?.displayName ||
+            req.firebaseEmail ||
+            'A project member';
+        const notificationWarning = await notifyTaskParticipants({
+            projectId: project.project_id,
+            taskId,
+            taskTitle: task.title,
+            actorUid: req.firebaseUid,
+            actorName,
+            type: 'task_submitted_for_review',
+            title: 'Project task ready for review',
+            detail: `${actorName} submitted "${task.title}" in ${project.name} for review.`,
+            toneClass: 'orange-bg'
+        });
 
         return res.status(200).json({
             success: true,
@@ -1574,38 +1670,24 @@ const reviewProjectTaskSubmission = async (req, res) => {
         );
         await client.query('COMMIT');
 
-        let notificationWarning = null;
-        const reviewRecipients = projectSprintMemberUids(project)
-            .filter(memberUid => memberUid !== req.firebaseUid);
-        for (const recipientUid of reviewRecipients) {
-            try {
-                await query(
-                    `INSERT INTO notifications (
-                        recipient_firebase_uid, project_id, related_task_id,
-                        type, title, detail, avatar, tone_class
-                     )
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-                    [
-                        recipientUid,
-                        project.project_id,
-                        taskId,
-                        decision === 'accept' ? 'task_submission_accepted' : 'task_changes_requested',
-                        decision === 'accept' ? 'Task submission accepted' : 'Task changes requested',
-                        decision === 'accept'
-                            ? `Your submission for "${task.title}" was accepted.`
-                            : `Changes were requested for your submission for "${task.title}".`,
-                        project.creator_initials || '•',
-                        decision === 'accept' ? 'green-bg' : 'orange-bg'
-                    ]
-                );
-            } catch (notificationError) {
-                console.error(
-                    `Task review saved, but member ${recipientUid} could not be notified:`,
-                    notificationError
-                );
-                notificationWarning = 'The review was saved, but one or more project members could not be notified.';
-            }
-        }
+        const actorName =
+            req.firebaseUser?.name ||
+            req.firebaseUser?.displayName ||
+            req.firebaseEmail ||
+            'The project owner';
+        const notificationWarning = await notifyTaskParticipants({
+            projectId: project.project_id,
+            taskId,
+            taskTitle: task.title,
+            actorUid: req.firebaseUid,
+            actorName,
+            type: decision === 'accept' ? 'task_submission_accepted' : 'task_changes_requested',
+            title: decision === 'accept' ? 'Task submission accepted' : 'Task changes requested',
+            detail: decision === 'accept'
+                ? `${actorName} accepted the submission for "${task.title}" in ${project.name}.`
+                : `${actorName} requested changes to "${task.title}" in ${project.name}: ${comment}`,
+            toneClass: decision === 'accept' ? 'green-bg' : 'orange-bg'
+        });
         return res.status(200).json({
             success: true,
             message: decision === 'accept'
@@ -1727,6 +1809,17 @@ const createProjectTaskComment = async (req, res) => {
             req.firebaseUser?.displayName ||
             req.firebaseEmail ||
             'Project member';
+        const taskTitleResult = await query(
+            'SELECT title FROM project_tasks WHERE project_id = $1 AND task_id = $2::uuid LIMIT 1',
+            [project.project_id, req.params.taskId]
+        );
+        if (!taskTitleResult.rowCount) {
+            return res.status(404).json({
+                success: false,
+                code: 'TASK_NOT_FOUND',
+                message: 'Task not found.'
+            });
+        }
         const result = await query(
             `
                 WITH inserted_comment AS (
@@ -1781,8 +1874,19 @@ const createProjectTaskComment = async (req, res) => {
                 message: 'Task not found.'
             });
         }
+        const notificationWarning = await notifyTaskParticipants({
+            projectId: project.project_id,
+            taskId: req.params.taskId,
+            taskTitle: taskTitleResult.rows[0].title,
+            actorUid: req.firebaseUid,
+            actorName: authorName,
+            type: 'task_comment_added',
+            title: 'New task comment',
+            detail: `${authorName} commented on "${taskTitleResult.rows[0].title}" in ${project.name}.`
+        });
         return res.status(201).json({
             success: true,
+            ...(notificationWarning ? { notificationWarning } : {}),
             data: { comment: result.rows[0] }
         });
     } catch (error) {
@@ -1866,9 +1970,11 @@ const createProjectTask = async (req, res) => {
                     task_id, project_id, title, description, category,
                     status, start_date, due_date,
                     created_by_firebase_uid, chat_message_id, description_attachments,
-                    priority, tags, assignee_firebase_uid, sprint_id
+                    priority, tags, assignee_firebase_uid, sprint_id,
+                    assignee_firebase_uids
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::uuid, $11::jsonb, $12, $13::jsonb, $14, $15::uuid)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::uuid, $11::jsonb, $12, $13::jsonb, $14, $15::uuid,
+                    CASE WHEN $14::text IS NULL THEN '{}'::text[] ELSE ARRAY[$14::text] END)
                 RETURNING task_id
             `,
             [
@@ -1889,19 +1995,21 @@ const createProjectTask = async (req, res) => {
                 normalized.value.sprintId
             ]
         );
-        let notificationWarning = null;
-        try {
-            await notifyTaskAssignee({
-                recipientUid: normalized.value.assigneeFirebaseUid,
-                actorUid: req.firebaseUid,
-                project,
-                taskId: result.rows[0].task_id,
-                taskTitle: normalized.value.title
-            });
-        } catch (notificationError) {
-            console.error('Task was created, but its assignee could not be notified:', notificationError);
-            notificationWarning = 'The task was created, but its assignee could not be notified.';
-        }
+        const actorName =
+            req.firebaseUser?.name ||
+            req.firebaseUser?.displayName ||
+            req.firebaseEmail ||
+            'A project member';
+        const notificationWarning = await notifyTaskParticipants({
+            projectId: project.project_id,
+            taskId: result.rows[0].task_id,
+            taskTitle: normalized.value.title,
+            actorUid: req.firebaseUid,
+            actorName,
+            type: 'task_created',
+            title: 'A task was created',
+            detail: `${actorName} created "${normalized.value.title}" in ${project.name}.`
+        });
 
         return res.status(201).json({
             success: true,
@@ -2033,6 +2141,11 @@ const updateProjectTask = async (req, res) => {
                     description_attachments = $9::jsonb,
                     tags = CASE WHEN $10::boolean THEN $11::jsonb ELSE tags END,
                     assignee_firebase_uid = CASE WHEN $12::boolean THEN $13 ELSE assignee_firebase_uid END,
+                    assignee_firebase_uids = CASE
+                        WHEN $12::boolean THEN
+                            CASE WHEN $13::text IS NULL THEN '{}'::text[] ELSE ARRAY[$13::text] END
+                        ELSE assignee_firebase_uids
+                    END,
                     sprint_id = CASE WHEN $14::boolean THEN $15::uuid ELSE sprint_id END,
                     updated_at = NOW()
                 WHERE project_id = $16
@@ -2093,26 +2206,25 @@ const updateProjectTask = async (req, res) => {
             console.error('Task was updated, but removed attachment deletion records could not be cleared:', cleanupError);
             notificationWarning = 'The task was updated, but removed attachment access records could not be cleared.';
         }
-        const previousAssigneeUid = previousTask.rows[0].assignee_firebase_uid;
-        if (
-            normalized.value.assigneeProvided &&
-            normalized.value.assigneeFirebaseUid &&
-            normalized.value.assigneeFirebaseUid !== previousAssigneeUid
-        ) {
-            try {
-                await notifyTaskAssignee({
-                    recipientUid: normalized.value.assigneeFirebaseUid,
-                    actorUid: req.firebaseUid,
-                    project,
-                    taskId: result.rows[0].task_id,
-                    taskTitle: normalized.value.title
-                });
-            } catch (notificationError) {
-                console.error('Task was updated, but its assignee could not be notified:', notificationError);
-                notificationWarning = notificationWarning
-                    ? `${notificationWarning} The assignee could not be notified.`
-                    : 'The task was updated, but its assignee could not be notified.';
-            }
+        const actorName =
+            req.firebaseUser?.name ||
+            req.firebaseUser?.displayName ||
+            req.firebaseEmail ||
+            'A project member';
+        const updateNotificationWarning = await notifyTaskParticipants({
+            projectId: project.project_id,
+            taskId: result.rows[0].task_id,
+            taskTitle: normalized.value.title,
+            actorUid: req.firebaseUid,
+            actorName,
+            type: 'task_updated',
+            title: 'A task was updated',
+            detail: `${actorName} updated "${normalized.value.title}" in ${project.name}.`
+        });
+        if (updateNotificationWarning) {
+            notificationWarning = notificationWarning
+                ? `${notificationWarning} ${updateNotificationWarning}`
+                : updateNotificationWarning;
         }
         const previousDueDate = previousTask.rows[0].due_date
             ? new Date(previousTask.rows[0].due_date).toISOString().slice(0, 10)
@@ -2135,7 +2247,7 @@ const updateProjectTask = async (req, res) => {
             );
         }
         if (newlyBlocked || dueDatePostponed) {
-            await markDependencyWarnings(
+            const dependencyNotificationWarning = await markDependencyWarnings(
                 req.params.taskId,
                 newlyBlocked && dueDatePostponed
                     ? 'blocked_and_due_date_postponed'
@@ -2143,6 +2255,11 @@ const updateProjectTask = async (req, res) => {
                 req.firebaseUid,
                 previousTask.rows[0].title
             );
+            if (dependencyNotificationWarning) {
+                notificationWarning = notificationWarning
+                    ? `${notificationWarning} ${dependencyNotificationWarning}`
+                    : dependencyNotificationWarning;
+            }
         }
         if (previousTask.rows[0].status === 'Blocked' && normalized.value.status !== 'Blocked') {
             await query(
@@ -2179,31 +2296,34 @@ const updateProjectTaskAssignee = async (req, res) => {
             message: 'Task or sprint ID is invalid.'
         });
     }
-    if (!Object.prototype.hasOwnProperty.call(req.body || {}, 'assigneeFirebaseUid')) {
+    const hasAssigneeList = Array.isArray(req.body?.assigneeFirebaseUids);
+    if (!hasAssigneeList && !Object.prototype.hasOwnProperty.call(req.body || {}, 'assigneeFirebaseUid')) {
         return res.status(400).json({
             success: false,
             code: 'INVALID_TASK_ASSIGNEE',
-            message: 'Choose a project member or select Unassigned.'
+            message: 'Choose one or more project members.'
         });
     }
 
-    const rawAssigneeUid = req.body.assigneeFirebaseUid;
-    if (rawAssigneeUid !== null && typeof rawAssigneeUid !== 'string') {
+    const rawAssigneeUids = hasAssigneeList
+        ? req.body.assigneeFirebaseUids
+        : req.body.assigneeFirebaseUid === null
+            ? []
+            : [req.body.assigneeFirebaseUid];
+    if (
+        rawAssigneeUids.length > 100 ||
+        rawAssigneeUids.some(uid => typeof uid !== 'string' || uid.trim().length > 128)
+    ) {
         return res.status(400).json({
             success: false,
             code: 'INVALID_TASK_ASSIGNEE',
-            message: 'The assignee is invalid.'
+            message: 'One or more assignees are invalid.'
         });
     }
-    const assigneeFirebaseUid =
-        typeof rawAssigneeUid === 'string' ? rawAssigneeUid.trim() || null : null;
-    if (assigneeFirebaseUid && assigneeFirebaseUid.length > 128) {
-        return res.status(400).json({
-            success: false,
-            code: 'INVALID_TASK_ASSIGNEE',
-            message: 'The assignee is invalid.'
-        });
-    }
+    const assigneeFirebaseUids = [...new Set(
+        rawAssigneeUids.map(uid => uid.trim()).filter(Boolean)
+    )];
+    const primaryAssigneeUid = assigneeFirebaseUids[0] || null;
 
     try {
         const project = await getProjectAndCheckAccess(req.params.projectId, req.firebaseUid, true);
@@ -2221,16 +2341,19 @@ const updateProjectTaskAssignee = async (req, res) => {
                 message: 'Choose a sprint in this project.'
             });
         }
-        if (!(await validateProjectTaskAssignee(project.project_id, assigneeFirebaseUid))) {
+        const validAssignees = await Promise.all(
+            assigneeFirebaseUids.map(uid => validateProjectTaskAssignee(project.project_id, uid))
+        );
+        if (validAssignees.some(isValid => !isValid)) {
             return res.status(400).json({
                 success: false,
                 code: 'INVALID_TASK_ASSIGNEE',
-                message: 'The assignee must be the project owner or an accepted project member.'
+                message: 'Every assignee must be the project owner or an accepted project member.'
             });
         }
 
         const previousTask = await query(
-            `SELECT task_id, title, assignee_firebase_uid
+            `SELECT task_id, title, assignee_firebase_uid, assignee_firebase_uids
              FROM project_tasks
              WHERE project_id = $1 AND sprint_id = $2::uuid AND task_id = $3::uuid
              LIMIT 1`,
@@ -2248,13 +2371,21 @@ const updateProjectTaskAssignee = async (req, res) => {
             `
                 UPDATE project_tasks
                 SET assignee_firebase_uid = $4,
+                    assignee_firebase_uids = $5::text[],
                     updated_at = NOW()
                 WHERE project_id = $1
                   AND sprint_id = $2::uuid
                   AND task_id = $3::uuid
-                RETURNING task_id, project_id, sprint_id::text AS sprint_id, assignee_firebase_uid
+                RETURNING task_id, project_id, sprint_id::text AS sprint_id,
+                          assignee_firebase_uid, assignee_firebase_uids
             `,
-            [project.project_id, req.params.sprintId, req.params.taskId, assigneeFirebaseUid]
+            [
+                project.project_id,
+                req.params.sprintId,
+                req.params.taskId,
+                primaryAssigneeUid,
+                assigneeFirebaseUids
+            ]
         );
         if (!updated.rowCount) {
             return res.status(404).json({
@@ -2263,24 +2394,21 @@ const updateProjectTaskAssignee = async (req, res) => {
                 message: 'Task not found in this sprint.'
             });
         }
-        let notificationWarning = null;
-        if (
-            assigneeFirebaseUid &&
-            assigneeFirebaseUid !== previousTask.rows[0].assignee_firebase_uid
-        ) {
-            try {
-                await notifyTaskAssignee({
-                    recipientUid: assigneeFirebaseUid,
-                    actorUid: req.firebaseUid,
-                    project,
-                    taskId: updated.rows[0].task_id,
-                    taskTitle: previousTask.rows[0].title
-                });
-            } catch (notificationError) {
-                console.error('Task assignment was updated, but the assignee could not be notified:', notificationError);
-                notificationWarning = 'The task assignment was updated, but the assignee could not be notified.';
-            }
-        }
+        const actorName =
+            req.firebaseUser?.name ||
+            req.firebaseUser?.displayName ||
+            req.firebaseEmail ||
+            'A project member';
+        const notificationWarning = await notifyTaskParticipants({
+            projectId: project.project_id,
+            taskId: updated.rows[0].task_id,
+            taskTitle: previousTask.rows[0].title,
+            actorUid: req.firebaseUid,
+            actorName,
+            type: 'task_assignment_updated',
+            title: 'Task assignment updated',
+            detail: `${actorName} updated the assignees for "${previousTask.rows[0].title}" in ${project.name}.`
+        });
 
         return res.status(200).json({
             success: true,
@@ -2328,7 +2456,7 @@ const updateProjectTaskStatus = async (req, res) => {
         const existingTask = await query(
             `
                 SELECT task_id, status, title, task_submission_status,
-                       assignee_firebase_uid
+                       assignee_firebase_uid, assignee_firebase_uids
                 FROM project_tasks
                 WHERE project_id = $1
                   AND task_id = $2::uuid
@@ -2344,7 +2472,10 @@ const updateProjectTaskStatus = async (req, res) => {
             });
         }
         const task = existingTask.rows[0];
-        if (task.assignee_firebase_uid !== req.firebaseUid) {
+        if (
+            task.assignee_firebase_uid !== req.firebaseUid &&
+            !(task.assignee_firebase_uids || []).includes(req.firebaseUid)
+        ) {
             return res.status(403).json({
                 success: false,
                 code: 'TASK_STATUS_UPDATE_FORBIDDEN',
@@ -2388,8 +2519,9 @@ const updateProjectTaskStatus = async (req, res) => {
                 message: 'Task not found.'
             });
         }
+        let dependencyNotificationWarning = null;
         if (status === 'Blocked' && existingTask.rows[0].status !== 'Blocked') {
-            await markDependencyWarnings(
+            dependencyNotificationWarning = await markDependencyWarnings(
                 req.params.taskId,
                 'blocked',
                 req.firebaseUid,
@@ -2407,9 +2539,31 @@ const updateProjectTaskStatus = async (req, res) => {
                 [req.params.taskId]
             );
         }
+        const statusChanged = task.status !== status;
+        const statusNotificationWarning = statusChanged
+            ? await notifyTaskParticipants({
+                projectId: project.project_id,
+                taskId: result.rows[0].task_id,
+                taskTitle: task.title,
+                actorUid: req.firebaseUid,
+                actorName: req.firebaseUser?.name ||
+                    req.firebaseUser?.displayName ||
+                    req.firebaseEmail ||
+                    'A project member',
+                type: 'task_status_changed',
+                title: 'Task status changed',
+                detail: `"${task.title}" was moved from ${task.status} to ${status} in ${project.name}.`,
+                toneClass: status === 'Done' ? 'green-bg' : 'blue-bg'
+            })
+            : null;
+        const notificationWarning = [
+            dependencyNotificationWarning,
+            statusNotificationWarning
+        ].filter(Boolean).join(' ') || null;
         return res.status(200).json({
             success: true,
-            data: { taskId: result.rows[0].task_id, status }
+            data: { taskId: result.rows[0].task_id, status },
+            ...(notificationWarning ? { notificationWarning } : {})
         });
     } catch (error) {
         console.error('Update project task status error:', error);
@@ -2502,7 +2656,7 @@ const updateProjectTaskDependencies = async (req, res) => {
             });
         }
         const dependent = await query(
-            'SELECT task_id FROM project_tasks WHERE project_id = $1 AND task_id = $2::uuid LIMIT 1',
+            'SELECT task_id, title FROM project_tasks WHERE project_id = $1 AND task_id = $2::uuid LIMIT 1',
             [project.project_id, req.params.taskId]
         );
         if (!dependent.rowCount) {
@@ -2512,6 +2666,14 @@ const updateProjectTaskDependencies = async (req, res) => {
                 message: 'Task not found.'
             });
         }
+        const previousDependencies = await query(
+            'SELECT predecessor_task_id::text FROM task_dependencies WHERE dependent_task_id = $1::uuid',
+            [req.params.taskId]
+        );
+        const previousIds = previousDependencies.rows
+            .map(row => row.predecessor_task_id)
+            .sort();
+        const requestedIds = [...requested].sort();
         const accessiblePredecessors = requested.length
             ? await query(
                 `SELECT task.task_id
@@ -2529,7 +2691,7 @@ const updateProjectTaskDependencies = async (req, res) => {
                 [requested, req.firebaseUid]
             )
             : { rows: [] };
-        if (accessiblePredecessors.rowCount !== requested.length) {
+        if (accessiblePredecessors.rows.length !== requested.length) {
             return res.status(403).json({
                 success: false,
                 code: 'TASK_DEPENDENCY_ACCESS_DENIED',
@@ -2577,7 +2739,29 @@ const updateProjectTaskDependencies = async (req, res) => {
                 );
             }
         });
-        return res.status(200).json({ success: true, data: { predecessorTaskIds: requested } });
+        const dependenciesChanged =
+            previousIds.length !== requestedIds.length ||
+            previousIds.some((taskId, index) => taskId !== requestedIds[index]);
+        const notificationWarning = dependenciesChanged
+            ? await notifyTaskParticipants({
+                projectId: project.project_id,
+                taskId: req.params.taskId,
+                taskTitle: dependent.rows[0].title,
+                actorUid: req.firebaseUid,
+                actorName: req.firebaseUser?.name ||
+                    req.firebaseUser?.displayName ||
+                    req.firebaseEmail ||
+                    'A project member',
+                type: 'task_dependencies_updated',
+                title: 'Task dependencies updated',
+                detail: `Dependencies for "${dependent.rows[0].title}" were updated in ${project.name}.`
+            })
+            : null;
+        return res.status(200).json({
+            success: true,
+            data: { predecessorTaskIds: requested },
+            ...(notificationWarning ? { notificationWarning } : {})
+        });
     } catch (error) {
         console.error('Update task dependencies error:', error);
         return res.status(500).json({
@@ -2605,6 +2789,19 @@ const deleteProjectTask = async (req, res) => {
                 message: 'Project not found or you are not its creator.'
             });
         }
+        const task = await query(
+            `SELECT task_id, title, assignee_firebase_uid, assignee_firebase_uids
+             FROM project_tasks
+             WHERE project_id = $1 AND task_id = $2::uuid`,
+            [project.project_id, req.params.taskId]
+        );
+        if (!task.rowCount) {
+            return res.status(404).json({
+                success: false,
+                code: 'TASK_NOT_FOUND',
+                message: 'Task not found.'
+            });
+        }
         const result = await query(
             `
                 DELETE FROM project_tasks
@@ -2621,9 +2818,28 @@ const deleteProjectTask = async (req, res) => {
                 message: 'Task not found.'
             });
         }
+        const notificationWarning = await notifyTaskParticipants({
+            projectId: project.project_id,
+            taskId: null,
+            taskTitle: task.rows[0].title,
+            actorUid: req.firebaseUid,
+            actorName: req.firebaseUser?.name ||
+                req.firebaseUser?.displayName ||
+                req.firebaseEmail ||
+                'The project owner',
+            type: 'task_deleted',
+            title: 'A project task was deleted',
+            detail: `"${task.rows[0].title}" was deleted from ${project.name}.`,
+            recipientUids: [
+                project.creator_firebase_uid,
+                ...(task.rows[0].assignee_firebase_uids || []),
+                task.rows[0].assignee_firebase_uid
+            ].filter(Boolean)
+        });
         return res.status(200).json({
             success: true,
-            data: { taskId: result.rows[0].task_id }
+            data: { taskId: result.rows[0].task_id },
+            ...(notificationWarning ? { notificationWarning } : {})
         });
     } catch (error) {
         console.error('Delete project task error:', error);

@@ -183,6 +183,8 @@ task-level submission fields, so it can complete after a partial manual schema
 change.
 Migration `041_task_attachment_user_deletion.sql` assigns stable IDs to task
 files and tracks each active project member's personal file removals.
+Migration `042_project_task_multiple_assignees.sql` backfills task assignments
+into an assignee list while preserving the legacy primary-assignee field.
 Project tasks belong to the project and are independent of sprint status.
 Authenticated project owners can create, edit, and delete tasks; project owners
 and accepted project invitees can read them. The project owner and members of
@@ -195,6 +197,9 @@ value up to 100 characters. Project sprint delivery remains a separate workflow.
   project tasks when the caller is the project owner or belongs to any project
   sprint.
 - `POST /api/projects/:projectId/tasks`: create a task as the project creator.
+- `PATCH /api/projects/:projectId/sprints/:sprintId/tasks/:taskId/assignee`:
+  assign one or more accepted project members to a sprint task as its project
+  creator. Existing assignees are retained when adding members.
 - `PUT /api/projects/:projectId/tasks/:taskId`: update a task as its project
   creator.
 - `PATCH /api/projects/:projectId/tasks/:taskId/status`: update status as the
@@ -220,6 +225,14 @@ value up to 100 characters. Project sprint delivery remains a separate workflow.
 - `GET|PUT /api/projects/:projectId/tasks/:taskId/dependencies`: read or replace
   predecessor links. Every predecessor must belong to a project accessible to
   the caller; cycles are rejected.
+- Task activity creates in-app notifications for the project owner and current
+  task assignees, excluding the actor. Notifications cover task creation and
+  edits, comments, files added or permanently removed, assignment and status
+  changes, submission/review, dependency changes, and dependency warnings.
+  Personal file removal does not notify others; task deletion notifications
+  remain visible without a task link. Notification failures are logged and
+  returned as `notificationWarning` without undoing the task action. Subtasks
+  are currently client-only and do not generate cross-user notifications.
 - Task description and comment attachments are JSON data URLs, limited to ten
   attachments and 100 MB total per task field/comment. Screen clips are captured
   in the browser and capped at 90 seconds.

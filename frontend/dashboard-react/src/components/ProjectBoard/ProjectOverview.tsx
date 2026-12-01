@@ -9,9 +9,7 @@ import {
   ChevronRight,
   Clock3,
   FolderPlus,
-  Plus,
-  UserRound,
-  UserPlus
+  Plus
 } from 'lucide-react';
 import type { Project, TaskItem } from '../../types/taskViewer';
 import { AnimatedAnalyticsGraphic } from './AnimatedAnalyticsGraphic';
@@ -565,7 +563,31 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                       const people = task.assignees || [];
                       const ActivityIcon = getActivityIcon(task.status);
                       const dueDate = task.due && task.due !== '—' ? task.due : 'Not scheduled';
-                      const assignee = people[0];
+                      const assigneeUid = String(
+                        task.assigneeFirebaseUid || task.assignee_firebase_uid || ''
+                      );
+                      const projectAssignee = project.acceptedMembers.find(
+                        (member) =>
+                          (member.firebaseUid || member.firebase_uid || member.uid) === assigneeUid
+                      ) || (
+                        assigneeUid && project.creatorFirebaseUid === assigneeUid
+                          ? {
+                              firebaseUid: project.creatorFirebaseUid,
+                              name: project.creatorName,
+                              email: project.creatorEmail,
+                              profileImage: project.creatorProfileImage
+                            }
+                          : undefined
+                      );
+                      const assignee = people[0] || projectAssignee || (
+                        task.assigneeName
+                          ? {
+                              firebaseUid: assigneeUid || undefined,
+                              name: task.assigneeName,
+                              profileImage: task.assigneeProfileImage
+                            }
+                          : undefined
+                      );
 
                       return (
                         <article
@@ -646,10 +668,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                                       <strong>{assignee.name || assignee.email || 'Member'}</strong>
                                     </>
                                   ) : (
-                                    <>
-                                      <UserPlus size={13} />
-                                      <strong>Unassigned</strong>
-                                    </>
+                                    <strong>Unassigned</strong>
                                   )}
                                 </div>
                               </div>

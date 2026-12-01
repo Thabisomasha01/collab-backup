@@ -7,6 +7,7 @@ const cx = createCx(styles);
 
 export const Sidebar: React.FC = () => {
   const [collapsedProjectId, setCollapsedProjectId] = useState<string | null>(null);
+  const [activeSprintKey, setActiveSprintKey] = useState<string | null>(null);
   const {
     activeView,
     switchView,
@@ -163,10 +164,9 @@ export const Sidebar: React.FC = () => {
       </nav>
 
       <div className={cx('nav-label')}>
-        <span>ADD PROJECTS</span>
         <button
           id="add-project"
-          className={cx('tiny-plus')}
+          className={cx('add-project-label')}
           type="button"
           aria-label="Add project"
           onClick={() => {
@@ -174,7 +174,7 @@ export const Sidebar: React.FC = () => {
             setActiveModal({ type: 'createProject' });
           }}
         >
-          +
+          ADD PROJECTS+
         </button>
       </div>
 
@@ -250,10 +250,13 @@ export const Sidebar: React.FC = () => {
                         <span className={cx('project-task-branch')} aria-hidden="true" />
                         <button
                           type="button"
-                          className={cx('project-task-open')}
-                          onClick={() =>
-                            openFullSprintView(sprint, project.projectId, project.name)
-                          }
+                          className={cx('project-task-open', {
+                            'is-active': activeSprintKey === `${project.projectId}:${sprint.id || sprint.sprintId || sprint.name}`
+                          })}
+                          onClick={() => {
+                            setActiveSprintKey(`${project.projectId}:${sprint.id || sprint.sprintId || sprint.name}`);
+                            openFullSprintView(sprint, project.projectId, project.name);
+                          }}
                           aria-label={`View sprint: ${sprint.name}`}
                         >
                           <span className={cx('project-task-file-icon')} aria-hidden="true">

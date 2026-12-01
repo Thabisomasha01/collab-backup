@@ -27,8 +27,6 @@ import drawerStyles from './TaskDrawer.module.css';
 type OverviewTask = TaskItem & { assignees: ProjectMember[] };
 
 function getOverviewTask(task: TaskItem, project: Project): OverviewTask {
-  const sprint = project.sprints.find((item) => item.name === task.sprint);
-  const sprintMembers = sprint ? getSprintMembers(project, sprint) : [];
   const projectMembers: ProjectMember[] = [
     ...(project.creatorFirebaseUid
       ? [
@@ -42,30 +40,53 @@ function getOverviewTask(task: TaskItem, project: Project): OverviewTask {
       : []),
     ...project.acceptedMembers
   ];
-  const projectAssignee = projectMembers.find(
-    (member) => (member.firebaseUid || member.firebase_uid) === task.assigneeFirebaseUid
-  );
-  const taskAssignee: ProjectMember[] = task.assigneeFirebaseUid
-    ? [
-        {
-          ...projectAssignee,
-          firebaseUid: task.assigneeFirebaseUid,
-          name: task.assigneeName || projectAssignee?.name || 'Project member',
-          profileImage:
-            task.assigneeProfileImage ||
-            projectAssignee?.profileImage ||
-            projectAssignee?.profile_image
-        }
-      ]
-    : [];
+  const taskAssigneeUids = Array.isArray(task.assigneeFirebaseUids)
+    ? task.assigneeFirebaseUids
+    : Array.isArray(task.assignee_firebase_uids)
+      ? task.assignee_firebase_uids
+      : task.assigneeFirebaseUid
+        ? [task.assigneeFirebaseUid]
+        : task.assignee_firebase_uid
+          ? [task.assignee_firebase_uid]
+          : (Array.isArray(task.assignees)
+              ? task.assignees
+                  .map((member) => member.firebaseUid || member.firebase_uid || member.uid)
+                  .filter((uid): uid is string => Boolean(uid))
+              : []);
+  const taskAssignee: ProjectMember[] = taskAssigneeUids.map((firebaseUid) => {
+    const projectAssignee = projectMembers.find(
+      (member) => (member.firebaseUid || member.firebase_uid) === firebaseUid
+    );
+    const fetchedAssignee = task.assignees?.find(
+      (member) => (member.firebaseUid || member.firebase_uid) === firebaseUid
+    );
+    return {
+      ...projectAssignee,
+      ...fetchedAssignee,
+      firebaseUid,
+      name:
+        fetchedAssignee?.name ||
+        (firebaseUid === task.assigneeFirebaseUid ? task.assigneeName : '') ||
+        projectAssignee?.name ||
+        'Project member',
+      profileImage:
+        fetchedAssignee?.profileImage ||
+        (firebaseUid === task.assigneeFirebaseUid ? task.assigneeProfileImage : '') ||
+        projectAssignee?.profileImage ||
+        projectAssignee?.profile_image
+    };
+  });
+  const hasExplicitAssignmentList =
+    Array.isArray(task.assigneeFirebaseUids) ||
+    Array.isArray(task.assignee_firebase_uids) ||
+    Array.isArray(task.assignees);
   return {
     ...task,
-    assignees:
-      taskAssignee.length > 0
+    assignees: hasExplicitAssignmentList
+      ? taskAssignee
+      : taskAssignee.length > 0
         ? taskAssignee
-        : sprintMembers.length > 0
-          ? sprintMembers
-          : task.sprintMembers || []
+        : []
   };
 }
 
@@ -433,6 +454,7 @@ export const ProjectBoard: React.FC = () => {
     );
     let cancelled = false;
 
+    setFetchedTask(null);
     setTaskLoading(!selectedTaskBase);
     setTaskError('');
 
@@ -473,7 +495,11 @@ export const ProjectBoard: React.FC = () => {
   }, [selectedTaskViewId, selectedTaskProject, selectedTaskBase?.taskId, selectedTaskBase?.task_id, retryCounter]);
 
   const activeViewerTask: ViewerTaskItem | null = useMemo(() => {
-    const source = fetchedTask || selectedTaskBase;
+    const source =
+      fetchedTask ||
+      (selectedTaskBase && selectedTaskProject
+        ? getOverviewTask(selectedTaskBase, selectedTaskProject)
+        : selectedTaskBase);
     if (!source) return null;
 
     const projectTasks = selectedTaskProject
@@ -493,11 +519,13 @@ export const ProjectBoard: React.FC = () => {
         title: item.title,
         status: toBoardTaskStatus(item),
         assignees: item.assignees || [],
-        assignedUserUids: item.assigneeFirebaseUid
-          ? [item.assigneeFirebaseUid]
-          : item.assignee_firebase_uid
-            ? [item.assignee_firebase_uid]
-            : [],
+        assignedUserUids: item.assigneeFirebaseUids?.length
+          ? item.assigneeFirebaseUids
+          : item.assigneeFirebaseUid
+            ? [item.assigneeFirebaseUid]
+            : item.assignee_firebase_uid
+              ? [item.assignee_firebase_uid]
+              : [],
         due: item.due && item.due !== '—' ? item.due : undefined,
         dueDateKey: dueDateKey || undefined,
         priority: toBoardPriority(item.priority),
@@ -923,11 +951,13 @@ export const ProjectBoard: React.FC = () => {
         title: task.title,
         status: toBoardTaskStatus(task),
         assignees: task.assignees || task.sprintMembers || [],
-        assignedUserUids: task.assigneeFirebaseUid
-          ? [task.assigneeFirebaseUid]
-          : task.assignee_firebase_uid
-            ? [task.assignee_firebase_uid]
-            : [],
+        assignedUserUids: task.assigneeFirebaseUids?.length
+          ? task.assigneeFirebaseUids
+          : task.assigneeFirebaseUid
+            ? [task.assigneeFirebaseUid]
+            : task.assignee_firebase_uid
+              ? [task.assignee_firebase_uid]
+              : [],
         due: task.due === '—' ? undefined : task.due,
         dueDateKey: task.date || undefined,
         priority: toBoardPriority(task.priority)
