@@ -907,9 +907,6 @@ export const ProjectBoard: React.FC = () => {
             currentUserEmail={firebaseUser?.email || currentUser.email}
             onSubmitTask={handleSubmitTask}
             onReviewTask={handleReviewTask}
-            onOpenAnalysis={() => {
-              if (activeViewerTask) openTaskDetails(activeViewerTask.id);
-            }}
             onMoveBoardCard={handleMoveBoardCard}
             onAddTask={
               isSelectedTaskProjectOwner
@@ -1028,7 +1025,6 @@ export const ProjectBoard: React.FC = () => {
       comments: 0,
       commentsList: []
     };
-
     return (
       <>
         <TaskDetails
@@ -1038,7 +1034,6 @@ export const ProjectBoard: React.FC = () => {
           error={sprintTasksError}
           onRetry={() => setSprintTasksRetryCount((count) => count + 1)}
           isProjectOwner={isCurrentUserProjectCreator}
-          onOpenAnalysis={() => openTaskDetails(sprintTask.id)}
           onOpenBoardTask={(taskId) => openFullTaskView(taskId, project.name, true)}
           onMoveBoardCard={handleMoveBoardCard}
           onUploadAttachment={

@@ -55,7 +55,6 @@ export interface TaskDetailsProps {
   onClose?: () => void;
   asideMode?: boolean;
   isProjectOwner?: boolean;
-  onOpenAnalysis?: () => void;
   onOpenBoardTask?: (taskId: string | number) => void;
   onMoveBoardCard?: (
     taskId: string | number,
@@ -169,7 +168,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
   onClose,
   asideMode = false,
   isProjectOwner = false,
-  onOpenAnalysis,
   onOpenBoardTask,
   onMoveBoardCard,
   onSubmitTask,
@@ -2016,17 +2014,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                 </svg>
                 {shareCopied ? 'COPIED' : 'SHARE'}
               </button>
-
-              {isProjectOwner && onOpenAnalysis && (
-                <button
-                  type="button"
-                  className={`${styles['header-outline-btn']} ${styles['add-task-action']}`}
-                  onClick={onOpenAnalysis}
-                >
-                  <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><title>graph-bar</title><path fill="currentColor" d="M6 23H2a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1" opacity=".25"/><path fill="currentColor" d="M14 23h-4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v20a1 1 0 0 1-1 1"/><path fill="currentColor" d="M22 23h-4a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1" opacity=".5"/></svg>
-                  Analysis
-                </button>
-              )}
 
               <button
                 type="button"
