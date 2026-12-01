@@ -10,8 +10,10 @@ const {
     deleteProject
 } = require('../controllers/projectController');
 const {
+    addProjectSprintAttachments,
     createProjectSprint,
     deleteProjectSprint,
+    getProjectSprintAttachment,
     getProjectSprints
 } = require('../controllers/sprintController');
 const {
@@ -106,6 +108,11 @@ router.get(
 router.get('/:projectId/invitations', listProjectInvitations);
 router.delete('/:projectId/invitations/:invitationId', revokeInvitation);
 router.get('/:projectId/sprints', getProjectSprints);
+router.post('/:projectId/sprints/:sprintId/attachments', addProjectSprintAttachments);
+router.get(
+    '/:projectId/sprints/:sprintId/attachments/:attachmentIndex',
+    getProjectSprintAttachment
+);
 router.post('/:projectId/sprints', createProjectSprint);
 router.delete('/:projectId/sprints/:sprintId', deleteProjectSprint);
 router.get('/:projectId/tasks', getProjectTasks);

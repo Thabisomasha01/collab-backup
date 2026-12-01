@@ -22,7 +22,9 @@ export interface TaskAttachment {
   type?: string;
   data?: string;
   attachmentIndex?: number;
-  attachmentSource?: 'description' | 'submission';
+  attachmentSource?: 'description' | 'submission' | 'sprint';
+  sprintId?: string;
+  taskId?: string;
   size?: string | number;
   uploadedBy?: string;
   uploadedByFirebaseUid?: string;
@@ -44,9 +46,12 @@ export type BoardColumnStatus = 'To do' | 'In Progress' | 'Pending' | 'Done' | '
 export interface BoardCardItem {
   id: string;
   title: string;
+  description?: string;
+  category?: string;
   status: BoardColumnStatus;
   assignees: ProjectMember[];
   assignedUserUids?: string[];
+  startDate?: string;
   due?: string;
   dueDateKey?: string;
   priority?: TaskPriority;

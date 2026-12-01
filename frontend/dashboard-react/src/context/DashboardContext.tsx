@@ -284,7 +284,7 @@ export function normalizeTaskRecord(task: any, project: Project): TaskItem {
           uid: member.uid || member.firebaseUid || member.firebase_uid || '',
           firebaseUid: member.firebaseUid || member.firebase_uid || member.uid || undefined,
           firebase_uid: member.firebase_uid || member.firebaseUid || member.uid || undefined,
-          name: member.name || member.full_name || 'Team Member',
+          name: member.name || member.full_name || '',
           profileImage: member.profileImage || member.profile_image || member.photoURL || '',
           profile_image: member.profile_image || member.profileImage || member.photoURL || ''
         }))

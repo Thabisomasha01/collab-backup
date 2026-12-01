@@ -93,6 +93,7 @@ export interface TaskMediaEditorProps {
   allowScreenRecording?: boolean;
   maxAttachments?: number;
   accept?: string;
+  className?: string;
 }
 
 export const TaskMediaEditor: React.FC<TaskMediaEditorProps> = ({
@@ -101,7 +102,8 @@ export const TaskMediaEditor: React.FC<TaskMediaEditorProps> = ({
   label = 'Media',
   allowScreenRecording = true,
   maxAttachments = Infinity,
-  accept = ''
+  accept = '',
+  className
 }) => {
   const fileInputId = useId();
   const [statusMessage, setStatusMessage] = useState('');
@@ -334,7 +336,7 @@ export const TaskMediaEditor: React.FC<TaskMediaEditorProps> = ({
   };
 
   return (
-    <div className={cx('task-media-editor')}>
+    <div className={cx('task-media-editor', className)}>
       <div className={cx('task-media-heading')}>
         <strong>{label}</strong>
         <small>Attach files (up to 100 MB), record audio, or capture screen.</small>

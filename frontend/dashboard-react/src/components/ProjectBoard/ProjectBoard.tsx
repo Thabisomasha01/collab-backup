@@ -40,42 +40,65 @@ function getOverviewTask(task: TaskItem, project: Project): OverviewTask {
       : []),
     ...project.acceptedMembers
   ];
-  const taskAssigneeUids = Array.isArray(task.assigneeFirebaseUids)
+  const explicitTaskAssigneeUids = Array.isArray(task.assigneeFirebaseUids)
     ? task.assigneeFirebaseUids
     : Array.isArray(task.assignee_firebase_uids)
       ? task.assignee_firebase_uids
-      : task.assigneeFirebaseUid
-        ? [task.assigneeFirebaseUid]
-        : task.assignee_firebase_uid
-          ? [task.assignee_firebase_uid]
-          : (Array.isArray(task.assignees)
-              ? task.assignees
-                  .map((member) => member.firebaseUid || member.firebase_uid || member.uid)
-                  .filter((uid): uid is string => Boolean(uid))
-              : []);
+      : [];
+  const legacyTaskAssigneeUid = task.assigneeFirebaseUid || task.assignee_firebase_uid;
+  const taskAssigneeUids = explicitTaskAssigneeUids.length
+    ? explicitTaskAssigneeUids
+    : legacyTaskAssigneeUid
+      ? [legacyTaskAssigneeUid]
+      : (task.assignees || [])
+          .map((member) => member.firebaseUid || member.firebase_uid || member.uid)
+          .filter((uid): uid is string => Boolean(uid));
   const taskAssignee: ProjectMember[] = taskAssigneeUids.map((firebaseUid) => {
+    const normalizedUid = firebaseUid.trim();
     const projectAssignee = projectMembers.find(
-      (member) => (member.firebaseUid || member.firebase_uid) === firebaseUid
+      (member) =>
+        String(member.firebaseUid || member.firebase_uid || member.uid || '').trim() ===
+        normalizedUid
     );
     const fetchedAssignee = task.assignees?.find(
-      (member) => (member.firebaseUid || member.firebase_uid) === firebaseUid
+      (member) =>
+        String(member.firebaseUid || member.firebase_uid || member.uid || '').trim() ===
+        normalizedUid
     );
+    const fetchedName = String(fetchedAssignee?.name || '').trim();
     return {
       ...projectAssignee,
       ...fetchedAssignee,
-      firebaseUid,
+      firebaseUid: normalizedUid,
       name:
-        fetchedAssignee?.name ||
-        (firebaseUid === task.assigneeFirebaseUid ? task.assigneeName : '') ||
+        (fetchedName && fetchedName !== 'Team Member' ? fetchedName : '') ||
+        (normalizedUid === String(task.assigneeFirebaseUid || task.assignee_firebase_uid || '').trim()
+          ? task.assigneeName
+          : '') ||
         projectAssignee?.name ||
         'Project member',
       profileImage:
         fetchedAssignee?.profileImage ||
-        (firebaseUid === task.assigneeFirebaseUid ? task.assigneeProfileImage : '') ||
+        (normalizedUid === String(task.assigneeFirebaseUid || task.assignee_firebase_uid || '').trim()
+          ? task.assigneeProfileImage
+          : '') ||
         projectAssignee?.profileImage ||
         projectAssignee?.profile_image
     };
   });
+  const namedAssigneesWithoutUid = (task.assignees || [])
+    .filter(
+      (member) =>
+        !String(member.firebaseUid || member.firebase_uid || member.uid || '').trim() &&
+        Boolean(String(member.name || member.email || '').trim())
+    )
+    .map((member) => ({
+      ...member,
+      name: String(member.name || member.email || '').trim(),
+      profileImage: String(
+        member.profileImage || member.profile_image || member.photoURL || member.avatar || ''
+      )
+    }));
   const hasExplicitAssignmentList =
     Array.isArray(task.assigneeFirebaseUids) ||
     Array.isArray(task.assignee_firebase_uids) ||
@@ -83,9 +106,9 @@ function getOverviewTask(task: TaskItem, project: Project): OverviewTask {
   return {
     ...task,
     assignees: hasExplicitAssignmentList
-      ? taskAssignee
+      ? [...taskAssignee, ...namedAssigneesWithoutUid]
       : taskAssignee.length > 0
-        ? taskAssignee
+        ? [...taskAssignee, ...namedAssigneesWithoutUid]
         : []
   };
 }
@@ -525,6 +548,8 @@ export const ProjectBoard: React.FC = () => {
       return {
         id: String(item.taskId || item.id),
         title: item.title,
+        description: item.description,
+        category: item.category || item.tag,
         status: toBoardTaskStatus(item),
         assignees: item.assignees || [],
         assignedUserUids: item.assigneeFirebaseUids?.length
@@ -534,6 +559,7 @@ export const ProjectBoard: React.FC = () => {
             : item.assignee_firebase_uid
               ? [item.assignee_firebase_uid]
               : [],
+        startDate: item.startDate || item.start_date || undefined,
         due: item.due && item.due !== '—' ? item.due : undefined,
         dueDateKey: dueDateKey || undefined,
         priority: toBoardPriority(item.priority),
@@ -767,7 +793,8 @@ export const ProjectBoard: React.FC = () => {
     async (
       taskId: string | number,
       uploaded: TaskAttachment[],
-      projectId = selectedTaskProject?.projectId
+      projectId = selectedTaskProject?.projectId,
+      sprintId?: string
     ) => {
       if (!projectId) {
         throw new Error('This task is not linked to a project.');
@@ -780,7 +807,9 @@ export const ProjectBoard: React.FC = () => {
       }));
       try {
         const response = await api.post(
-          `/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(String(taskId))}/attachments`,
+          sprintId
+            ? `/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(sprintId)}/attachments`
+            : `/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(String(taskId))}/attachments`,
           { attachments: filePayload }
         );
         if (response?.success !== true || !Array.isArray(response?.data?.attachments)) {
@@ -804,7 +833,8 @@ export const ProjectBoard: React.FC = () => {
                 : undefined,
             uploadedAt: typeof file.uploadedAt === 'string' ? file.uploadedAt : undefined,
             attachmentIndex: Number(file.attachment_index),
-            attachmentSource: 'description' as const
+            attachmentSource: sprintId ? 'sprint' as const : 'description' as const,
+            ...(sprintId ? { sprintId } : {})
           })
         );
         showDashboardToast(
@@ -957,6 +987,8 @@ export const ProjectBoard: React.FC = () => {
       boardItems: sprintTasks.map((task) => ({
         id: String(task.id),
         title: task.title,
+        description: task.description,
+        category: task.category || task.tag,
         status: toBoardTaskStatus(task),
         assignees: task.assignees || task.sprintMembers || [],
         assignedUserUids: task.assigneeFirebaseUids?.length
@@ -966,15 +998,31 @@ export const ProjectBoard: React.FC = () => {
             : task.assignee_firebase_uid
               ? [task.assignee_firebase_uid]
               : [],
+        startDate: task.startDate || task.start_date || undefined,
         due: task.due === '—' ? undefined : task.due,
         dueDateKey: task.date || undefined,
         priority: toBoardPriority(task.priority)
       })),
       descriptionAttachments: [
-        ...(sprint.attachments || []),
+        ...(sprint.attachments || []).map((file, index) => ({
+          ...file,
+          attachmentSource: 'sprint' as const,
+          sprintId: String(sprintId),
+          attachmentIndex: Number(file.attachment_index ?? index)
+        })),
         ...sprintTasks.flatMap((task) => [
-          ...(task.descriptionAttachments || []),
-          ...(task.taskSubmissionAttachments || [])
+          ...(task.descriptionAttachments || []).map((file, index) => ({
+            ...file,
+            attachmentSource: 'description' as const,
+            taskId: String(task.taskId || task.task_id || task.id),
+            attachmentIndex: Number(file.attachment_index ?? index)
+          })),
+          ...(task.taskSubmissionAttachments || []).map((file, index) => ({
+            ...file,
+            attachmentSource: 'submission' as const,
+            taskId: String(task.taskId || task.task_id || task.id),
+            attachmentIndex: Number(file.attachment_index ?? index)
+          }))
         ])
       ],
       comments: 0,
@@ -996,7 +1044,7 @@ export const ProjectBoard: React.FC = () => {
           onUploadAttachment={
             isCurrentUserProjectCreator
               ? (taskId, files) =>
-                  handleUploadAttachment(taskId, files, project.projectId)
+                  handleUploadAttachment(taskId, files, project.projectId, String(sprintId))
               : undefined
           }
           currentUserUid={

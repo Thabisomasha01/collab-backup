@@ -158,6 +158,39 @@
 
 }
 
+:global(.task-media-comment-actions) .task-media-picker {
+
+    gap: 0;
+
+}
+
+:global(.task-media-comment-actions) .task-media-action {
+
+    min-height: 30px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font: 600 12px 'DM Sans', sans-serif;
+
+}
+
+:global(.task-media-comment-actions) .task-media-action + .task-media-action::before {
+
+    content: '|';
+    margin-right: 8px;
+    color: var(--muted);
+    font-weight: 400;
+
+}
+
+:global(.task-media-comment-actions) .task-media-action:hover:not(:disabled) {
+
+    border: 0;
+    background: transparent;
+
+}
+
 .task-media-action-icon {
 
     display: inline-flex;

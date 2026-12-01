@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Circle,
   Clock,
   Download,
@@ -17,7 +18,6 @@ import {
   Plus,
   SlidersHorizontal,
   Trash2,
-  UserCircle2,
   UserPlus,
   X
 } from 'lucide-react';
@@ -352,15 +352,15 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     const descriptionFiles: TaskAttachment[] = Array.isArray(task?.descriptionAttachments)
       ? task.descriptionAttachments.map((file, index) => ({
           ...file,
-          attachmentSource: 'description' as const,
-          attachmentIndex: Number(file.attachment_index ?? index)
+          attachmentSource: file.attachmentSource || 'description',
+          attachmentIndex: Number(file.attachmentIndex ?? file.attachment_index ?? index)
         }))
       : [];
     const submissionFiles: TaskAttachment[] = Array.isArray(task?.taskSubmissionAttachments)
       ? task.taskSubmissionAttachments.map((file, index) => ({
           ...file,
-          attachmentSource: 'submission' as const,
-          attachmentIndex: Number(file.attachment_index ?? index)
+          attachmentSource: file.attachmentSource || 'submission',
+          attachmentIndex: Number(file.attachmentIndex ?? file.attachment_index ?? index)
         }))
       : [];
     const merged = [...localFiles, ...descriptionFiles, ...submissionFiles];
@@ -715,14 +715,30 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     if (directDataUrl.startsWith('data:')) return directDataUrl;
 
     const projectId = String(project?.projectId || '');
-    const taskId = String(task?.taskId || task?.task_id || task?.id || '');
-    if (taskId.startsWith('sprint-')) {
-      throw new Error('This sprint attachment is not available as a stored task file.');
-    }
-    const source = file.attachmentSource === 'submission' ? 'submission' : 'description';
+    const taskId = String(file.taskId || task?.taskId || task?.task_id || task?.id || '');
+    const source = file.attachmentSource || 'description';
     const index = Number(file.attachmentIndex);
-    if (!projectId || !taskId || !Number.isSafeInteger(index) || index < 0) {
-      throw new Error('This file is missing its task reference. Refresh the task and try again.');
+    if (!projectId || !Number.isSafeInteger(index) || index < 0) {
+      throw new Error('This file is missing its attachment reference. Refresh and try again.');
+    }
+    if (source === 'sprint') {
+      const sprintId = String(file.sprintId || task?.sprintId || task?.sprint_id || '');
+      if (!sprintId) {
+        throw new Error('This file is missing its sprint reference. Refresh the sprint and try again.');
+      }
+      const sprintResponse = await api.get(
+        `/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(sprintId)}/attachments/${index}`
+      );
+      const sprintAttachment = sprintResponse?.data?.attachment;
+      const sprintDataUrl =
+        sprintAttachment?.data || sprintAttachment?.dataUrl || sprintAttachment?.data_url;
+      if (typeof sprintDataUrl !== 'string' || !sprintDataUrl.startsWith('data:')) {
+        throw new Error('The server did not return file content.');
+      }
+      return sprintDataUrl;
+    }
+    if (!taskId || taskId.startsWith('sprint-')) {
+      throw new Error('This file is missing its task reference. Refresh the sprint and try again.');
     }
     const route = source === 'submission' ? 'submission-attachments' : 'attachments';
     const response = await api.get(
@@ -782,10 +798,10 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
   const handleRemoveFileForMe = async (file: TaskAttachment) => {
     const projectId = String(project?.projectId || '');
-    const taskId = String(task?.taskId || task?.task_id || task?.id || '');
+    const taskId = String(file.taskId || task?.taskId || task?.task_id || task?.id || '');
     const attachmentId = String(file.id || '');
-    const source = file.attachmentSource === 'submission' ? 'submission' : 'description';
-    if (!projectId || !taskId || !attachmentId) {
+    const source = file.attachmentSource || 'description';
+    if (!projectId || !attachmentId) {
       setFileError('This file cannot be removed because its saved reference is missing.');
       return;
     }
@@ -793,7 +809,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     setFileBusy(true);
     setFileError('');
     try {
-      if (taskId.startsWith('sprint-')) {
+      if (source === 'sprint' || !taskId || taskId.startsWith('sprint-')) {
         setHiddenAttachmentIds((current) => new Set(current).add(attachmentId));
         setLocalFiles((current) => current.filter((item) => String(item.id || '') !== attachmentId));
         return;
@@ -1312,7 +1328,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
         <section className={styles['aside-section']} aria-labelledby="aside-description-heading">
           <h3 id="aside-description-heading" className={styles['aside-section-title']}>
-            <FileText size={13} />
             Description
           </h3>
           <p className={styles['aside-description']}>
@@ -1480,7 +1495,13 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
           <section className={styles['aside-section']} aria-labelledby="aside-submission-heading">
             <h3 id="aside-submission-heading" className={styles['aside-section-title']}>
               Task submission
-              <span className={styles['aside-submission-status']}>{submissionStatus}</span>
+              <span
+                className={`${styles['aside-submission-status']} ${
+                  submissionStatus === 'Completed' ? styles['is-completed'] : ''
+                }`}
+              >
+                {submissionStatus}
+              </span>
             </h3>
             {submissionStatus !== 'Not submitted' && (
               <div className={styles['aside-submission-content']}>
@@ -1821,6 +1842,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                     {commentBusy ? 'Posting…' : 'Post'}
                   </button>
                   <TaskMediaEditor
+                    className="task-media-comment-actions"
                     label="Comment files"
                     maxAttachments={10}
                     attachments={commentAttachments}
@@ -2399,13 +2421,12 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                       <th>Assignee</th>
                       <th>Due Date</th>
                       <th>Priority</th>
-                      <th style={{ width: 48 }} />
                     </tr>
                   </thead>
                   <tbody>
                     {filteredBoardItems.length === 0 ? (
                       <tr>
-                        <td colSpan={7}>
+                        <td colSpan={6}>
                           <div className={styles['empty-board-notice']}>
                             No tasks match the active filters. Adjust or reset the filters.
                           </div>
@@ -2486,16 +2507,6 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                               <div className={styles['priority-inline']}>
                                 {renderPriorityFlag(item.priority)}
                               </div>
-                            </td>
-                            <td>
-                              <button
-                                type="button"
-                                className={styles['row-more-btn']}
-                                aria-label={`Delete ${item.title}`}
-                                onClick={() => deleteBoardCard(item.id)}
-                              >
-                                <Trash2 size={14} />
-                              </button>
                             </td>
                           </tr>
                         );
@@ -2610,13 +2621,12 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
                       <div className={styles['board-card-list']}>
                         {colCards.map((card) => {
-                          const showRing = card.status === 'In Progress';
                           const isCompleted = card.status === 'Done' || card.status === 'Launched';
-                          const progress = card.progress ?? 40;
-                          const circ = 2 * Math.PI * 7;
-                          const dashOffset = circ * (1 - progress / 100);
                           const isMenuOpen = openCardMenuId === card.id;
                           const canMoveCard = isAssignedToCurrentUser(card);
+                          const cardColumn = BOARD_COLUMNS.find(
+                            (column) => column.status === card.status
+                          );
 
                           return (
                             <article
@@ -2652,46 +2662,23 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                               }}
                             >
                               <div className={styles['board-card-top']}>
-                                <div className={styles['board-card-heading']}>
-                                  {isCompleted && (
-                                    <span className={styles['board-card-complete-mark']} aria-hidden="true">
-                                      <Check size={11} strokeWidth={2.8} />
-                                    </span>
-                                  )}
-                                  <h4 className={styles['board-card-title']}>{card.title}</h4>
+                                <div className={styles['board-card-identity']}>
+                                  <span className={styles['board-card-reference']}>
+                                    #{card.id.length > 6 ? card.id.slice(-4).toUpperCase() : card.id}
+                                  </span>
+                                  <span
+                                    className={`${styles['board-card-status']} ${styles[cardColumn?.toneClass || 'tone-pending']}`}
+                                  >
+                                    {isCompleted && <Check size={10} strokeWidth={2.5} />}
+                                    {card.status}
+                                  </span>
                                 </div>
                                 <div className={styles['board-card-right']}>
-                                  {showRing && (
-                                    <svg
-                                      className={styles['board-progress-ring']}
-                                      width="18"
-                                      height="18"
-                                      viewBox="0 0 18 18"
-                                      aria-label={`Progress ${progress}%`}
-                                    >
-                                      <circle
-                                        cx="9"
-                                        cy="9"
-                                        r="7"
-                                        fill="none"
-                                        stroke="#E2E8F0"
-                                        strokeWidth="2.2"
-                                      />
-                                      <circle
-                                        cx="9"
-                                        cy="9"
-                                        r="7"
-                                        fill="none"
-                                        stroke="var(--purple)"
-                                        strokeWidth="2.2"
-                                        strokeDasharray={circ}
-                                        strokeDashoffset={dashOffset}
-                                        strokeLinecap="round"
-                                        transform="rotate(-90 9 9)"
-                                      />
-                                    </svg>
+                                  {card.priority && card.priority !== 'none' && (
+                                    <span className={styles['board-card-priority']}>
+                                      {renderPriorityFlag(card.priority)}
+                                    </span>
                                   )}
-
                                   <button
                                     type="button"
                                     className={styles['card-more-btn']}
@@ -2746,61 +2733,63 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                                 </div>
                               </div>
 
-                              <div className={styles['card-dashed-divider']} />
+                              <h4 className={styles['board-card-title']} title={card.title}>
+                                {card.title}
+                              </h4>
+                              {card.description?.trim() && (
+                                <p className={styles['board-card-description']}>
+                                  {card.description.trim()}
+                                </p>
+                              )}
 
-                              <div className={styles['card-meta-list']}>
-                                {/* Row 1: Assignees */}
-                                <div className={styles['card-meta-row']}>
-                                  <UserCircle2
-                                    size={14}
-                                    strokeWidth={1.8}
-                                    className={styles['card-meta-icon']}
-                                  />
-                                  {card.assignees.length > 0 ? (
-                                    <div className={styles['card-avatar-row']}>
-                                      {card.assignees.slice(0, 4).map((person, idx) => (
-                                        <span
-                                          key={`${card.id}-${person.name}-${idx}`}
-                                          className={styles['card-assignee-chip']}
-                                        >
-                                          <PersonAvatar person={person} />
-                                          <span className={styles['card-assignee-name']}>
-                                            {person.name || person.email || 'Team member'}
-                                          </span>
-                                        </span>
-                                      ))}
-                                    </div>
-                                  ) : (
-                                    <span className={styles['card-meta-empty']}>-</span>
-                                  )}
-                                </div>
-
-                                {/* Row 2: Due Date */}
-                                <div className={styles['card-meta-row']}>
-                                  <CalendarIcon
-                                    size={14}
-                                    strokeWidth={1.8}
-                                    className={styles['card-meta-icon']}
-                                  />
-                                  {card.due ? (
-                                    <span className={styles['card-date-text']}>
-                                      {card.due}
-                                      {card.overdue && (
-                                        <span className={styles['card-overdue-text']}>
-                                          {' '}
-                                          Overdue
-                                        </span>
-                                      )}
+                              {(card.startDate || card.dueDateKey || card.due) && (
+                                <div className={styles['board-card-dates']}>
+                                  <div className={styles['board-card-date-labels']}>
+                                    <span>{card.startDate ? formatDate(card.startDate) : '—'}</span>
+                                    <span>
+                                      {card.dueDateKey
+                                        ? formatDate(card.dueDateKey)
+                                        : card.due || 'Due date'}
                                     </span>
-                                  ) : (
-                                    <span className={styles['card-meta-empty']}>-</span>
+                                  </div>
+                                  <div className={styles['board-card-timeline']} aria-hidden="true">
+                                    <span />
+                                    <span />
+                                  </div>
+                                  {card.overdue && (
+                                    <span className={styles['card-overdue-text']}>Overdue</span>
                                   )}
                                 </div>
+                              )}
 
-                                {/* Row 3: Priority */}
-                                <div className={styles['card-meta-row']}>
-                                  {renderPriorityFlag(card.priority)}
-                                </div>
+                              <div className={styles['board-card-footer']}>
+                                {card.assignees.length > 0 ? (
+                                  <div className={styles['board-card-assignee']}>
+                                    <PersonAvatar person={card.assignees[0]} size={24} />
+                                    <span className={styles['board-card-assignee-copy']}>
+                                      <strong>
+                                        {card.assignees[0].name ||
+                                          card.assignees[0].email ||
+                                          'Project member'}
+                                      </strong>
+                                      <small>
+                                        {card.category ||
+                                          card.assignees[0].role ||
+                                          'Assignee'}
+                                      </small>
+                                    </span>
+                                    {card.assignees.length > 1 && (
+                                      <span className={styles['board-card-assignee-count']}>
+                                        +{card.assignees.length - 1}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className={styles['card-meta-empty']}>Unassigned</span>
+                                )}
+                                <span className={styles['board-card-open-mark']} aria-hidden="true">
+                                  <ChevronRight size={17} />
+                                </span>
                               </div>
                             </article>
                           );
