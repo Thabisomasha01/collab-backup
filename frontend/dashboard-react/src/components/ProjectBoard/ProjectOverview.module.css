@@ -1344,11 +1344,25 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 14px;
-  padding-left: 16px;
+  padding: 0 0 0 16px;
+  border: 0;
   border-left: 1px solid var(--line);
+  background: transparent;
   color: var(--ink-500);
+  font: inherit;
   font-size: 12px;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.status-task-summary:hover,
+.status-task-summary:focus-visible {
+  color: var(--ink-900);
+}
+
+.status-task-summary:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 4px;
 }
 
 .status-task-count {

@@ -159,6 +159,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
   const [collaborationSaving, setCollaborationSaving] = useState(false);
 
   const projectPool = allProjects && allProjects.length > 0 ? allProjects : [project];
+  const pendingTaskIndex = tasks.findIndex((task) => !isTaskDone(task));
   const statusTask = tasks.length > 0 ? tasks[statusTaskIndex % tasks.length] : undefined;
   const collaborationTasks = useMemo(
     () =>
@@ -205,8 +206,8 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
   }, [tasks]);
 
   useEffect(() => {
-    setStatusTaskIndex(0);
-  }, [project.projectId]);
+    setStatusTaskIndex(pendingTaskIndex >= 0 ? pendingTaskIndex : 0);
+  }, [project.projectId, pendingTaskIndex]);
 
   useEffect(() => {
     let cancelled = false;
@@ -655,10 +656,14 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                 </div>
               </div>
             </div>
-            <div
+            <button
+              type="button"
               className={styles['status-task-summary']}
-              aria-label={`${statusSummary.done} of ${statusSummary.total} tasks complete; ${Math.max(0, statusSummary.total - statusSummary.done)} remaining`}
-              aria-live="polite"
+              aria-label={`Show pending tasks. ${statusSummary.done} of ${statusSummary.total} tasks complete; ${Math.max(0, statusSummary.total - statusSummary.done)} remaining`}
+              onClick={() => {
+                setStatusTaskIndex(pendingTaskIndex >= 0 ? pendingTaskIndex : 0);
+                setTaskFilter('pending');
+              }}
             >
               <span className={styles['status-task-count']}>
                 <strong>{statusSummary.done}</strong>
@@ -671,7 +676,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                 <Clock3 size={14} aria-hidden="true" />
                 {Math.max(0, statusSummary.total - statusSummary.done)} remaining
               </span>
-            </div>
+            </button>
 
           </section>
 
