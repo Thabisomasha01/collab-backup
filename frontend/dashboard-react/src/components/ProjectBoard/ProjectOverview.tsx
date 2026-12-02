@@ -9,9 +9,6 @@ import {
   FolderPlus,
   Check,
   CalendarClock,
-  MessageSquareText,
-  Send,
-  LifeBuoy,
   Plus
 } from 'lucide-react';
 import type { Project, TaskItem } from '../../types/taskViewer';
@@ -35,7 +32,7 @@ export interface ProjectOverviewProps {
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-const RING_RADIUS = 38;
+const RING_RADIUS = 26;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 type CollaborationAction = 'blocker' | 'help_request' | 'project_update' | 'date_change_request';
@@ -74,6 +71,10 @@ function getLocalDateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
     date.getDate()
   ).padStart(2, '0')}`;
+}
+
+function isTaskDone(task: TaskItem): boolean {
+  return task.done === true || (task.status || '').toLowerCase() === 'done';
 }
 
 function getActivityIcon(status: string) {
@@ -147,6 +148,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
   >('today');
   const [showAllActivity, setShowAllActivity] = useState(false);
   const [spotlightOffset, setSpotlightOffset] = useState<number>(0);
+  const [statusTaskIndex, setStatusTaskIndex] = useState(0);
   const [collaborationAction, setCollaborationAction] = useState<CollaborationAction | null>(null);
   const [collaborationTaskId, setCollaborationTaskId] = useState('');
   const [helpRecipientUid, setHelpRecipientUid] = useState('');
@@ -157,6 +159,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
   const [collaborationSaving, setCollaborationSaving] = useState(false);
 
   const projectPool = allProjects && allProjects.length > 0 ? allProjects : [project];
+  const statusTask = tasks.length > 0 ? tasks[statusTaskIndex % tasks.length] : undefined;
   const collaborationTasks = useMemo(
     () =>
       tasks.filter((task) =>
@@ -166,23 +169,19 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
       ),
     [tasks]
   );
-  const completedCount = tasks.filter((t) => t.status === 'Done').length;
+  const completedCount = tasks.filter(isTaskDone).length;
   const projectProgress = tasks.length
     ? Math.round((completedCount / tasks.length) * 100)
     : 0;
   const visibleTasks = useMemo(() => {
-    return tasks.filter((t) => (taskFilter === 'pending' ? t.status !== 'Done' : true));
+    return tasks.filter((task) => (taskFilter === 'pending' ? !isTaskDone(task) : true));
   }, [tasks, taskFilter]);
 
-  const deliverySummary = useMemo(() => {
+  const nextDeadline = useMemo(() => {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const blockers = tasks.filter((task) => (task.status || '').toLowerCase() === 'blocked').length;
-    let overdue = 0;
-    let dueSoon = 0;
-    let nextDeadline: Date | null = null;
-    let nextDeadlineTaskId: string | null = null;
-    let nextDeadlineTaskTitle: string | null = null;
+    let nearest: Date | null = null;
+    let taskId: string | null = null;
 
     tasks.forEach((task) => {
       if ((task.status || '').toLowerCase() === 'done') return;
@@ -196,38 +195,18 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
           : new Date(raw.includes('T') ? raw : `${raw.slice(0, 10)}T12:00:00`);
       if (Number.isNaN(parsed.getTime())) return;
       const dueDate = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
-      if (dueDate < today) overdue += 1;
-      else {
-        dueSoon += 1;
-        if (!nextDeadline || dueDate < nextDeadline) {
-          nextDeadline = dueDate;
-          nextDeadlineTaskId = String(task.taskId || task.task_id || task.id);
-          nextDeadlineTaskTitle = task.title;
-        }
+      if (dueDate < today) return;
+      if (!nearest || dueDate < nearest) {
+        nearest = dueDate;
+        taskId = String(task.taskId || task.task_id || task.id);
       }
     });
-
-    let health = 'On track';
-    let detail = 'No immediate delivery risks';
-    if (overdue > 0 || blockers > 0) {
-      health = 'Needs attention';
-      detail = `${overdue > 0 ? `${overdue} overdue` : ''}${overdue > 0 && blockers > 0 ? ' · ' : ''}${blockers > 0 ? `${blockers} blocked` : ''}`;
-    } else if (dueSoon > 0) {
-      health = 'On schedule';
-      detail = `${dueSoon} upcoming deadline${dueSoon === 1 ? '' : 's'}`;
-    }
-
-    const deadline = nextDeadline as Date | null;
-    return {
-      health,
-      detail,
-      nextDeadlineTaskId,
-      nextDeadlineTaskTitle,
-      nextDeadline: deadline
-        ? deadline.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-        : 'No deadline set'
-    };
+    return taskId;
   }, [tasks]);
+
+  useEffect(() => {
+    setStatusTaskIndex(0);
+  }, [project.projectId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -273,11 +252,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
       const created = response?.data?.update as CollaborationUpdate | undefined;
       if (!created?.update_id) throw new Error('The server did not confirm the project update.');
       setCollaborationUpdates((current) => [created, ...current].slice(0, 10));
-      setCollaborationAction(null);
-      setCollaborationTaskId('');
-      setHelpRecipientUid('');
-      setCollaborationBody('');
-      setRequestedDueDate('');
+      closeCollaborationAction();
     } catch (error: unknown) {
       setCollaborationError(error instanceof Error ? error.message : 'Your project update could not be saved.');
     } finally {
@@ -294,6 +269,15 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
     setCollaborationError('');
   };
 
+  const closeCollaborationAction = () => {
+    setCollaborationAction(null);
+    setCollaborationError('');
+    setCollaborationTaskId('');
+    setHelpRecipientUid('');
+    setCollaborationBody('');
+    setRequestedDueDate('');
+  };
+
   const statusSummary = useMemo(() => {
     const now = new Date();
     const startOfToday = new Date(now);
@@ -301,11 +285,11 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
     const weekEnd = new Date(startOfToday);
     weekEnd.setDate(weekEnd.getDate() + 7);
 
-    const done = tasks.filter((t) => (t.status || '').toLowerCase() === 'done').length;
+    const done = tasks.filter(isTaskDone).length;
     let dueThisWeek = 0;
     let overdue = 0;
     tasks.forEach((task) => {
-      if ((task.status || '').toLowerCase() === 'done') return;
+      if (isTaskDone(task)) return;
       const raw = (task.due || '').trim();
       if (!raw || raw === '—') return;
       let date = new Date(raw);
@@ -417,25 +401,6 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
     }));
   }, [tasks, timeframe]);
 
-  const sprintColumns = useMemo(() => {
-    const buckets: Record<string, TaskItem[]> = {
-      'To do': [],
-      'In progress': [],
-      Done: []
-    };
-    tasks.forEach((task) => {
-      const status = (task.status || 'To do').toLowerCase();
-      if (status === 'done') buckets.Done.push(task);
-      else if (status === 'in progress') buckets['In progress'].push(task);
-      else buckets['To do'].push(task);
-    });
-    return [
-      { key: 'todo', label: 'To Do', dot: '#38a8e8', items: buckets['To do'] },
-      { key: 'progress', label: 'In Progress', dot: '#9747f5', items: buckets['In progress'] },
-      { key: 'done', label: 'Done', dot: '#4fc47a', items: buckets.Done }
-    ];
-  }, [tasks]);
-
   const findTaskAssignee = (task: TaskItem) => {
     const people = task.assignees || [];
     const assigneeUid = String(task.assigneeFirebaseUid || task.assignee_firebase_uid || '');
@@ -471,8 +436,75 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
         <div className={styles['main-col']}>
           {/* Action bar */}
           <div className={styles['metrics-section']}>
-            {(onInviteMembers || onCreateSprint) && (
-              <div className={styles['metrics-actions']}>
+            <div className={styles['metrics-actions']}>
+              <div className={styles['delivery-actions']} aria-label="Project collaboration actions">
+                <button
+                  type="button"
+                  className={styles['create-task-button']}
+                  onClick={() => openCollaborationAction('blocker')}
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 2048 2048" aria-hidden="true">
+                    <path fill="currentColor" d="M1920 1280h-384V384h384zM0 1024h384v640H0zm1408 512h-128v128h-256V0h384zM512 384h384v1280H512zm1536 1280v128h-256v256h-128v-256h-256v-128h256v-256h128v256z" />
+                  </svg>
+                  Report blocker
+                </button>
+                <span className={styles['metrics-action-divider']} aria-hidden="true">
+                  |
+                </span>
+                <button
+                  type="button"
+                  className={styles['create-task-button']}
+                  onClick={() => openCollaborationAction('help_request')}
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" aria-hidden="true">
+                    <g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2">
+                      <path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0m9 5v.01" />
+                      <path d="M12 13.5a1.5 1.5 0 0 1 1-1.5a2.6 2.6 0 1 0-3-4" />
+                    </g>
+                  </svg>
+                  Request help
+                </button>
+                <span className={styles['metrics-action-divider']} aria-hidden="true">
+                  |
+                </span>
+                <button
+                  type="button"
+                  className={styles['create-task-button']}
+                  onClick={() => openCollaborationAction('project_update')}
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 2048 2048" aria-hidden="true">
+                    <path fill="currentColor" d="M640 384h1408v1152H640zm1280 1024V512H768v896zM128 1024V896h384v128zM0 768V640h512v128zm256 512v-128h256v128zm1536-640v128H896V640zm-384 640V896h384v384zm128-256v128h128v-128zm-256 128v128H896v-128zm0-256v128H896V896z" />
+                  </svg>
+                  Post update
+                </button>
+                <span className={styles['metrics-action-divider']} aria-hidden="true">
+                  |
+                </span>
+                <button
+                  type="button"
+                  className={styles['create-task-button']}
+                  onClick={() => {
+                    if (nextDeadline) onOpenProgressAside(nextDeadline);
+                  }}
+                  disabled={!nextDeadline}
+                >
+                  <CalendarClock size={14} aria-hidden="true" />
+                  Next deadline
+                </button>
+                <span className={styles['metrics-action-divider']} aria-hidden="true">
+                  |
+                </span>
+                <button
+                  type="button"
+                  className={styles['create-task-button']}
+                  onClick={() => openCollaborationAction('date_change_request')}
+                >
+                  <CalendarDays size={14} aria-hidden="true" />
+                  Suggest date
+                </button>
+              </div>
+              {(onInviteMembers || onCreateSprint) && (
+                <div className={styles['project-actions']}>
                 {onInviteMembers && (
                   <button
                     type="button"
@@ -509,149 +541,138 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                     Create Sprint
                   </button>
                 )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {(collaborationUpdates.length > 0 || collaborationError) && (
+            <div className={styles['collaboration-updates']}>
+            {collaborationUpdates.length > 0 && (
+              <div className={styles['delivery-updates']} aria-label="Recent team updates">
+                <span>Recent team updates</span>
+                {collaborationUpdates.slice(0, 2).map((update) => (
+                  <p key={update.update_id}>
+                    <strong>
+                      {{
+                        blocker: 'Blocker',
+                        help_request: 'Help requested',
+                        project_update: 'Update',
+                        date_change_request: 'Date change suggested'
+                      }[update.update_type]}
+                    </strong>
+                    {` · ${update.author_name}`}
+                    {update.task_title ? ` · ${update.task_title}` : ''}
+                    {` — ${update.body}`}
+                    {update.requested_due_date
+                      ? ` (suggested ${new Date(`${update.requested_due_date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})`
+                      : ''}
+                  </p>
+                ))}
               </div>
             )}
-          </div>
+            {collaborationError && (
+              <p className={styles['delivery-error']} role="alert">{collaborationError}</p>
+            )}
+            </div>
+          )}
 
           {/* Project status band */}
           <section className={styles['status-band']} aria-label="Project status summary">
-              <div className={styles['status-ring-block']}>
-                <div className={styles['ring-wrap']}>
-                  <svg viewBox="0 0 88 88" width={88} height={88} aria-hidden="true">
-                    <circle
-                      cx={44}
-                      cy={44}
-                      r={RING_RADIUS}
-                      fill="none"
-                      stroke="#e2e8f0"
-                      strokeWidth={7}
-                    />
-                    <circle
-                      className={styles['ring-progress-stroke']}
-                      cx={44}
-                      cy={44}
-                      r={RING_RADIUS}
-                      fill="none"
-                      stroke="#38bdf8"
-                      strokeWidth={7}
-                      strokeLinecap="round"
-                      strokeDasharray={RING_CIRCUMFERENCE}
-                      strokeDashoffset={RING_CIRCUMFERENCE * (1 - projectProgress / 100)}
-                      transform="rotate(-90 44 44)"
-                    />
-                  </svg>
-                  <div className={styles['ring-center']}>
-                    <span className={styles['ring-percent']}>{projectProgress}%</span>
-                    <span className={styles['ring-tasks']}>Complete</span>
-                  </div>
-                </div>
-                <div className={styles['status-copy']}>
-                  <span className={styles['status-copy-title']}>
-                    {statusSummary.done} of {statusSummary.total} tasks completed
-                  </span>
-                  <span className={styles['status-copy-sub']}>
-                    {project.sprints?.[0]?.name || 'No active sprint'}
-                  </span>
+            <div className={styles['status-ring-block']}>
+              <div className={styles['ring-wrap']}>
+                <svg viewBox="0 0 64 64" width={56} height={56} aria-hidden="true">
+                  <circle
+                    cx={32}
+                    cy={32}
+                    r={RING_RADIUS}
+                    fill="none"
+                    stroke="#e0f2fe"
+                    strokeWidth={6}
+                  />
+                  <circle
+                    className={styles['ring-progress-stroke']}
+                    cx={32}
+                    cy={32}
+                    r={RING_RADIUS}
+                    fill="none"
+                    stroke="#7dd3fc"
+                    strokeWidth={6}
+                    strokeLinecap="round"
+                    strokeDasharray={RING_CIRCUMFERENCE}
+                    strokeDashoffset={RING_CIRCUMFERENCE * (1 - projectProgress / 100)}
+                    transform="rotate(-90 32 32)"
+                  />
+                </svg>
+                <div className={styles['ring-center']}>
+                  <span className={styles['ring-percent']}>{projectProgress}%</span>
                 </div>
               </div>
-
-              <div className={styles['delivery-summary']}>
-                <div className={styles['delivery-health']}>
-                  <span
-                    className={`${styles['delivery-status-dot']} ${
-                      deliverySummary.health === 'Needs attention' ? styles['delivery-status-risk'] : ''
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <span className={styles['delivery-kicker']}>Delivery health</span>
-                    <strong>{deliverySummary.health}</strong>
-                  </div>
-                </div>
-                <div className={styles['delivery-details']}>
-                  <div>
-                    <CalendarClock size={14} strokeWidth={2.2} aria-hidden="true" />
-                    <span>
-                      <small>Next deadline</small>
-                      {deliverySummary.nextDeadlineTaskId ? (
-                        <button
-                          type="button"
-                          className={styles['delivery-deadline-link']}
-                          onClick={() => onOpenProgressAside(deliverySummary.nextDeadlineTaskId!)}
-                          aria-label={`Open next deadline task: ${deliverySummary.nextDeadlineTaskTitle}`}
-                        >
-                          {deliverySummary.nextDeadlineTaskTitle} · {deliverySummary.nextDeadline}
-                        </button>
-                      ) : (
-                        <strong>{deliverySummary.nextDeadline}</strong>
-                      )}
+              <div className={styles['status-copy']}>
+                <div className={styles['status-copy-meta']}>
+                  <span className={styles['status-copy-sub']}>
+                    <span className={styles['task-indicator-dot']} aria-hidden="true" />
+                    {statusTask ? `TASK ${statusTaskIndex + 1} OF ${tasks.length}` : 'NO TASKS'}
+                  </span>
+                  {statusTask && (
+                    <span
+                      className={`${styles['status-task-state']} ${
+                        isTaskDone(statusTask) ? styles['status-task-state-done'] : ''
+                      }`}
+                    >
+                      {isTaskDone(statusTask) ? 'Done' : statusTask.status}
                     </span>
-                  </div>
-                  <div>
-                    <CircleAlert size={14} strokeWidth={2.2} aria-hidden="true" />
-                    <span>
-                      <small>Attention</small>
-                      <strong>{deliverySummary.detail}</strong>
-                    </span>
-                  </div>
+                  )}
                 </div>
-                <div className={styles['delivery-actions']} aria-label="Project collaboration actions">
-                  <button type="button" onClick={() => openCollaborationAction('blocker')}>
-                    <CircleAlert size={14} aria-hidden="true" />
-                    Report a blocker
-                  </button>
-                  <button type="button" onClick={() => openCollaborationAction('help_request')}>
-                    <LifeBuoy size={14} aria-hidden="true" />
-                    Request help
-                  </button>
-                  <button type="button" onClick={() => openCollaborationAction('project_update')}>
-                    <MessageSquareText size={14} aria-hidden="true" />
-                    Post an update
-                  </button>
+                <div className={styles['status-task-carousel']} aria-label="Project tasks">
                   <button
                     type="button"
-                    onClick={() => {
-                      if (deliverySummary.nextDeadlineTaskId) {
-                        onOpenProgressAside(deliverySummary.nextDeadlineTaskId);
-                      }
-                    }}
-                    disabled={!deliverySummary.nextDeadlineTaskId}
+                    className={styles['status-task-nav']}
+                    aria-label="Previous task"
+                    disabled={tasks.length < 2}
+                    onClick={() =>
+                      setStatusTaskIndex((current) => (current - 1 + tasks.length) % tasks.length)
+                    }
                   >
-                    <CalendarClock size={14} aria-hidden="true" />
-                    Open next deadline
+                    <ChevronLeft size={16} aria-hidden="true" />
                   </button>
-                  <button type="button" onClick={() => openCollaborationAction('date_change_request')}>
-                    <CalendarDays size={14} aria-hidden="true" />
-                    Suggest date change
+                  <span
+                    className={styles['status-copy-title']}
+                    title={statusTask?.title || 'No tasks available'}
+                    aria-live="polite"
+                  >
+                    {statusTask?.title || 'No tasks available'}
+                  </span>
+                  <button
+                    type="button"
+                    className={styles['status-task-nav']}
+                    aria-label="Next task"
+                    disabled={tasks.length < 2}
+                    onClick={() => setStatusTaskIndex((current) => (current + 1) % tasks.length)}
+                  >
+                    <ChevronRight size={16} aria-hidden="true" />
                   </button>
                 </div>
-                {collaborationUpdates.length > 0 && (
-                  <div className={styles['delivery-updates']} aria-label="Recent team updates">
-                    <span>Recent team updates</span>
-                    {collaborationUpdates.slice(0, 2).map((update) => (
-                      <p key={update.update_id}>
-                        <strong>
-                          {{
-                            blocker: 'Blocker',
-                            help_request: 'Help requested',
-                            project_update: 'Update',
-                            date_change_request: 'Date change suggested'
-                          }[update.update_type]}
-                        </strong>
-                        {` · ${update.author_name}`}
-                        {update.task_title ? ` · ${update.task_title}` : ''}
-                        {` — ${update.body}`}
-                        {update.requested_due_date
-                          ? ` (suggested ${new Date(`${update.requested_due_date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})`
-                          : ''}
-                      </p>
-                    ))}
-                  </div>
-                )}
-                {collaborationError && (
-                  <p className={styles['delivery-error']} role="alert">{collaborationError}</p>
-                )}
               </div>
+            </div>
+            <div
+              className={styles['status-task-summary']}
+              aria-label={`${statusSummary.done} of ${statusSummary.total} tasks complete; ${Math.max(0, statusSummary.total - statusSummary.done)} remaining`}
+              aria-live="polite"
+            >
+              <span className={styles['status-task-count']}>
+                <strong>{statusSummary.done}</strong>
+                <span className={styles['status-task-count-divider']}>/</span>
+                <strong>{statusSummary.total}</strong>
+                <span>Tasks</span>
+              </span>
+              <span className={styles['status-task-summary-divider']} aria-hidden="true">·</span>
+              <span className={styles['status-task-remaining']}>
+                <Clock3 size={14} aria-hidden="true" />
+                {Math.max(0, statusSummary.total - statusSummary.done)} remaining
+              </span>
+            </div>
+
           </section>
 
           {collaborationAction && (
@@ -663,16 +684,31 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                 aria-labelledby="collaboration-modal-title"
                 onSubmit={submitCollaborationAction}
               >
-                <h2 id="collaboration-modal-title">
-                  {{
-                    blocker: 'Report a blocker',
-                    help_request: 'Request help',
-                    project_update: 'Post a project update',
-                    date_change_request: 'Suggest a date change'
-                  }[collaborationAction]}
-                </h2>
+                <header className={styles['collaboration-modal-header']}>
+                  <span className="messages-create-eyebrow">PROJECT COLLABORATION</span>
+                  <h2 id="collaboration-modal-title">
+                    {{
+                      blocker: 'Report a blocker',
+                      help_request: 'Request help',
+                      project_update: 'Post a project update',
+                      date_change_request: 'Suggest a date change'
+                    }[collaborationAction]}
+                  </h2>
+                  <p className="modal-copy">
+                    Share the details with the {project.name} project team.
+                  </p>
+                  <button
+                    type="button"
+                    className="close-modal"
+                    aria-label="Close dialog"
+                    disabled={collaborationSaving}
+                    onClick={closeCollaborationAction}
+                  >
+                    ×
+                  </button>
+                </header>
                 {collaborationAction !== 'project_update' && (
-                  <label>
+                  <label className="messages-create-label">
                     Related task
                     <select
                       value={collaborationTaskId}
@@ -694,7 +730,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                   </label>
                 )}
                 {collaborationAction === 'help_request' && (
-                  <label>
+                  <label className="messages-create-label">
                     Ask a specific teammate (optional)
                     <select
                       value={helpRecipientUid}
@@ -724,7 +760,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                   </label>
                 )}
                 {collaborationAction === 'date_change_request' && (
-                  <label>
+                  <label className="messages-create-label">
                     Proposed due date
                     <input
                       type="date"
@@ -734,7 +770,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                     />
                   </label>
                 )}
-                <label>
+                <label className="messages-create-label">
                   {collaborationAction === 'blocker'
                     ? 'What is blocking progress?'
                     : collaborationAction === 'help_request'
@@ -755,19 +791,17 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                   <button
                     type="button"
                     disabled={collaborationSaving}
-                    onClick={() => {
-                      setCollaborationAction(null);
-                      setCollaborationError('');
-                      setCollaborationTaskId('');
-                      setHelpRecipientUid('');
-                      setCollaborationBody('');
-                      setRequestedDueDate('');
-                    }}
+                    onClick={closeCollaborationAction}
                   >
                     Cancel
                   </button>
-                  <button type="submit" disabled={collaborationSaving}>
-                    <Send size={14} aria-hidden="true" />
+                  <button className="messages-create-submit" type="submit" disabled={collaborationSaving}>
+                    <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" aria-hidden="true">
+                      <g fill="none">
+                        <path d="M2 3.5L21.5 12L2 20.5L5 12z" />
+                        <path stroke="currentColor" strokeLinecap="square" strokeWidth="2" d="m5 12l-3 8.5L21.5 12L2 3.5zm0 0h5" />
+                      </g>
+                    </svg>
                     {collaborationSaving
                       ? 'Sending…'
                       : collaborationAction === 'help_request' && helpRecipientUid
@@ -1150,63 +1184,6 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
             </div>
           </div>
 
-          {/* Sprint Summary board */}
-          {canViewTaskMetrics && (
-            <section className={styles['sprint-board-section']} aria-label="Sprint Summary">
-              <div className={styles['section-bar']}>
-                <h2 className={styles['section-heading']}>Sprint Summary</h2>
-              </div>
-              <div className={styles['sprint-board-grid']}>
-                {sprintColumns.map((column) => (
-                  <div key={column.key} className={styles['sprint-column']}>
-                    <div className={styles['sprint-column-head']}>
-                      <h3 className={styles['sprint-column-title']}>
-                        <span
-                          className={styles['sprint-column-dot']}
-                          style={{ background: column.dot }}
-                          aria-hidden="true"
-                        />
-                        {column.label}
-                      </h3>
-                      <span className={styles['sprint-column-count']}>
-                        {column.items.length}
-                      </span>
-                    </div>
-                    <div className={styles['sprint-task-list']}>
-                      {column.items.length === 0 ? (
-                        <div className={styles['sprint-empty']}>Nothing here right now</div>
-                      ) : (
-                        column.items.map((task) => {
-                          const assignee = findTaskAssignee(task);
-                          return (
-                            <article
-                              key={String(task.id)}
-                              className={styles['sprint-task-item']}
-                              onClick={() => onOpenProgressAside(task.id)}
-                            >
-                              <p className={styles['sprint-task-name']} title={task.title}>
-                                {task.title}
-                              </p>
-                              <div className={styles['sprint-task-meta']}>
-                                <span className={styles['sprint-task-sprint']}>
-                                  {task.sprint || 'Unassigned'}
-                                </span>
-                                {assignee && (
-                                  <div className={styles['sprint-task-avatars']}>
-                                    <PersonAvatar person={assignee} size={20} />
-                                  </div>
-                                )}
-                              </div>
-                            </article>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
         </div>
       </div>
     </div>
