@@ -612,17 +612,19 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
               <div className={styles['status-copy']}>
                 <div className={styles['status-copy-meta']}>
                   <span className={styles['status-copy-sub']}>
-                    <span className={styles['task-indicator-dot']} aria-hidden="true" />
                     {statusTask ? `TASK ${statusTaskIndex + 1} OF ${tasks.length}` : 'NO TASKS'}
                   </span>
                   {statusTask && (
-                    <span
-                      className={`${styles['status-task-state']} ${
-                        isTaskDone(statusTask) ? styles['status-task-state-done'] : ''
-                      }`}
-                    >
-                      {isTaskDone(statusTask) ? 'Done' : statusTask.status}
-                    </span>
+                    <>
+                      <span className={styles['status-task-state-divider']} aria-hidden="true">|</span>
+                      <span
+                        className={`${styles['status-task-state']} ${
+                          isTaskDone(statusTask) ? styles['status-task-state-done'] : ''
+                        }`}
+                      >
+                        {isTaskDone(statusTask) ? 'Done' : statusTask.status}
+                      </span>
+                    </>
                   )}
                 </div>
                 <div className={styles['status-task-carousel']} aria-label="Project tasks">

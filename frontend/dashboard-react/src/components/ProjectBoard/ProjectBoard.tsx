@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import collaborationBanner from '../../assets/collaboration-banner.png';
 import {
   getSprintMembers,
   normalizeTaskRecord,
@@ -869,19 +870,15 @@ export const ProjectBoard: React.FC = () => {
         className={drawerStyles.panel}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="task-drawer-title"
+        aria-label="Task details"
         tabIndex={-1}
       >
         <header className={drawerStyles.header}>
-          <div className={drawerStyles['header-banner']} aria-hidden="true" />
-          <div className={drawerStyles['title-wrap']}>
-            <span className={drawerStyles['project-name']}>
-              {selectedTaskProject?.name || project.name}
-            </span>
-            <h2 id="task-drawer-title" className={drawerStyles.title}>
-              {activeViewerTask?.title || 'Task details'}
-            </h2>
-          </div>
+          <img
+            className={drawerStyles['header-banner']}
+            src={collaborationBanner}
+            alt="Collaboration: teamwork, support, partnership, creativity, solution, trust, communication, and success."
+          />
           <button
             type="button"
             className={drawerStyles['close-button']}

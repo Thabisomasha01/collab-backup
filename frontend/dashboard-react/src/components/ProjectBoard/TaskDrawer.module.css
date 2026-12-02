@@ -29,42 +29,10 @@
 }
 
 .header-banner {
-  width: 100%;
-  height: 72px;
-  background: #eeeeee url('../../../../images/asidemenuBanner.png') right center / contain no-repeat;
-}
-
-.title-wrap {
-  position: absolute;
-  top: 50%;
-  left: 22px;
-  z-index: 1;
-  display: grid;
-  gap: 5px;
-  width: min(62%, 285px);
-  transform: translateY(-50%);
-  min-width: 0;
-}
-
-.project-name {
   display: block;
-  max-width: 100%;
-  color: #64748b;
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: 0.025em;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.title {
-  margin: 0;
-  color: #0f172a;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.28;
-  overflow-wrap: anywhere;
+  width: 100%;
+  height: 70px;
+  object-fit: fill;
 }
 
 .close-button {
@@ -127,15 +95,6 @@
 
   .header {
     padding: 0;
-  }
-
-  .header-banner {
-    height: 60px;
-  }
-
-  .title-wrap {
-    left: 16px;
-    width: min(62%, 245px);
   }
 }
 
