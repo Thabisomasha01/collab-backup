@@ -1089,6 +1089,7 @@ export const ProjectBoard: React.FC = () => {
         allProjects={projects}
         tasks={tasks}
         allTasks={allTasks}
+        currentUserUid={firebaseUser?.uid}
         canViewTaskMetrics={isCurrentUserProjectCreator}
         onSelectProject={(projectId) => {
           const selected = projects.find((item) => item.projectId === projectId);
