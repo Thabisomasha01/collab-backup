@@ -447,6 +447,7 @@ function normalizeNotification(notification: any): NotificationRecord {
     invitationId: notification.invitation_id || null,
     invitationStatus: notification.invitation_status || null,
     invitationExpiresAt: notification.invitation_expires_at || null,
+    createdAt: notification.created_at || undefined,
     time: notification.created_at
       ? new Date(notification.created_at).toLocaleString()
       : 'Just now',
@@ -548,6 +549,9 @@ export interface ConfirmOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   hideCancel?: boolean;
+  hideHeaderIcon?: boolean;
+  hideHeaderClose?: boolean;
+  modalClassName?: string;
   destructive?: boolean;
 }
 
@@ -879,6 +883,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         avatar: String(avatarText),
         toneClass,
         time: 'Just now',
+        createdAt: new Date().toISOString(),
         unread: true,
         persisted: false
       };
@@ -1342,6 +1347,9 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         confirmLabel: options.confirmLabel || 'Confirm',
         cancelLabel: options.cancelLabel || 'Cancel',
         hideCancel: options.hideCancel ?? false,
+        hideHeaderIcon: Boolean(options.hideHeaderIcon),
+        hideHeaderClose: Boolean(options.hideHeaderClose),
+        modalClassName: options.modalClassName,
         destructive: Boolean(options.destructive),
         resolve
       });

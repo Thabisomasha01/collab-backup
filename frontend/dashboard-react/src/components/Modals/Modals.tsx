@@ -570,17 +570,19 @@ export const Modals: React.FC = () => {
           <section
             className={`modal notification-confirmation-modal is-compact ${
               confirmationState.hideCancel ? 'notification-confirmation-square-top' : ''
-            }`}
+            } ${confirmationState.modalClassName || ''}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirmation-modal-title"
           >
             <header
               className={`notification-confirmation-header ${
-                confirmationState.hideCancel ? 'notification-confirmation-header-no-icon' : ''
-              }`}
+                confirmationState.hideCancel || confirmationState.hideHeaderIcon
+                  ? 'notification-confirmation-header-no-icon'
+                  : ''
+              } ${confirmationState.hideHeaderClose ? 'notification-confirmation-header-no-close' : ''}`}
             >
-              {!confirmationState.hideCancel && (
+              {!confirmationState.hideCancel && !confirmationState.hideHeaderIcon && (
                 <div
                   className={`notification-confirmation-icon ${confirmationState.destructive ? 'destructive' : ''}`}
                 >
@@ -602,14 +604,16 @@ export const Modals: React.FC = () => {
                 {confirmationState.eyebrow || 'Confirm Action'}
               </span>
               <h2 id="confirmation-modal-title">{confirmationState.title}</h2>
-              <button
-                type="button"
-                className="close-modal"
-                aria-label="Close confirmation"
-                onClick={() => resolveConfirmation(false)}
-              >
-                ×
-              </button>
+              {!confirmationState.hideHeaderClose && (
+                <button
+                  type="button"
+                  className="close-modal"
+                  aria-label="Close confirmation"
+                  onClick={() => resolveConfirmation(false)}
+                >
+                  ×
+                </button>
+              )}
             </header>
             <div className="notification-confirmation-body">
               <p className="modal-copy">{confirmationState.message}</p>
@@ -635,6 +639,9 @@ export const Modals: React.FC = () => {
                   onClick={() => resolveConfirmation(true)}
                 >
                   {confirmationState.confirmLabel || 'Confirm'}
+                  {confirmationState.modalClassName === 'notification-confirmation-mark-all-read' && (
+                    <span aria-hidden="true">→</span>
+                  )}
                 </button>
               </div>
             </div>

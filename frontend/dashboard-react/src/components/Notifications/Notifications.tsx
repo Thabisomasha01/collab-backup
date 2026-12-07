@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { CheckCheck } from 'lucide-react';
 import { useDashboard } from '../../context/DashboardContext';
 import { api } from '../../services/api';
 import type { NotificationRecord } from '../../types/dashboard';
@@ -13,6 +14,14 @@ function hashString(input = ''): number {
     hash = (hash * 31 + input.charCodeAt(i)) | 0;
   }
   return Math.abs(hash);
+}
+
+function getNotificationTimestamp(notification: NotificationRecord): number {
+  const parsedCreatedAt = notification.createdAt ? Date.parse(notification.createdAt) : NaN;
+  if (Number.isFinite(parsedCreatedAt)) return parsedCreatedAt;
+
+  const localIdTimestamp = notification.id.match(/^notification-(\d+)-/);
+  return localIdTimestamp ? Number(localIdTimestamp[1]) : 0;
 }
 
 export const Notifications: React.FC = () => {
@@ -37,6 +46,9 @@ export const Notifications: React.FC = () => {
   } = useDashboard();
 
   const [busyInvitationId, setBusyInvitationId] = useState<string | null>(null);
+  const sortedNotifications = [...notifications].sort(
+    (first, second) => getNotificationTimestamp(second) - getNotificationTimestamp(first)
+  );
 
   const handleMarkAllRead = async () => {
     if (unreadNotificationCount === 0) {
@@ -47,7 +59,11 @@ export const Notifications: React.FC = () => {
       eyebrow: 'Notifications',
       title: 'Mark all notifications as read?',
       message: `Mark all ${unreadNotificationCount} unread notification(s) as read?`,
-      confirmLabel: 'Mark all read'
+      confirmLabel: 'Mark all read',
+      hideCancel: true,
+      hideHeaderIcon: true,
+      hideHeaderClose: false,
+      modalClassName: 'notification-confirmation-mark-all-read'
     });
     if (!confirmed) return;
     await markAllNotificationsRead();
@@ -63,7 +79,10 @@ export const Notifications: React.FC = () => {
       title: 'Clear all notifications?',
       message: 'This removes your notification history from the list.',
       confirmLabel: 'Clear all',
-      destructive: true
+      destructive: true,
+      hideCancel: true,
+      hideHeaderIcon: true,
+      modalClassName: 'notification-confirmation-clear-all'
     });
     if (!confirmed) return;
     await clearAllNotifications();
@@ -136,27 +155,40 @@ export const Notifications: React.FC = () => {
     <div id="notifications-container" className={cx('settings-container')}>
       <div className="settings-card">
         <div className={`settings-card-header ${cx('notification-settings-header')}`}>
-          <div>
-            <h3>Notifications</h3>
-            <p>
-              Respond to project invitations, review workspace updates, and track unread activity.
-            </p>
-          </div>
+         
           <div className={cx('notification-header-actions')}>
             <button
               type="button"
-              className="outline-button"
+              className={cx('notification-mark-all-button')}
               id="notifications-mark-all-read-btn"
               onClick={handleMarkAllRead}
             >
+              <CheckCheck size={16} aria-hidden="true" />
               Mark all read
             </button>
+            <span className={cx('notification-action-divider')} aria-hidden="true">|</span>
             <button
               type="button"
-              className={`action-btn ${cx('notification-clear-button')}`}
+              className={cx('notification-clear-button')}
               id="notifications-clear-all-btn"
               onClick={handleClearAll}
             >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="1em"
+                height="1em"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path
+                  fill="none"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeMiterlimit="10"
+                  d="m19.75 12.25l.75-6.75h-1.75m-15.4 7.65l.775 6.975M8.5 23.5h10l1.25-11.25M11 5.5H2.5l.85 7.65M11 5.5h7.75M4.125 20.125L4.5 23.5h4m11.25-11.25L8.5 23.5m10.25-18L4.125 20.125M3.35 13.15L11 5.5m-7.75 6.75L14.5 23.5M4.25 5.5l14.625 14.625m.775-6.975L12 5.5M.5 5.5h22"
+                />
+              </svg>
               Clear all
             </button>
           </div>
@@ -175,13 +207,13 @@ export const Notifications: React.FC = () => {
             </thead>
             <tbody id="notifications-table-body">
               {notifications.length === 0 ? (
-                <tr>
-                  <td colSpan={5} style={{ textAlign: 'center', color: 'var(--muted)', padding: 28 }}>
+                <tr className={cx('notification-empty-row')}>
+                  <td colSpan={5}>
                     All caught up! No notifications right now.
                   </td>
                 </tr>
               ) : (
-                notifications.map((notif) => {
+                sortedNotifications.map((notif) => {
                   const isInvite = Boolean(notif.invitationId);
                   const isPerson = isInvite || notif.type === 'meeting_invitation';
                   const toneIdx = hashString(notif.id || notif.title) % 6;

@@ -5022,6 +5022,52 @@ body.dark-mode .upcoming-meetings-table td {
 
 }
 
+.notification-confirmation-modal.is-compact .notification-confirmation-header-no-close {
+
+    padding-right: 20px;
+
+}
+
+.notification-confirmation-mark-all-read .notification-confirmation-actions-revoke {
+
+    width: 150px !important;
+    max-width: 150px !important;
+
+}
+
+.notification-confirmation-mark-all-read .notification-confirmation-submit {
+
+    display: inline-flex !important;
+    width: 150px !important;
+    max-width: 150px !important;
+    flex: 0 0 150px !important;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 42px;
+    border: 0 !important;
+    border-radius: 50px !important;
+    background: #CFA100 !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 4px 14px rgba(207, 161, 0, 0.30);
+
+}
+
+.notification-confirmation-mark-all-read .notification-confirmation-submit:hover {
+
+    background: #B98D00 !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 6px 18px rgba(185, 141, 0, 0.40);
+    transform: translateY(-1px);
+
+}
+
+.notification-confirmation-mark-all-read .notification-confirmation-submit span {
+
+    color: #FFFFFF !important;
+
+}
+
 
 .notification-confirmation-modal.is-compact .notification-confirmation-header-no-icon .notification-confirmation-eyebrow,
 .notification-confirmation-modal.is-compact .notification-confirmation-header-no-icon > h2 {
@@ -5282,6 +5328,20 @@ body.dark-mode .upcoming-meetings-table td {
 
 }
 
+
+.notification-confirmation-clear-all .notification-confirmation-actions-revoke {
+
+    width: 180px;
+
+}
+
+.notification-confirmation-clear-all .notification-confirmation-submit {
+
+    width: 180px;
+    flex: 0 0 180px;
+    border-radius: 50px;
+
+}
 
 .notification-confirmation-danger {
 

@@ -369,6 +369,7 @@ export interface NotificationRecord {
   invitationId?: string | null;
   invitationStatus?: string | null;
   invitationExpiresAt?: string | null;
+  createdAt?: string;
   time: string;
   unread: boolean;
   persisted: boolean;
@@ -681,6 +682,9 @@ export interface ConfirmationModalState {
   confirmLabel?: string;
   cancelLabel?: string;
   hideCancel?: boolean;
+  hideHeaderIcon?: boolean;
+  hideHeaderClose?: boolean;
+  modalClassName?: string;
   destructive?: boolean;
   resolve?: (confirmed: boolean) => void;
 }
