@@ -117,7 +117,7 @@ const withdrawProjectHelpRequest = async (req, res) => {
                   AND author_firebase_uid = $3
                   AND update_type = 'help_request'
                   AND withdrawn_at IS NULL
-                RETURNING update_id, withdrawn_at, recipient_firebase_uid, body
+                RETURNING update_id, withdrawn_at, recipient_firebase_uid
             `,
             [req.params.updateId, project.project_id, req.firebaseUid]
         );
@@ -127,32 +127,30 @@ const withdrawProjectHelpRequest = async (req, res) => {
         }
 
         const update = withdrawn.rows[0];
-        const authorName = req.firebaseUser?.name || req.firebaseUser?.displayName || req.firebaseEmail || 'A project member';
         await client.query(
             `
-                INSERT INTO notifications (
-                    recipient_firebase_uid, project_id, type, title, detail, avatar, tone_class
-                )
-                SELECT members.firebase_uid, $1, $2, $3, $4, '•', 'blue-bg'
-                FROM (
-                    SELECT creator_firebase_uid AS firebase_uid
-                    FROM projects WHERE project_id = $1
-                    UNION
-                    SELECT invited_firebase_uid
-                    FROM project_invitations
-                    WHERE project_id = $1 AND status = 'accepted'
-                ) members
-                WHERE members.firebase_uid <> $5
-                  AND ($6::text IS NULL OR members.firebase_uid = $6)
+                DELETE FROM notifications AS notification_to_delete
+                WHERE notification_to_delete.project_id = $2
+                  AND (
+                        notification_to_delete.related_collaboration_update_id = $1::uuid
+                        OR (
+                            notification_to_delete.related_collaboration_update_id IS NULL
+                            AND EXISTS (
+                                SELECT 1
+                                FROM project_collaboration_updates request
+                                WHERE request.update_id = $1::uuid
+                                  AND POSITION(request.body IN notification_to_delete.detail) > 0
+                                  AND (
+                                      (notification_to_delete.type = 'project_help_request'
+                                          AND notification_to_delete.created_at = request.created_at)
+                                      OR (notification_to_delete.type = 'project_help_request_withdrawn'
+                                          AND notification_to_delete.created_at = request.withdrawn_at)
+                                  )
+                            )
+                        )
+                  )
             `,
-            [
-                project.project_id,
-                'project_help_request_withdrawn',
-                'Help request withdrawn',
-                `${authorName} withdrew their help request: ${update.body}`,
-                req.firebaseUid,
-                update.recipient_firebase_uid
-            ]
+            [update.update_id, project.project_id]
         );
         await client.query('COMMIT');
         return res.status(200).json({
@@ -270,9 +268,10 @@ const createProjectCollaborationUpdate = async (req, res) => {
         await client.query(
             `
                 INSERT INTO notifications (
-                    recipient_firebase_uid, project_id, type, title, detail, avatar, tone_class
+                    recipient_firebase_uid, project_id, type, title, detail, avatar, tone_class,
+                    related_collaboration_update_id
                 )
-                SELECT members.firebase_uid, $1, $2, $3, $4, '•', 'blue-bg'
+                SELECT members.firebase_uid, $1, $2, $3, $4, '•', 'blue-bg', $7::uuid
                 FROM (
                     SELECT creator_firebase_uid AS firebase_uid
                     FROM projects WHERE project_id = $1
@@ -290,7 +289,8 @@ const createProjectCollaborationUpdate = async (req, res) => {
                 titles[type],
                 detail,
                 req.firebaseUid,
-                recipientFirebaseUid
+                recipientFirebaseUid,
+                inserted.rows[0].update_id
             ]
         );
         await client.query('COMMIT');
