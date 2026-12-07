@@ -41,7 +41,6 @@ interface CollaborationUpdate {
   body: string;
   requested_due_date?: string | null;
   recipient_firebase_uid?: string | null;
-  withdrawn_at?: string | null;
   created_at: string;
   author_name: string;
   author_firebase_uid?: string;
@@ -370,12 +369,10 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
       const response = await api.delete(
         `/projects/${encodeURIComponent(project.projectId)}/collaboration-updates/${encodeURIComponent(updateId)}`
       );
-      const withdrawnAt = response?.data?.update?.withdrawn_at || new Date().toISOString();
-      setCollaborationUpdates((current) =>
-        current.map((update) =>
-          update.update_id === updateId ? { ...update, withdrawn_at: withdrawnAt } : update
-        )
-      );
+      if (response?.data?.update?.deleted !== true) {
+        throw new Error('The server did not confirm the request was deleted.');
+      }
+      setCollaborationUpdates((current) => current.filter((update) => update.update_id !== updateId));
     } catch (error: unknown) {
       setCollaborationError(error instanceof Error ? error.message : 'The help request could not be withdrawn.');
     } finally {
@@ -649,14 +646,12 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                   <div key={update.update_id} className={styles['delivery-update-row']}>
                     <p>
                       <strong>
-                        {update.update_type === 'help_request' && update.withdrawn_at
-                          ? 'Help request withdrawn'
-                          : {
-                              blocker: 'Blocker',
-                              help_request: 'Help requested',
-                              project_update: 'Update',
-                              date_change_request: 'Date change suggested'
-                            }[update.update_type]}
+                        {{
+                          blocker: 'Blocker',
+                          help_request: 'Help requested',
+                          project_update: 'Update',
+                          date_change_request: 'Date change suggested'
+                        }[update.update_type]}
                       </strong>
                       {` · ${update.author_name}`}
                       {update.task_title ? ` · ${update.task_title}` : ''}
@@ -666,7 +661,6 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                         : ''}
                     </p>
                     {update.update_type === 'help_request' &&
-                      !update.withdrawn_at &&
                       update.author_firebase_uid &&
                       update.author_firebase_uid !== currentUserUid &&
                       onOfferHelp && (
@@ -679,7 +673,6 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                         </button>
                       )}
                     {update.update_type === 'help_request' &&
-                      !update.withdrawn_at &&
                       update.author_firebase_uid === currentUserUid && (
                         <button
                           type="button"

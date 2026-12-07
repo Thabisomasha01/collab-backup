@@ -74,6 +74,7 @@ const getProjectCollaborationUpdates = async (req, res) => {
                                 ) author_invitation ON TRUE
                 LEFT JOIN project_tasks task ON task.task_id = collaboration_update.task_id
                 WHERE collaboration_update.project_id = $1
+                                    AND collaboration_update.withdrawn_at IS NULL
                   AND (
                         collaboration_update.recipient_firebase_uid IS NULL
                         OR collaboration_update.recipient_firebase_uid = $2
@@ -108,25 +109,25 @@ const withdrawProjectHelpRequest = async (req, res) => {
             return res.status(404).json({ success: false, message: 'Project not found.' });
         }
 
-        const withdrawn = await client.query(
+        const request = await client.query(
             `
-                UPDATE project_collaboration_updates
-                SET withdrawn_at = NOW()
+                SELECT update_id, created_at, body
+                FROM project_collaboration_updates
                 WHERE update_id = $1::uuid
                   AND project_id = $2
                   AND author_firebase_uid = $3
                   AND update_type = 'help_request'
                   AND withdrawn_at IS NULL
-                RETURNING update_id, withdrawn_at, recipient_firebase_uid
+                FOR UPDATE
             `,
             [req.params.updateId, project.project_id, req.firebaseUid]
         );
-        if (!withdrawn.rowCount) {
+        if (!request.rowCount) {
             await client.query('ROLLBACK');
             return res.status(404).json({ success: false, message: 'Active help request not found.' });
         }
 
-        const update = withdrawn.rows[0];
+        const update = request.rows[0];
         await client.query(
             `
                 DELETE FROM notifications AS notification_to_delete
@@ -135,27 +136,25 @@ const withdrawProjectHelpRequest = async (req, res) => {
                         notification_to_delete.related_collaboration_update_id = $1::uuid
                         OR (
                             notification_to_delete.related_collaboration_update_id IS NULL
-                            AND EXISTS (
-                                SELECT 1
-                                FROM project_collaboration_updates request
-                                WHERE request.update_id = $1::uuid
-                                  AND POSITION(request.body IN notification_to_delete.detail) > 0
-                                  AND (
-                                      (notification_to_delete.type = 'project_help_request'
-                                          AND notification_to_delete.created_at = request.created_at)
-                                      OR (notification_to_delete.type = 'project_help_request_withdrawn'
-                                          AND notification_to_delete.created_at = request.withdrawn_at)
-                                  )
-                            )
+                            AND notification_to_delete.type = 'project_help_request'
+                            AND notification_to_delete.created_at = $3
+                            AND POSITION($4 IN notification_to_delete.detail) > 0
                         )
                   )
+            `,
+            [update.update_id, project.project_id, update.created_at, update.body]
+        );
+        await client.query(
+            `
+                DELETE FROM project_collaboration_updates
+                WHERE update_id = $1::uuid AND project_id = $2
             `,
             [update.update_id, project.project_id]
         );
         await client.query('COMMIT');
         return res.status(200).json({
             success: true,
-            data: { update: { update_id: update.update_id, withdrawn_at: update.withdrawn_at } }
+            data: { update: { update_id: update.update_id, deleted: true } }
         });
     } catch (error) {
         if (client) await client.query('ROLLBACK').catch(() => {});
