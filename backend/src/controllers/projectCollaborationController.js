@@ -45,6 +45,7 @@ const getProjectCollaborationUpdates = async (req, res) => {
                        collaboration_update.task_id, collaboration_update.update_type,
                        collaboration_update.body, collaboration_update.requested_due_date,
                        collaboration_update.created_at, collaboration_update.recipient_firebase_uid,
+                       collaboration_update.withdrawn_at,
                        collaboration_update.author_firebase_uid,
                        COALESCE(
                            NULLIF(profile.full_name, ''),
@@ -87,6 +88,81 @@ const getProjectCollaborationUpdates = async (req, res) => {
     } catch (error) {
         console.error('Get project collaboration updates error:', error);
         return res.status(500).json({ success: false, message: 'Project updates could not be loaded.' });
+    } finally {
+        client?.release();
+    }
+};
+
+const withdrawProjectHelpRequest = async (req, res) => {
+    if (!uuidPattern.test(req.params.updateId)) {
+        return res.status(400).json({ success: false, message: 'The help request ID is invalid.' });
+    }
+
+    let client;
+    try {
+        client = await pool.connect();
+        await client.query('BEGIN');
+        const project = await getProjectAccess(client, req.params.projectId, req.firebaseUid);
+        if (!project) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ success: false, message: 'Project not found.' });
+        }
+
+        const withdrawn = await client.query(
+            `
+                UPDATE project_collaboration_updates
+                SET withdrawn_at = NOW()
+                WHERE update_id = $1::uuid
+                  AND project_id = $2
+                  AND author_firebase_uid = $3
+                  AND update_type = 'help_request'
+                  AND withdrawn_at IS NULL
+                RETURNING update_id, withdrawn_at, recipient_firebase_uid, body
+            `,
+            [req.params.updateId, project.project_id, req.firebaseUid]
+        );
+        if (!withdrawn.rowCount) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ success: false, message: 'Active help request not found.' });
+        }
+
+        const update = withdrawn.rows[0];
+        const authorName = req.firebaseUser?.name || req.firebaseUser?.displayName || req.firebaseEmail || 'A project member';
+        await client.query(
+            `
+                INSERT INTO notifications (
+                    recipient_firebase_uid, project_id, type, title, detail, avatar, tone_class
+                )
+                SELECT members.firebase_uid, $1, $2, $3, $4, '•', 'blue-bg'
+                FROM (
+                    SELECT creator_firebase_uid AS firebase_uid
+                    FROM projects WHERE project_id = $1
+                    UNION
+                    SELECT invited_firebase_uid
+                    FROM project_invitations
+                    WHERE project_id = $1 AND status = 'accepted'
+                ) members
+                WHERE members.firebase_uid <> $5
+                  AND ($6::text IS NULL OR members.firebase_uid = $6)
+            `,
+            [
+                project.project_id,
+                'project_help_request_withdrawn',
+                'Help request withdrawn',
+                `${authorName} withdrew their help request: ${update.body}`,
+                req.firebaseUid,
+                update.recipient_firebase_uid
+            ]
+        );
+        await client.query('COMMIT');
+        return res.status(200).json({
+            success: true,
+            data: { update: { update_id: update.update_id, withdrawn_at: update.withdrawn_at } }
+        });
+    } catch (error) {
+        if (client) await client.query('ROLLBACK').catch(() => {});
+        console.error('Withdraw project help request error:', error);
+        return res.status(500).json({ success: false, message: 'The help request could not be withdrawn.' });
     } finally {
         client?.release();
     }
@@ -177,7 +253,7 @@ const createProjectCollaborationUpdate = async (req, res) => {
                 )
                 VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8::date)
                 RETURNING update_id, project_id, task_id, update_type, body,
-                          requested_due_date, recipient_firebase_uid, created_at
+                          requested_due_date, recipient_firebase_uid, author_firebase_uid, created_at
             `,
             [
                 randomUUID(),
@@ -239,5 +315,6 @@ const createProjectCollaborationUpdate = async (req, res) => {
 
 module.exports = {
     createProjectCollaborationUpdate,
-    getProjectCollaborationUpdates
+    getProjectCollaborationUpdates,
+    withdrawProjectHelpRequest
 };

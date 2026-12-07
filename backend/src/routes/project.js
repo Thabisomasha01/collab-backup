@@ -2,7 +2,8 @@ const express = require('express');
 
 const {
     createProjectCollaborationUpdate,
-    getProjectCollaborationUpdates
+    getProjectCollaborationUpdates,
+    withdrawProjectHelpRequest
 } = require('../controllers/projectCollaborationController');
 const {
     createProject,
@@ -135,6 +136,7 @@ router.get('/:projectId/tasks/:taskId/comments', getProjectTaskComments);
 router.post('/:projectId/tasks/:taskId/comments', createProjectTaskComment);
 router.get('/:projectId/collaboration-updates', getProjectCollaborationUpdates);
 router.post('/:projectId/collaboration-updates', createProjectCollaborationUpdate);
+router.delete('/:projectId/collaboration-updates/:updateId', withdrawProjectHelpRequest);
 router.get('/:projectId/tasks/:taskId/dependencies', getProjectTaskDependencies);
 router.put('/:projectId/tasks/:taskId/dependencies', updateProjectTaskDependencies);
 router.patch('/:projectId/sprints/:sprintId/tasks/:taskId/assignee', updateProjectTaskAssignee);

@@ -1296,6 +1296,28 @@
   background: #dbeafe;
 }
 
+.withdraw-help-button {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border: 1px solid #fecaca;
+  border-radius: 5px;
+  background: #fef2f2;
+  color: #b91c1c;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.withdraw-help-button:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.withdraw-help-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .delivery-error {
   margin: 4px 0 0;
   color: var(--red-700);

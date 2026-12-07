@@ -41,6 +41,7 @@ interface CollaborationUpdate {
   body: string;
   requested_due_date?: string | null;
   recipient_firebase_uid?: string | null;
+  withdrawn_at?: string | null;
   created_at: string;
   author_name: string;
   author_firebase_uid?: string;
@@ -256,6 +257,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
   const [collaborationBody, setCollaborationBody] = useState('');
   const [requestedDueDate, setRequestedDueDate] = useState('');
   const [collaborationUpdates, setCollaborationUpdates] = useState<CollaborationUpdate[]>([]);
+  const [withdrawingUpdateId, setWithdrawingUpdateId] = useState<string | null>(null);
   const [collaborationError, setCollaborationError] = useState('');
   const [collaborationSaving, setCollaborationSaving] = useState(false);
 
@@ -357,6 +359,27 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
       setCollaborationError(error instanceof Error ? error.message : 'Your project update could not be saved.');
     } finally {
       setCollaborationSaving(false);
+    }
+  };
+
+  const withdrawHelpRequest = async (updateId: string) => {
+    if (withdrawingUpdateId) return;
+    setWithdrawingUpdateId(updateId);
+    setCollaborationError('');
+    try {
+      const response = await api.delete(
+        `/projects/${encodeURIComponent(project.projectId)}/collaboration-updates/${encodeURIComponent(updateId)}`
+      );
+      const withdrawnAt = response?.data?.update?.withdrawn_at || new Date().toISOString();
+      setCollaborationUpdates((current) =>
+        current.map((update) =>
+          update.update_id === updateId ? { ...update, withdrawn_at: withdrawnAt } : update
+        )
+      );
+    } catch (error: unknown) {
+      setCollaborationError(error instanceof Error ? error.message : 'The help request could not be withdrawn.');
+    } finally {
+      setWithdrawingUpdateId(null);
     }
   };
 
@@ -626,12 +649,14 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                   <div key={update.update_id} className={styles['delivery-update-row']}>
                     <p>
                       <strong>
-                        {{
-                          blocker: 'Blocker',
-                          help_request: 'Help requested',
-                          project_update: 'Update',
-                          date_change_request: 'Date change suggested'
-                        }[update.update_type]}
+                        {update.update_type === 'help_request' && update.withdrawn_at
+                          ? 'Help request withdrawn'
+                          : {
+                              blocker: 'Blocker',
+                              help_request: 'Help requested',
+                              project_update: 'Update',
+                              date_change_request: 'Date change suggested'
+                            }[update.update_type]}
                       </strong>
                       {` · ${update.author_name}`}
                       {update.task_title ? ` · ${update.task_title}` : ''}
@@ -641,6 +666,7 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                         : ''}
                     </p>
                     {update.update_type === 'help_request' &&
+                      !update.withdrawn_at &&
                       update.author_firebase_uid &&
                       update.author_firebase_uid !== currentUserUid &&
                       onOfferHelp && (
@@ -650,6 +676,18 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                           onClick={() => onOfferHelp(update.author_firebase_uid!)}
                         >
                           Message requester
+                        </button>
+                      )}
+                    {update.update_type === 'help_request' &&
+                      !update.withdrawn_at &&
+                      update.author_firebase_uid === currentUserUid && (
+                        <button
+                          type="button"
+                          className={styles['withdraw-help-button']}
+                          disabled={withdrawingUpdateId === update.update_id}
+                          onClick={() => withdrawHelpRequest(update.update_id)}
+                        >
+                          {withdrawingUpdateId === update.update_id ? 'Withdrawing…' : 'Withdraw request'}
                         </button>
                       )}
                   </div>
