@@ -45,11 +45,32 @@ const getProjectCollaborationUpdates = async (req, res) => {
                        collaboration_update.task_id, collaboration_update.update_type,
                        collaboration_update.body, collaboration_update.requested_due_date,
                        collaboration_update.created_at, collaboration_update.recipient_firebase_uid,
-                       COALESCE(NULLIF(profile.full_name, ''), NULLIF(profile.email, ''), 'Project member') AS author_name,
+                       collaboration_update.author_firebase_uid,
+                       COALESCE(
+                           NULLIF(profile.full_name, ''),
+                           NULLIF(author_invitation.invited_name, ''),
+                           NULLIF(profile.email, ''),
+                           NULLIF(author_invitation.invited_email, ''),
+                           CASE
+                               WHEN collaboration_update.author_firebase_uid = project.creator_firebase_uid
+                               THEN COALESCE(NULLIF(project.creator_name, ''), NULLIF(project.creator_email, ''))
+                           END,
+                           'Project member'
+                       ) AS author_name,
                        task.title AS task_title
                 FROM project_collaboration_updates collaboration_update
+                JOIN projects project ON project.project_id = collaboration_update.project_id
                 LEFT JOIN user_profiles profile
                   ON profile.firebase_uid = collaboration_update.author_firebase_uid
+                                LEFT JOIN LATERAL (
+                                        SELECT invited_name, invited_email
+                                        FROM project_invitations
+                                        WHERE project_id = collaboration_update.project_id
+                                            AND invited_firebase_uid = collaboration_update.author_firebase_uid
+                                            AND status = 'accepted'
+                                        ORDER BY responded_at DESC NULLS LAST, created_at DESC
+                                        LIMIT 1
+                                ) author_invitation ON TRUE
                 LEFT JOIN project_tasks task ON task.task_id = collaboration_update.task_id
                 WHERE collaboration_update.project_id = $1
                   AND (

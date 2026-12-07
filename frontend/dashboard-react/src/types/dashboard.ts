@@ -680,6 +680,7 @@ export interface ConfirmationModalState {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  hideCancel?: boolean;
   destructive?: boolean;
   resolve?: (confirmed: boolean) => void;
 }

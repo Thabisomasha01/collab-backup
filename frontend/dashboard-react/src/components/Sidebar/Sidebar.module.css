@@ -114,6 +114,12 @@
 
 }
 
+.project-nav-item {
+
+    margin-bottom: 8px;
+
+}
+
 .project-nav-empty {
 
     display: grid;

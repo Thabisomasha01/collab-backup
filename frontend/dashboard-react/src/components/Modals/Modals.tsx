@@ -568,28 +568,36 @@ export const Modals: React.FC = () => {
           }}
         >
           <section
-            className="modal notification-confirmation-modal"
+            className={`modal notification-confirmation-modal is-compact ${
+              confirmationState.hideCancel ? 'notification-confirmation-square-top' : ''
+            }`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="confirmation-modal-title"
           >
-            <header className="notification-confirmation-header">
-              <div
-                className={`notification-confirmation-icon ${confirmationState.destructive ? 'destructive' : ''}`}
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+            <header
+              className={`notification-confirmation-header ${
+                confirmationState.hideCancel ? 'notification-confirmation-header-no-icon' : ''
+              }`}
+            >
+              {!confirmationState.hideCancel && (
+                <div
+                  className={`notification-confirmation-icon ${confirmationState.destructive ? 'destructive' : ''}`}
                 >
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="12" y1="8" x2="12" y2="12" />
-                  <line x1="12" y1="16" x2="12.01" y2="16" />
-                </svg>
-              </div>
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="12" y1="8" x2="12" y2="12" />
+                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                  </svg>
+                </div>
+              )}
               <span className="notification-confirmation-eyebrow">
                 {confirmationState.eyebrow || 'Confirm Action'}
               </span>
@@ -605,19 +613,25 @@ export const Modals: React.FC = () => {
             </header>
             <div className="notification-confirmation-body">
               <p className="modal-copy">{confirmationState.message}</p>
-              <div className="notification-confirmation-actions">
-                <button
-                  type="button"
-                  className="outline-button notification-confirmation-cancel"
-                  onClick={() => resolveConfirmation(false)}
-                >
-                  {confirmationState.cancelLabel || 'Cancel'}
-                </button>
+              <div
+                className={`notification-confirmation-actions ${
+                  confirmationState.hideCancel ? 'notification-confirmation-actions-revoke' : ''
+                }`}
+              >
+                {!confirmationState.hideCancel && (
+                  <button
+                    type="button"
+                    className="outline-button notification-confirmation-cancel"
+                    onClick={() => resolveConfirmation(false)}
+                  >
+                    {confirmationState.cancelLabel || 'Cancel'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`primary-button notification-confirmation-submit ${
                     confirmationState.destructive ? 'notification-confirmation-danger' : 'gold'
-                  }`}
+                  } ${confirmationState.hideCancel ? 'notification-confirmation-revoke' : ''}`}
                   onClick={() => resolveConfirmation(true)}
                 >
                   {confirmationState.confirmLabel || 'Confirm'}
@@ -1540,7 +1554,8 @@ const ManageCollaboratorsModal: React.FC<{ projectId: string }> = ({ projectId }
     const confirmed = await showDashboardConfirmation({
       title: isPending ? 'Revoke invitation?' : 'Remove collaborator?',
       message: `Are you sure you want to ${isPending ? 'revoke this invitation for' : 'remove access for'} ${inv.invited_name || inv.invited_email}?`,
-      confirmLabel: isPending ? 'Revoke invitation' : 'Remove access',
+      confirmLabel: isPending ? 'Revoke' : 'Remove',
+      hideCancel: isPending,
       destructive: true
     });
     if (!confirmed) return;
@@ -3126,14 +3141,9 @@ const ProfileOnboardingModal: React.FC = () => {
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) dismiss();
-      }}
-    >
+    <div className="modal-backdrop">
       <section
-        className={cx('modal', 'notification-confirmation-modal', 'profile-onboarding-modal')}
+        className={cx('modal', 'notification-confirmation-modal', 'profile-onboarding-modal', 'is-compact')}
         role="dialog"
         aria-modal="true"
         aria-labelledby="profile-onboarding-title"
@@ -3143,44 +3153,24 @@ const ProfileOnboardingModal: React.FC = () => {
           <button type="button" className="close-modal" aria-label="Close" onClick={dismiss}>
             ×
           </button>
-          <div className="notification-confirmation-icon">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M20 21a8 8 0 0 0-16 0m8-10a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z" />
-            </svg>
-          </div>
           <span className="notification-confirmation-eyebrow">Profile setup</span>
           <h2 id="profile-onboarding-title">Your account is ready</h2>
         </header>
         <div className="notification-confirmation-body">
           <p className="modal-copy" id="profile-onboarding-copy">
-            Review your profile details in Settings so teammates can see your name, company, role,
+            Please update your profile in Settings so teammates can see your name, company, role,
             and collaboration preferences.
           </p>
           <div className={cx('notification-confirmation-actions', 'profile-onboarding-actions')}>
             <button
               type="button"
-              className="outline-button notification-confirmation-cancel"
-              onClick={dismiss}
-            >
-              I&apos;ll do this later
-            </button>
-            <button
-              type="button"
-              className="primary-button gold notification-confirmation-submit"
+              className="primary-button gold notification-confirmation-submit profile-onboarding-update"
               onClick={() => {
                 dismiss();
                 switchView('Settings');
               }}
             >
-              Update my profile
+              Update <span aria-hidden="true">→</span>
             </button>
           </div>
         </div>

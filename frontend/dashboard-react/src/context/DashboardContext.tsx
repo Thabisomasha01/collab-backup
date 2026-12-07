@@ -547,6 +547,7 @@ export interface ConfirmOptions {
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  hideCancel?: boolean;
   destructive?: boolean;
 }
 
@@ -1340,6 +1341,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         message: options.message,
         confirmLabel: options.confirmLabel || 'Confirm',
         cancelLabel: options.cancelLabel || 'Cancel',
+        hideCancel: options.hideCancel ?? false,
         destructive: Boolean(options.destructive),
         resolve
       });
@@ -1378,7 +1380,11 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const moveTaskStatus = useCallback(
     async (taskId: string | number, nextStatus: TaskStatus) => {
-      const target = tasks.find((t) => String(t.id) === String(taskId));
+      const matchesTaskId = (task: TaskItem) =>
+        [task.id, task.taskId, task.task_id].some(
+          (id) => id !== undefined && String(id) === String(taskId)
+        );
+      const target = tasks.find(matchesTaskId);
       if (!target) return false;
       if (target.status === nextStatus) return true;
 
@@ -1386,7 +1392,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const prevProgress = target.progress;
       setTasks((prev) =>
         prev.map((item) =>
-          String(item.id) === String(taskId)
+          matchesTaskId(item)
             ? {
                 ...item,
                 status: nextStatus,
@@ -1411,7 +1417,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         } catch (error: any) {
           setTasks((prev) =>
             prev.map((item) =>
-              String(item.id) === String(taskId)
+              matchesTaskId(item)
                 ? {
                     ...item,
                     status: prevStatus,

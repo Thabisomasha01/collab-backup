@@ -288,7 +288,8 @@ export const WorkspaceConsole: React.FC = () => {
       message: isPendingInvitation
         ? `Revoke the invitation for ${member.name} to join ${member.projectName}?`
         : `Remove ${member.name} from ${member.projectName}?`,
-      confirmLabel: isPendingInvitation ? 'Revoke invitation' : 'Remove member',
+      confirmLabel: isPendingInvitation ? 'Revoke' : 'Remove',
+      hideCancel: isPendingInvitation,
       destructive: true
     });
     if (!confirmed) return;

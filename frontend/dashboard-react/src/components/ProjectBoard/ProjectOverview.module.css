@@ -73,7 +73,7 @@
 }
 
 .metrics-action-divider {
-  color: var(--blue-500);
+  color: #000000;
   font-size: 14px;
   line-height: 1;
 }
@@ -1208,198 +1208,6 @@
   min-width: 0;
 }
 
-/* ===== Project status band ===== */
-
-.status-band {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 16px;
-  padding: 14px 24px;
-  border: 1px solid var(--line);
-  border-radius: 17px;
-  background: linear-gradient(110deg, var(--surface) 0%, #f8fcff 54%, #eff8ff 100%);
-  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.04);
-}
-
-.status-ring-block {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  align-items: center;
-  gap: 16px;
-}
-
-.status-copy {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.status-copy-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-}
-
-.status-copy-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink-950);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.status-task-carousel {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 5px;
-}
-
-.status-task-nav {
-  display: grid;
-  width: 25px;
-  height: 25px;
-  flex: 0 0 25px;
-  place-items: center;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  color: var(--ink-600);
-  background: var(--surface);
-  cursor: pointer;
-  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
-}
-
-.status-task-nav:hover:not(:disabled) {
-  border-color: #c7d2fe;
-  color: #4936ff;
-  background: #f0efff;
-}
-
-.status-task-nav:focus-visible {
-  outline: 2px solid #6459f5;
-  outline-offset: 2px;
-}
-
-.status-task-nav:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.status-copy-sub {
-  display: inline-flex;
-  width: fit-content;
-  align-items: center;
-  gap: 6px;
-  color: #0369a1;
-  background: transparent;
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: 0.045em;
-  line-height: 1;
-}
-
-.status-task-state {
-  padding: 4px 8px;
-  border: 0;
-  color: #0369a1;
-  background: transparent;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  text-transform: uppercase;
-}
-
-.status-task-state-done {
-  color: #15803d;
-}
-
-.status-task-state-divider {
-  color: var(--ink-400);
-}
-
-.status-task-summary {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 14px;
-  padding: 0 0 0 16px;
-  border: 0;
-  border-left: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink-500);
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.status-task-summary:hover,
-.status-task-summary:focus-visible {
-  color: var(--ink-900);
-}
-
-.status-task-summary:focus-visible {
-  outline: 2px solid #7dd3fc;
-  outline-offset: 4px;
-}
-
-.status-task-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 11px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface-soft);
-  line-height: 1;
-}
-
-.status-task-count strong {
-  color: var(--ink-900);
-  font-size: 12px;
-  font-weight: 750;
-}
-
-.status-task-count > span {
-  color: var(--ink-500);
-}
-
-.status-task-count > span:last-child {
-  color: var(--ink-700);
-}
-
-.status-task-count-divider {
-  margin: 0 2px;
-}
-
-.status-task-summary-divider {
-  margin: 0 -7px;
-  color: var(--ink-400);
-}
-
-.status-task-remaining {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--ink-500);
-}
-
-.status-task-remaining svg {
-  flex: 0 0 auto;
-  color: var(--ink-400);
-}
-
 .delivery-actions {
   display: flex;
   flex: 1 1 640px;
@@ -1501,6 +1309,23 @@
   box-shadow: 0 24px 70px rgba(15, 23, 42, 0.24);
   max-height: min(700px, calc(100vh - 40px));
   overflow: auto;
+}
+
+.collaboration-date-modal {
+  width: min(420px, calc(100vw - 32px));
+}
+
+.collaboration-date-calendar {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid #dce5e2;
+  border-radius: 9px;
+}
+
+.collaboration-date-calendar :global(.project-time-span-calendar-weekdays),
+.collaboration-date-calendar :global(.project-time-span-calendar-days) {
+  width: 100%;
 }
 
 .collaboration-modal-header {
@@ -1614,26 +1439,41 @@
   justify-content: center;
   gap: 7px;
   padding: 0 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  color: var(--ink-700);
-  background: var(--surface);
+  border: 0;
+  border-radius: 50px;
+  color: #ffffff;
+  background: #e5aa00;
+  box-shadow: 0 4px 14px rgba(245, 184, 0, 0.3);
   font: inherit;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
 }
 
-.collaboration-modal-actions button[type='submit'] {
-  min-height: 42px;
-  border-color: #287b6e;
-  color: #fff;
-  background: #287b6e;
-  box-shadow: 0 5px 12px rgba(40, 123, 110, 0.18);
+.collaboration-modal-actions button:hover:not(:disabled) {
+  color: #ffffff;
+  background: #d99f00;
+  box-shadow: 0 6px 18px rgba(245, 184, 0, 0.4);
+  transform: translateY(-1px);
 }
 
-.collaboration-modal-actions button[type='submit']:hover:not(:disabled) {
-  background: #21685d;
+.collaboration-modal-actions button[type='submit'] {
+  min-height: 42px;
+}
+
+.collaboration-modal-actions .collaboration-cancel {
+  min-width: 88px;
+  min-height: 24px;
+  padding: 0;
+  color: #37413f;
+  background: #edf1ef;
+  box-shadow: none;
+}
+
+.collaboration-modal-actions .collaboration-cancel:hover:not(:disabled) {
+  color: #202927;
+  background: #dce4e0;
+  box-shadow: none;
 }
 
 .collaboration-modal-actions button:disabled {
@@ -1735,26 +1575,6 @@
 @media (max-width: 520px) {
   .spotlight-grid {
     grid-template-columns: 1fr;
-  }
-
-  .status-band {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 12px;
-    padding: 14px 16px;
-  }
-
-  .status-ring-block {
-    width: 100%;
-  }
-
-  .status-task-summary {
-    width: 100%;
-    justify-content: flex-start;
-    padding-top: 10px;
-    padding-left: 0;
-    border-top: 1px solid var(--line);
-    border-left: 0;
   }
 
   .collaboration-tools {

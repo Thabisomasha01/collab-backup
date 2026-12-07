@@ -9,11 +9,13 @@ import {
   Clock,
   Download,
   Eye,
+  ExternalLink,
   FileText,
   Flag,
   Kanban,
   Link2,
   List as ListIcon,
+  LoaderCircle,
   MoreHorizontal,
   Plus,
   SlidersHorizontal,
@@ -97,6 +99,61 @@ const BOARD_COLUMNS: Array<{
     { status: 'Done', toneClass: 'tone-done' },
     { status: 'Backlog', toneClass: 'tone-backlog' }
   ];
+
+function areBoardItemSnapshotsEqual(
+  current: BoardCardItem[],
+  incoming: BoardCardItem[]
+): boolean {
+  if (current.length !== incoming.length) return false;
+
+  return current.every((item, index) => {
+    const next = incoming[index];
+    if (
+      item.id !== next.id ||
+      item.title !== next.title ||
+      item.description !== next.description ||
+      item.category !== next.category ||
+      item.status !== next.status ||
+      item.startDate !== next.startDate ||
+      item.due !== next.due ||
+      item.dueDateKey !== next.dueDateKey ||
+      item.priority !== next.priority ||
+      item.progress !== next.progress ||
+      item.overdue !== next.overdue
+    ) {
+      return false;
+    }
+
+    const assignedUids = item.assignedUserUids || [];
+    const nextAssignedUids = next.assignedUserUids || [];
+    if (
+      assignedUids.length !== nextAssignedUids.length ||
+      assignedUids.some((uid, uidIndex) => uid !== nextAssignedUids[uidIndex])
+    ) {
+      return false;
+    }
+
+    return (
+      item.assignees.length === next.assignees.length &&
+      item.assignees.every((person, personIndex) => {
+        const nextPerson = next.assignees[personIndex];
+        return (
+          person.firebaseUid === nextPerson.firebaseUid &&
+          person.firebase_uid === nextPerson.firebase_uid &&
+          person.uid === nextPerson.uid &&
+          person.userId === nextPerson.userId &&
+          person.email === nextPerson.email &&
+          person.name === nextPerson.name &&
+          person.initials === nextPerson.initials &&
+          person.profileImage === nextPerson.profileImage &&
+          person.profile_image === nextPerson.profile_image &&
+          person.photoURL === nextPerson.photoURL &&
+          person.tone === nextPerson.tone
+        );
+      })
+    );
+  });
+}
 
 function formatDate(value?: string | null): string {
   if (!value) return '—';
@@ -212,6 +269,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
   const [creatingInColumn, setCreatingInColumn] = useState<BoardColumnStatus | null>(null);
   const [newCardTitle, setNewCardTitle] = useState<string>('');
   const [newCardPriority, setNewCardPriority] = useState<TaskPriority>('medium');
+  const [startingCardId, setStartingCardId] = useState<string | null>(null);
   const [fileError, setFileError] = useState('');
   const [fileBusy, setFileBusy] = useState(false);
   const [hiddenAttachmentIds, setHiddenAttachmentIds] = useState<Set<string>>(
@@ -231,7 +289,10 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
   }`;
 
   useEffect(() => {
-    setBoardItems(task?.boardItems || []);
+    const incomingItems = task?.boardItems || [];
+    setBoardItems((currentItems) =>
+      areBoardItemSnapshotsEqual(currentItems, incomingItems) ? currentItems : incomingItems
+    );
   }, [task?.id, task?.title, task?.boardItems]);
 
   useEffect(() => {
@@ -491,11 +552,11 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     const currentUid = currentUserUid?.trim().toLowerCase();
     const currentEmail = currentUserEmail?.trim().toLowerCase();
     if (!currentUid && !currentEmail) return false;
-    if (card.assignedUserUids) {
-      return Boolean(
-        currentUid &&
-          card.assignedUserUids.some((uid) => uid.trim().toLowerCase() === currentUid)
-      );
+    if (
+      currentUid &&
+      card.assignedUserUids?.some((uid) => uid.trim().toLowerCase() === currentUid)
+    ) {
+      return true;
     }
 
     return card.assignees.some((assignee) => {
@@ -517,9 +578,12 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     });
   };
 
-  const moveBoardCard = (cardId: string, nextStatus: BoardColumnStatus) => {
+  const moveBoardCard = async (
+    cardId: string,
+    nextStatus: BoardColumnStatus
+  ): Promise<boolean> => {
     const card = boardItems.find((item) => item.id === cardId);
-    if (!card || !isAssignedToCurrentUser(card)) return;
+    if (!card || !isAssignedToCurrentUser(card)) return false;
 
     const previousStatus = card.status;
     const previousProgress = card.progress;
@@ -540,18 +604,19 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
       )
     );
 
-    if (onMoveBoardCard) {
-      void onMoveBoardCard(cardId, nextStatus).then((saved) => {
-        if (saved) return;
-        setBoardItems((prev) =>
-          prev.map((item) =>
-            item.id === cardId && item.status === nextStatus
-              ? { ...item, status: previousStatus, progress: previousProgress }
-              : item
-          )
-        );
-      });
+    if (!onMoveBoardCard) return true;
+
+    const saved = await onMoveBoardCard(cardId, nextStatus);
+    if (!saved) {
+      setBoardItems((prev) =>
+        prev.map((item) =>
+          item.id === cardId && item.status === nextStatus
+            ? { ...item, status: previousStatus, progress: previousProgress }
+            : item
+        )
+      );
     }
+    return saved;
   };
 
   const deleteBoardCard = (cardId: string) => {
@@ -1476,7 +1541,17 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                     <span className={styles['aside-attachment-size']} role="cell">
                       —
                     </span>
-                    <span role="cell" />
+                    <span className={styles['aside-attachment-actions']} role="cell">
+                      <a
+                        href={link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open link ${link}`}
+                        title="Open link"
+                      >
+                        <ExternalLink size={14} />
+                      </a>
+                    </span>
                   </div>
                 );
               })}
@@ -1630,7 +1705,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                 />
                 <button
                   type="submit"
-                  className={styles['aside-submit-button']}
+                  className={`primary-button gold ${styles['aside-submit-button']}`}
                   disabled={submissionBusy}
                 >
                   {submissionBusy ? 'Submitting…' : 'Submit for review'}
@@ -2207,7 +2282,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                       <span>Name</span>
                       <span>Assignee</span>
                       <span>Due Date</span>
-                      <span aria-hidden="true" />
+                      <span>Action</span>
                     </div>
 
                     {subtasks.length === 0 && (
@@ -2225,6 +2300,24 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
 
                     {subtasks.map((sub) => {
                       const subPeople = sub.assignees || [];
+                      const parentTaskId = String(task.taskId || task.task_id || task.id);
+                      const taskCard =
+                        boardItems.find((item) => item.id === sub.id) ||
+                        boardItems.find(
+                          (item) =>
+                            item.title.trim().toLowerCase() ===
+                            sub.title.trim().toLowerCase()
+                        ) ||
+                        boardItems.find((item) => item.id === parentTaskId);
+                      const displayedStatus =
+                        sub.done || taskCard?.status === 'Done'
+                          ? 'Done'
+                          : taskCard?.status === 'In Progress'
+                            ? 'In progress'
+                            : taskCard && taskCard.status !== 'To do'
+                              ? taskCard.status
+                              : null;
+                      const isStarting = taskCard?.id === startingCardId;
                       return (
                         <div key={sub.id} className={styles['tasks-row']}>
                           <div className={styles['task-name-cell']}>
@@ -2281,11 +2374,43 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                           <div className={styles['task-more-cell']}>
                             <button
                               type="button"
-                              className={styles['row-more-btn']}
-                              aria-label={`More options for ${sub.title}`}
-                              onClick={() => onToggleSubtask?.(task.id, sub.id)}
+                              className={styles['start-subtask-btn']}
+                              disabled={
+                                !taskCard ||
+                                !isAssignedToCurrentUser(taskCard) ||
+                                isStarting ||
+                                displayedStatus === 'Done' ||
+                                displayedStatus === 'In progress'
+                              }
+                              title={
+                                !taskCard
+                                  ? `No matching board task for ${sub.title}`
+                                  : !isAssignedToCurrentUser(taskCard)
+                                    ? 'Only the assigned user can change this task status'
+                                    : undefined
+                              }
+                              onClick={async () => {
+                                if (!taskCard) return;
+                                setStartingCardId(taskCard.id);
+                                try {
+                                  await moveBoardCard(taskCard.id, 'In Progress');
+                                } finally {
+                                  setStartingCardId(null);
+                                }
+                              }}
                             >
-                              <MoreHorizontal size={14} strokeWidth={2} />
+                              {isStarting ? (
+                                <>
+                                  <LoaderCircle
+                                    className={styles['start-subtask-spinner']}
+                                    size={13}
+                                    aria-hidden="true"
+                                  />
+                                  <span>Starting…</span>
+                                </>
+                              ) : (
+                                displayedStatus || 'Start task'
+                              )}
                             </button>
                           </div>
                         </div>

@@ -119,6 +119,31 @@
   line-height: 1.7;
 }
 
+.aside-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 24px;
+}
+
+.aside-actions button {
+  min-width: 88px;
+  min-height: 24px;
+  padding: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  color: #334155;
+  background: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.aside-actions button:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
 @keyframes aside-fade-in {
   from {
     opacity: 0;

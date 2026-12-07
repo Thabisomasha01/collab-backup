@@ -60,6 +60,9 @@ export const ProjectProgressAside: React.FC<ProjectProgressAsideProps> = ({ task
             {task.description || 'No description provided for this task yet.'}
           </p>
         </div>
+        <div className={styles['aside-actions']}>
+          <button type="button" onClick={onClose}>Cancel</button>
+        </div>
       </aside>
     </div>
   );

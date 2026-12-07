@@ -4967,16 +4967,6 @@ body.dark-mode .upcoming-meetings-table td {
 }
 
 
-.profile-onboarding-modal .profile-onboarding-actions .notification-confirmation-cancel, .profile-onboarding-modal .profile-onboarding-actions .notification-confirmation-submit {
-
-    min-width: 0;
-    min-height: 36px;
-    padding: 8px 12px;
-    font-size: 10px;
-
-}
-
-
 .notification-confirmation-modal {
 
     width: min(100%, 600px);
@@ -5001,11 +4991,43 @@ body.dark-mode .upcoming-meetings-table td {
 }
 
 
+.notification-confirmation-modal.notification-confirmation-square-top {
+
+    border-top-left-radius: 14px;
+    border-top-right-radius: 14px;
+
+}
+
+
 .notification-confirmation-modal.is-compact .notification-confirmation-header {
 
     grid-template-columns: 42px minmax(0, 1fr);
     column-gap: 11px;
     padding: 14px 40px 14px 20px;
+
+}
+
+
+.notification-confirmation-modal.is-compact .notification-confirmation-header-no-icon {
+
+    grid-template-columns: minmax(0, 1fr);
+
+}
+
+
+.notification-confirmation-modal.is-compact .notification-confirmation-header-no-icon {
+
+    border-top-left-radius: 14px;
+    border-top-right-radius: 14px;
+
+}
+
+
+.notification-confirmation-modal.is-compact .notification-confirmation-header-no-icon .notification-confirmation-eyebrow,
+.notification-confirmation-modal.is-compact .notification-confirmation-header-no-icon > h2 {
+
+    grid-column: 1;
+    text-align: left;
 
 }
 
@@ -5061,6 +5083,13 @@ body.dark-mode .upcoming-meetings-table td {
     width: 190px;
     gap: 8px;
     margin-top: 0;
+
+}
+
+
+.notification-confirmation-modal.is-compact .notification-confirmation-actions-revoke {
+
+    width: 110px;
 
 }
 
@@ -5226,6 +5255,13 @@ body.dark-mode .upcoming-meetings-table td {
     border-radius: 10px;
     font-size: 14px;
     font-weight: 700;
+
+}
+
+
+.notification-confirmation-actions .notification-confirmation-revoke {
+
+    border-radius: 50px;
 
 }
 
