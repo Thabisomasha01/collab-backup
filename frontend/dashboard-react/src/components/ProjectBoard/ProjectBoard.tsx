@@ -6,6 +6,7 @@ import {
   normalizeTaskRecord,
   useDashboard
 } from '../../context/DashboardContext';
+import { useMessagesCall } from '../../context/MessagesCallContext';
 import { api } from '../../services/api';
 import type {
   MediaAttachment,
@@ -211,6 +212,7 @@ export const ProjectBoard: React.FC = () => {
     setTasks,
     showDashboardToast
   } = useDashboard();
+  const { createConversation } = useMessagesCall();
 
   const project = activeProject;
   const taskDrawerRef = useRef<HTMLElement | null>(null);
@@ -1111,6 +1113,13 @@ export const ProjectBoard: React.FC = () => {
             projectId
           })
         }
+        onOfferHelp={async (authorUid) => {
+          const conversation = await createConversation({
+            type: 'direct',
+            memberFirebaseUids: [authorUid]
+          });
+          if (conversation) switchView('Messages');
+        }}
       />
       {taskDrawer}
     </>

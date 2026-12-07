@@ -1272,6 +1272,30 @@
   color: var(--ink-900);
 }
 
+.delivery-update-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.offer-help-button {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border: 1px solid #bfdbfe;
+  border-radius: 5px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.offer-help-button:hover {
+  background: #dbeafe;
+}
+
 .delivery-error {
   margin: 4px 0 0;
   color: var(--red-700);

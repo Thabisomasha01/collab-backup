@@ -11,7 +11,7 @@ import {
   CalendarClock,
   Plus
 } from 'lucide-react';
-import type { Project, TaskItem } from '../../types/taskViewer';
+import type { Project, ProjectMember, TaskItem } from '../../types/taskViewer';
 import { api } from '../../services/api';
 import { PersonAvatar } from './PersonAvatar';
 import styles from './ProjectOverview.module.css';
@@ -28,6 +28,7 @@ export interface ProjectOverviewProps {
   onToggleTaskDone: (taskId: string | number) => void;
   onCreateSprint?: (projectId: string) => void;
   onInviteMembers?: (projectId: string) => void;
+  onOfferHelp?: (authorUid: string) => void;
 }
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -42,6 +43,7 @@ interface CollaborationUpdate {
   recipient_firebase_uid?: string | null;
   created_at: string;
   author_name: string;
+  author_firebase_uid?: string;
   task_title?: string | null;
 }
 
@@ -237,7 +239,8 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
   onOpenProgressAside,
   onToggleTaskDone,
   onCreateSprint,
-  onInviteMembers
+  onInviteMembers,
+  onOfferHelp
 }) => {
   const [taskFilter, setTaskFilter] = useState<'all' | 'pending'>('all');
   const [timeframe, setTimeframe] = useState<'Weekly' | 'Monthly'>('Weekly');
@@ -620,22 +623,36 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
               <div className={styles['delivery-updates']} aria-label="Recent team updates">
                 <span>Recent team updates</span>
                 {collaborationUpdates.slice(0, 2).map((update) => (
-                  <p key={update.update_id}>
-                    <strong>
-                      {{
-                        blocker: 'Blocker',
-                        help_request: 'Help requested',
-                        project_update: 'Update',
-                        date_change_request: 'Date change suggested'
-                      }[update.update_type]}
-                    </strong>
-                    {` · ${update.author_name}`}
-                    {update.task_title ? ` · ${update.task_title}` : ''}
-                    {` — ${update.body}`}
-                    {update.requested_due_date
-                      ? ` (suggested ${new Date(`${update.requested_due_date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})`
-                      : ''}
-                  </p>
+                  <div key={update.update_id} className={styles['delivery-update-row']}>
+                    <p>
+                      <strong>
+                        {{
+                          blocker: 'Blocker',
+                          help_request: 'Help requested',
+                          project_update: 'Update',
+                          date_change_request: 'Date change suggested'
+                        }[update.update_type]}
+                      </strong>
+                      {` · ${update.author_name}`}
+                      {update.task_title ? ` · ${update.task_title}` : ''}
+                      {` — ${update.body}`}
+                      {update.requested_due_date
+                        ? ` (suggested ${new Date(`${update.requested_due_date}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })})`
+                        : ''}
+                    </p>
+                    {update.update_type === 'help_request' &&
+                      update.author_firebase_uid &&
+                      update.author_firebase_uid !== currentUserUid &&
+                      onOfferHelp && (
+                        <button
+                          type="button"
+                          className={styles['offer-help-button']}
+                          onClick={() => onOfferHelp(update.author_firebase_uid!)}
+                        >
+                          Message requester
+                        </button>
+                      )}
+                  </div>
                 ))}
               </div>
             )}
@@ -707,13 +724,13 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
                       onChange={(event) => setHelpRecipientUid(event.target.value)}
                     >
                       <option value="">Share with the project team</option>
-                      {[
+                      {([
                         {
                           firebaseUid: project.creatorFirebaseUid,
                           name: project.creatorName || 'Project owner'
                         },
                         ...project.acceptedMembers
-                      ]
+                      ] as ProjectMember[])
                         .filter((member) => {
                           const uid = String(member.firebaseUid || member.firebase_uid || member.uid || '');
                           return uid && uid !== currentUserUid;
