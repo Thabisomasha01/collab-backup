@@ -900,6 +900,128 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     []
   );
 
+  useEffect(() => {
+    if (!authReady || !firebaseAuth.currentUser) return;
+
+    const ring = () => {
+      if (!collabSettings.soundNotifs) return;
+      try {
+        const AudioContextClass = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioContextClass) return;
+        const context = new AudioContextClass();
+        const now = context.currentTime;
+        [0, 0.16].forEach((offset) => {
+          const oscillator = context.createOscillator();
+          const gain = context.createGain();
+          oscillator.type = 'sine';
+          oscillator.frequency.value = 880;
+          gain.gain.setValueAtTime(0.0001, now + offset);
+          gain.gain.exponentialRampToValueAtTime(0.12, now + offset + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.14);
+          oscillator.connect(gain);
+          gain.connect(context.destination);
+          oscillator.start(now + offset);
+          oscillator.stop(now + offset + 0.15);
+        });
+        window.setTimeout(() => void context.close(), 500);
+      } catch {
+        // Browser audio can be blocked until user interaction.
+      }
+    };
+
+    const schedulerTimer = window.setInterval(() => {
+      const uid = firebaseAuth.currentUser?.uid;
+      if (!uid) return;
+
+      const storageKey = `collab_schedule_alerts_${uid}`;
+      let announced: Record<string, number> = {};
+      try {
+        announced = JSON.parse(localStorage.getItem(storageKey) || '{}') || {};
+      } catch {
+        announced = {};
+      }
+
+      const now = Date.now();
+      const dueItems: Array<{ key: string; title: string; detail: string; avatar: string }> = [];
+
+      meetings.forEach((meeting) => {
+        const startTime = meeting.startTime || meeting.time || '09:00';
+        const start = new Date(`${meeting.date}T${startTime}:00`);
+        if (Number.isNaN(start.getTime())) return;
+
+        const leadMinutes = (start.getTime() - now) / 60000;
+        const leadWindow = leadMinutes <= 15.5 && leadMinutes > 10
+          ? 15
+          : leadMinutes <= 5.5 && leadMinutes > 0
+            ? 5
+            : leadMinutes <= 0.5 && leadMinutes >= -0.5
+              ? 0
+              : null;
+        if (leadWindow === null) return;
+
+        const key = `meeting:${meeting.id}:${leadWindow}`;
+        if (!announced[key]) {
+          dueItems.push({
+            key,
+            title: leadWindow === 15 ? 'Meeting in 15 minutes' : leadWindow === 5 ? 'Meeting in 5 minutes' : 'Meeting starting now',
+            detail: `${meeting.title} starts at ${startTime} in ${meeting.projectName || 'your project'}.`,
+            avatar: '🕒'
+          });
+        }
+      });
+
+      reminders.forEach((reminder) => {
+        const startTime = reminder.timeValue || reminder.time || '09:00';
+        const start = new Date(`${reminder.date}T${startTime}:00`);
+        if (Number.isNaN(start.getTime())) return;
+
+        const leadMinutes = (start.getTime() - now) / 60000;
+        const leadWindow = leadMinutes <= 15.5 && leadMinutes > 10
+          ? 15
+          : leadMinutes <= 5.5 && leadMinutes > 0
+            ? 5
+            : leadMinutes <= 0.5 && leadMinutes >= -0.5
+              ? 0
+              : null;
+        if (leadWindow === null) return;
+
+        const key = `reminder:${reminder.id}:${leadWindow}`;
+        if (!announced[key]) {
+          dueItems.push({
+            key,
+            title: leadWindow === 15 ? 'Reminder in 15 minutes' : leadWindow === 5 ? 'Reminder in 5 minutes' : 'Reminder due now',
+            detail: `${reminder.title} is due at ${startTime} in ${reminder.projectName || 'your project'}.`,
+            avatar: '🔔'
+          });
+        }
+      });
+
+      dueItems.forEach((item) => {
+        pushNotification(item.title, item.detail, item.avatar, 'teal-bg');
+        showDashboardToast(item.detail, 'warning');
+        ring();
+        if ('Notification' in window && Notification.permission === 'granted') {
+          try {
+            new Notification(item.title, { body: item.detail, tag: item.key });
+          } catch {
+            // In-app notifications remain available if browser notifications are blocked.
+          }
+        }
+        announced[item.key] = Date.now();
+      });
+
+      if (dueItems.length) {
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(announced));
+        } catch {
+          // Ignore storage quota or privacy-mode failures.
+        }
+      }
+    }, 30000);
+
+    return () => window.clearInterval(schedulerTimer);
+  }, [authReady, meetings, reminders, collabSettings.soundNotifs, pushNotification, showDashboardToast]);
+
   const applyTheme = useCallback(
     (theme: ThemeMode, logChange = false) => {
       setCurrentTheme(theme);
@@ -964,6 +1086,9 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         localStorage.setItem('collab_tool_settings', JSON.stringify(next));
         return next;
       });
+      if (key === 'soundNotifs' && value && 'Notification' in window && Notification.permission === 'default') {
+        void Notification.requestPermission().catch(() => undefined);
+      }
       if (key === 'sessionTimeout') {
         window.dispatchEvent(
           new CustomEvent('collab-session-timeout-setting-changed', { detail: { enabled: value } })
