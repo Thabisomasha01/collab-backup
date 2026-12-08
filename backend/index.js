@@ -13,6 +13,7 @@ const { runMigrations } = require('./src/config/runMigrations');
 const { createServer } = require('node:http');
 const { attachMessageSocket } = require('./src/realtime/messageSocket');
 const { sweepTaskDeadlines } = require('./src/services/taskDeadlineService');
+const { syncAllConnectedGoogleCalendars } = require('./src/services/googleCalendarService');
 
 const PORT = Number(process.env.PORT) || 3000;
 let migrationsReady = false;
@@ -44,6 +45,19 @@ if (!process.env.VERCEL) {
         }
     };
 
+    let googleSyncSweepRunning = false;
+    const runGoogleCalendarSweep = async () => {
+        if (googleSyncSweepRunning || !isDatabaseConnected() || !migrationsReady) return;
+        googleSyncSweepRunning = true;
+        try {
+            await syncAllConnectedGoogleCalendars();
+        } catch (error) {
+            console.error('Google Calendar background sync failed:', error.message || error);
+        } finally {
+            googleSyncSweepRunning = false;
+        }
+    };
+
     const retryDatabaseConnection = async () => {
         try {
             if (!isDatabaseConnected()) await connectDB();
@@ -68,7 +82,10 @@ if (!process.env.VERCEL) {
 
         // Initialize Firebase, Neon PostgreSQL, and migrations in the background
         initServices().then(() => {
-            if (migrationsReady) runTaskDeadlineSweep();
+            if (migrationsReady) {
+                runTaskDeadlineSweep();
+                runGoogleCalendarSweep();
+            }
         });
 
         const deadlineSweepTimer = isDatabaseConfigured()
@@ -82,9 +99,14 @@ if (!process.env.VERCEL) {
             }, 60 * 1000)
             : null;
 
+        const googleCalendarSyncTimer = isDatabaseConfigured()
+            ? setInterval(runGoogleCalendarSweep, 5 * 60 * 1000)
+            : null;
+
         const shutdown = async (signal) => {
             console.log(`${signal} received. Shutting down...`);
             if (deadlineSweepTimer) clearInterval(deadlineSweepTimer);
+            if (googleCalendarSyncTimer) clearInterval(googleCalendarSyncTimer);
             io.close(async () => {
                 try {
                     await closeDB();

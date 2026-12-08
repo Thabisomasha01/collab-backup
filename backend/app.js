@@ -11,6 +11,7 @@ const invitationRouter = require('./src/routes/invitation');
 const userRouter = require('./src/routes/user');
 const messagesRouter = require('./src/routes/messages');
 const aiRouter = require('./src/routes/ai');
+const googleCalendarRouter = require('./src/routes/googleCalendar');
 
 const { pool, isDatabaseConnected } = require('./src/config/db');
 const { getCorsOrigin, isOriginAllowed } = require('./src/config/cors');
@@ -118,6 +119,7 @@ app.use('/api/invitations', invitationRouter);
 app.use('/api/users', userRouter);
 app.use('/api/messages', messagesRouter);
 app.use('/api/ai', aiRouter);
+app.use('/api/google', googleCalendarRouter);
 
 app.use('/api', (req, res) => {
     res.status(404).json({
