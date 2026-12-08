@@ -255,6 +255,13 @@ function formatIcsTimestamp(dateKey: string, minutes: number): string {
   return `${compactDate}T${hh}${mm}00`;
 }
 
+function formatGoogleCalendarTimestamp(dateKey: string, minutes: number): string {
+  const compactDate = dateKey.replace(/-/g, '');
+  const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
+  const mm = String(minutes % 60).padStart(2, '0');
+  return `${compactDate}T${hh}${mm}00`;
+}
+
 function escapeIcsText(value: string): string {
   return String(value || '')
     .replace(/\\/g, '\\\\')
@@ -525,13 +532,13 @@ export const ActualCalendarGrid: React.FC = () => {
     });
   };
 
-  const handleSyncGoogleCalendar = () => {
+  const buildTeamCalendarIcs = (): string | null => {
     if (!meetings.length && !reminders.length) {
       showDashboardToast(
         'No scheduled meetings or reminders to export yet. Create an event first.',
         'info'
       );
-      return;
+      return null;
     }
 
     const lines: string[] = [
@@ -571,7 +578,14 @@ export const ActualCalendarGrid: React.FC = () => {
     });
 
     lines.push('END:VCALENDAR');
-    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    return lines.join('\r\n');
+  };
+
+  const downloadTeamCalendarIcs = (target: 'apple') => {
+    const calendarIcs = buildTeamCalendarIcs();
+    if (!calendarIcs) return;
+
+    const blob = new Blob([calendarIcs], { type: 'text/calendar;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -580,7 +594,55 @@ export const ActualCalendarGrid: React.FC = () => {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    showDashboardToast('Exported team-calendar.ics — import into Google Calendar.', 'success');
+
+    if (target === 'apple') {
+      showDashboardToast('Downloaded team-calendar.ics — open it to add meetings and reminders to Apple Calendar.', 'success');
+    }
+  };
+
+  const handleAddToAppleCalendar = () => downloadTeamCalendarIcs('apple');
+  const handleSyncGoogleCalendar = () => {
+    if (!meetings.length && !reminders.length) {
+      showDashboardToast('No meetings or reminders to add to Google Calendar yet.', 'info');
+      return;
+    }
+
+    const events = [
+      ...meetings.map((meeting) => {
+        const startMins = parseTimeToMinutes(meeting.startTime || meeting.time, 9 * 60);
+        const endMins = Math.max(startMins + 30, parseTimeToMinutes(meeting.endTime, startMins + 60));
+        return {
+          title: meeting.title,
+          details: meeting.projectName ? `Meeting with ${meeting.projectName}` : 'Team meeting',
+          location: getSafeMeetingUrl(meeting.location) || meeting.location || '',
+          start: formatGoogleCalendarTimestamp(meeting.date, startMins),
+          end: formatGoogleCalendarTimestamp(meeting.date, endMins)
+        };
+      }),
+      ...reminders.map((reminder) => {
+        const startMins = parseTimeToMinutes(reminder.timeValue || reminder.time, 10 * 60);
+        return {
+          title: reminder.title,
+          details: reminder.projectName ? `Reminder · ${reminder.projectName}` : 'Reminder',
+          location: '',
+          start: formatGoogleCalendarTimestamp(reminder.date, startMins),
+          end: formatGoogleCalendarTimestamp(reminder.date, startMins + 30)
+        };
+      })
+    ];
+
+    events.forEach((event) => {
+      const params = new URLSearchParams({
+        action: 'TEMPLATE',
+        text: event.title,
+        dates: `${event.start}/${event.end}`,
+        details: event.details,
+        ...(event.location ? { location: event.location } : {})
+      });
+      window.open(`https://calendar.google.com/calendar/render?${params.toString()}`, '_blank', 'noopener,noreferrer');
+    });
+
+    showDashboardToast(`Opened ${events.length} meeting/reminder event${events.length === 1 ? '' : 's'} in Google Calendar.`, 'success');
   };
 
   const handleShareMeetingLink = async (eventItem: CalendarTimelineEvent) => {
@@ -661,6 +723,14 @@ export const ActualCalendarGrid: React.FC = () => {
         </div>
 
         <div className={cx('cal-modern-page-right')}>
+          <button
+            type="button"
+            className={cx('cal-modern-sync-btn')}
+            onClick={handleAddToAppleCalendar}
+          >
+            <CalendarIcon size={18} aria-hidden="true" />
+            <span>Add to Apple Calendar</span>
+          </button>
           <button
             type="button"
             className={cx('cal-modern-sync-btn')}

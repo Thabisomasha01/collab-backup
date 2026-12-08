@@ -4335,19 +4335,113 @@ body.dark-mode select option:checked, [data-theme="dark"] select option:checked 
     gap: 14px;
 }
 
+.day-schedule-meeting-row {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid #FDE68A;
+    border-radius: 8px;
+    background: #FFFBEB;
+}
+
+.day-schedule-meeting-info {
+    min-width: 0;
+}
+
+.day-schedule-meeting-info strong,
+.day-schedule-meeting-info small {
+    display: block;
+    overflow-wrap: anywhere;
+}
+
+.day-schedule-meeting-info strong {
+    color: #92400E;
+    font-size: 12px;
+}
+
+.day-schedule-meeting-info small {
+    color: #71717A;
+    font-size: 11px;
+}
+
+.day-schedule-meeting-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 6px;
+}
+
+.day-schedule-meeting-actions .pinned-join-btn {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    border-radius: 50px;
+    font-size: 11px;
+    line-height: 34px;
+}
+
+@media (max-width: 640px) {
+.day-schedule-meeting-row {
+        align-items: flex-start;
+        flex-direction: column;
+}
+
+.day-schedule-meeting-actions {
+        width: 100%;
+}
+
+.day-schedule-meeting-actions .pinned-join-btn {
+        flex: 1 1 0;
+        justify-content: center;
+}
+}
+
 .day-schedule-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    align-items: stretch;
     gap: 10px;
+    width: 100%;
     margin-top: 4px;
 }
 
-.day-schedule-actions .meeting-schedule-submit,
-.day-schedule-reminder-button {
+.project-task-editor-modal.day-schedule-modal .day-schedule-actions {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    align-items: center !important;
+    gap: 10px;
     width: 100%;
-    height: 42px;
     min-height: 42px;
+}
+
+.project-task-editor-modal.day-schedule-modal .day-schedule-actions > button {
+    display: inline-flex !important;
+    grid-row: 1 !important;
+    width: 100% !important;
+    height: 42px !important;
+    min-height: 42px !important;
+    max-height: 42px !important;
+    margin: 0 !important;
+    padding: 0 10px !important;
     box-sizing: border-box;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    line-height: 42px;
+    white-space: nowrap;
+}
+
+.project-task-editor-modal.day-schedule-modal .day-schedule-actions > .meeting-schedule-submit {
+    grid-column: 1;
+    border-radius: 50px !important;
+}
+
+.project-task-editor-modal.day-schedule-modal .day-schedule-actions > .day-schedule-reminder-button {
+    grid-column: 2;
+    border-radius: 50px !important;
 }
 
 .day-schedule-reminder-button {
@@ -4375,16 +4469,8 @@ body.dark-mode .day-schedule-reminder-button,
 
 @media (max-width: 640px) {
 .day-schedule-actions {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
         gap: 8px;
-}
-
-.day-schedule-actions .meeting-schedule-submit,
-.day-schedule-reminder-button {
-        min-width: 0;
-        padding-right: 8px;
-        padding-left: 8px;
-        white-space: nowrap;
 }
 }
 
@@ -5039,6 +5125,34 @@ body.dark-mode .message-text, body.dark-mode .messages-member-option span {
     width: 16%;
     white-space: normal;
     overflow-wrap: anywhere;
+
+}
+
+.upcoming-meeting-join-btn,
+.upcoming-meeting-location-link {
+
+    display: inline-flex;
+    min-height: 34px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 50px;
+    background: #287B6E;
+    color: #FFFFFF !important;
+    font: 700 12px 'DM Sans', sans-serif;
+    line-height: 1;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+
+}
+
+.upcoming-meeting-join-btn:hover,
+.upcoming-meeting-location-link:hover {
+
+    background: #21685D;
+    color: #FFFFFF !important;
 
 }
 

@@ -2925,24 +2925,14 @@ const DayScheduleModal: React.FC<{ dateKey: string }> = ({ dateKey }) => {
               ) : (
                 <div style={{ display: 'grid', gap: '8px' }}>
                   {dayMeetings.map((m) => {
-                    const safeUrl = getSafeMeetingUrl(m.location);
                     const canJoin =
                       !m.isEnded && new Date(`${m.date}T${m.endTime || '23:59'}:00`) >= new Date();
                     return (
                       <div
                         key={m.id}
-                        style={{
-                          background: '#FFFBEB',
-                          border: '1px solid #FDE68A',
-                          borderRadius: '8px',
-                          padding: '8px 12px',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '8px'
-                        }}
+                        className="day-schedule-meeting-row"
                       >
-                        <div>
+                        <div className="day-schedule-meeting-info">
                           <strong style={{ fontSize: '12px', color: '#92400E', display: 'block' }}>
                             📍 {m.title}
                           </strong>
@@ -2950,28 +2940,25 @@ const DayScheduleModal: React.FC<{ dateKey: string }> = ({ dateKey }) => {
                             {m.time || `${m.startTime} - ${m.endTime}`} • Host: {m.host}
                           </small>
                         </div>
-                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <div className="day-schedule-meeting-actions">
                           {canJoin ? (
                             <button
                               type="button"
                               className="pinned-join-btn"
-                              onClick={() => openMeteredMeetingModal(m)}
+                              onClick={() => {
+                                const meetingUrl = getSafeMeetingUrl(m.location || m.meetingUrl || m.roomUrl);
+                                if (meetingUrl) {
+                                  window.open(meetingUrl, '_blank', 'noopener,noreferrer');
+                                } else {
+                                  openMeteredMeetingModal(m);
+                                }
+                              }}
                             >
                               Join Meeting
                             </button>
                           ) : m.isEnded ? (
                             <span className="meeting-ended-label">Meeting ended</span>
                           ) : null}
-                          {safeUrl && !m.isEnded && (
-                            <a
-                              href={safeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="pinned-join-btn"
-                            >
-                              Open link
-                            </a>
-                          )}
                         </div>
                       </div>
                     );

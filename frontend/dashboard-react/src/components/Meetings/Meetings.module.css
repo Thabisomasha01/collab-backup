@@ -901,15 +901,16 @@
 
 .meetings-page-join {
 
-    border-color: #EAB308;
-    background: #F5B800;
-    color: #212121;
+    border-color: #D4A000;
+    background: #DDA600;
+    color: #FFFFFF;
 
 }
 
 .meetings-page-join:hover {
 
-    background: #E5AA00;
+    background: #C89400;
+    color: #FFFFFF;
 
 }
 
@@ -1010,9 +1011,9 @@
 
 :global(body.dark-mode) .meetings-page-join {
 
-    border-color: #EAB308;
-    background: #F5B800;
-    color: #212121;
+    border-color: #D4A000;
+    background: #DDA600;
+    color: #FFFFFF;
 
 }
 
