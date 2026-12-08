@@ -407,7 +407,7 @@ export const Settings: React.FC = () => {
       };
 
       const res = await api.put('/users/profile', payload);
-      const savedUser = res?.data?.user || {};
+      const savedUser = res?.data?.profile || res?.data?.user || {};
       setCurrentUserProfile({
         ...currentUser,
         ...payload,

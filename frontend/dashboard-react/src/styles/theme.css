@@ -13,6 +13,8 @@
     --line: #E4E4E7;
     --gold: #F5B800;
     --gold-hover: #E5AA00;
+    --accent: #F5B800;
+    --accent-hover: #E5AA00;
     --charcoal: #212121;
     --purple: #8C7AE9;
     --blue: #5794EA;
@@ -4322,6 +4324,257 @@ body.dark-mode select option:checked, [data-theme="dark"] select option:checked 
 
     color: #FFFFFF;
 
+}
+
+.project-task-editor-modal.day-schedule-modal {
+    width: min(560px, calc(100vw - 32px));
+    max-width: 560px;
+}
+
+.project-task-editor-modal.day-schedule-modal .modal-body {
+    gap: 14px;
+}
+
+.day-schedule-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 4px;
+}
+
+.day-schedule-actions .meeting-schedule-submit,
+.day-schedule-reminder-button {
+    width: 100%;
+    height: 42px;
+    min-height: 42px;
+    box-sizing: border-box;
+}
+
+.day-schedule-reminder-button {
+    border: 1px solid #D4D4D8;
+    border-radius: 50px;
+    background: #FFFFFF;
+    color: #27272A;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.day-schedule-reminder-button:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, #FFFFFF);
+}
+
+body.dark-mode .day-schedule-reminder-button,
+[data-theme="dark"] .day-schedule-reminder-button {
+    border-color: #30303A;
+    background: #1A1A20;
+    color: #F4F4F6;
+}
+
+@media (max-width: 640px) {
+.day-schedule-actions {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+}
+
+.day-schedule-actions .meeting-schedule-submit,
+.day-schedule-reminder-button {
+        min-width: 0;
+        padding-right: 8px;
+        padding-left: 8px;
+        white-space: nowrap;
+}
+}
+
+.project-task-editor-modal .meeting-schedule-submit {
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: 50px;
+
+}
+
+.project-task-editor-modal.meeting-schedule-modal,
+.project-task-editor-modal:has(.meeting-attendees-fieldset) {
+    width: min(460px, calc(100vw - 32px));
+    max-width: 460px;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-fieldset) .modal-body {
+    gap: 14px;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 6px;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-dropdown {
+    width: 100%;
+    border: 1px solid #E4E4E7;
+    border-radius: 8px;
+    background: #F9FAFB;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-dropdown > summary {
+    display: flex;
+    min-height: 40px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    color: #3F3F46;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-count {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options {
+    border-top: 1px solid #E4E4E7;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-select-all,
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options .checkbox-label {
+    min-height: 36px;
+    margin: 0;
+    padding: 8px 12px;
+    border: 0;
+    border-bottom: 1px solid #E4E4E7;
+    border-radius: 0;
+    background: #FFFFFF;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-select-all,
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options .checkbox-label {
+    display: flex;
+    flex-wrap: nowrap;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    white-space: nowrap;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-select-all > span,
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options .checkbox-label > span {
+    margin-right: auto;
+    order: 1;
+    text-align: left;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-select-all > input,
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options .checkbox-label > input {
+    order: 2;
+    margin: 0;
+    flex: 0 0 16px;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-select-all {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 16px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: initial !important;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-select-all > span {
+    grid-column: 1;
+    grid-row: 1;
+    width: 100%;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-select-all > input {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options .checkbox-label:last-child {
+    border-bottom: 0;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-fieldset) .meeting-time-range {
+    gap: 12px;
+}
+
+body.dark-mode .project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-dropdown,
+body.dark-mode .project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options,
+body.dark-mode .project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-select-all,
+body.dark-mode .project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options .checkbox-label,
+[data-theme="dark"] .project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-dropdown,
+[data-theme="dark"] .project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options,
+[data-theme="dark"] .project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-select-all,
+[data-theme="dark"] .project-task-editor-modal:has(.meeting-attendees-dropdown) .meeting-attendees-options .checkbox-label {
+    background: #1A1A20;
+    border-color: #30303A;
+}
+
+.project-task-editor-modal:has(.meeting-date-picker-card) .meeting-date-picker-card {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 10px;
+}
+
+.project-task-editor-modal:has(.meeting-date-picker-card) .meeting-single-date-calendar {
+    width: 100%;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) !important;
+    box-sizing: border-box;
+}
+
+.project-task-editor-modal:has(.meeting-date-picker-card) .meeting-single-date-calendar .project-time-span-calendar {
+    width: 100%;
+    max-width: none;
+}
+
+.project-task-editor-modal:has(.meeting-date-picker-card) .meeting-single-date-calendar .project-time-span-calendar-days,
+.project-task-editor-modal:has(.meeting-date-picker-card) .meeting-single-date-calendar .project-time-span-calendar-weekdays {
+    width: 100%;
+    min-width: 0;
+    grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+    gap: 2px;
+}
+
+.project-task-editor-modal:has(.meeting-date-picker-card) .meeting-single-date-calendar .project-time-span-calendar-day,
+.project-task-editor-modal:has(.meeting-date-picker-card) .meeting-single-date-calendar .project-time-span-calendar-blank {
+    width: 100%;
+}
+
+.project-task-editor-modal:has(.meeting-date-picker-card) .reminder-time-priority-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+.project-task-editor-modal:has(.meeting-date-picker-card) .project-time-span-calendar-day {
+    width: 100%;
+    min-width: 0;
+    min-height: 28px;
+    aspect-ratio: 1;
+}
+
+@media (max-width: 640px) {
+.project-task-editor-modal:has(.meeting-attendees-fieldset) .meeting-attendees-options {
+        grid-template-columns: 1fr;
+}
+
+.project-task-editor-modal:has(.meeting-attendees-fieldset) .meeting-time-range {
+        grid-template-columns: 1fr 1fr;
+}
 }
 
 

@@ -3,7 +3,10 @@ const { getFirebaseAdmin } = require('../config/firebaseAdmin');
 
 const MAX_PROFILE_IMAGE_LENGTH = 350_000;
 const profileImagePattern = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
-const profileTones = new Set(['coral', 'teal', 'orange', 'purple', 'blue', 'green']);
+const profileTones = new Set([
+    'coral', 'teal', 'purple', 'blue', 'amber', 'rose',
+    'orange', 'green'
+]);
 const profileTimezones = new Set(['UTC-8', 'UTC-5', 'UTC+0', 'UTC+1', 'UTC+2', 'UTC+5:30']);
 
 const getProfile = async (req, res) => {

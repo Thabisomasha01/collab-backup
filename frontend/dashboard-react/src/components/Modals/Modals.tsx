@@ -9,7 +9,6 @@ import { firebaseAuth } from '../../services/firebase';
 import type {
   MediaAttachment,
   Project,
-  ProjectMember,
   TaskItem,
   TaskPriority,
   TaskStatus
@@ -502,6 +501,87 @@ const DualDateRangeCalendars: React.FC<{
           </section>
         );
       })}
+    </div>
+  );
+};
+
+const SingleDateCalendar: React.FC<{
+  value: string;
+  minDate: string;
+  onChange: (key: string) => void;
+}> = ({ value, minDate, onChange }) => {
+  const todayKey = toLocalDateKey();
+  const minDateObj = parseLocalDate(minDate);
+  const [monthDate, setMonthDate] = useState<Date>(() => {
+    const selected = value ? parseLocalDate(value) : minDateObj;
+    return new Date(selected.getFullYear(), selected.getMonth(), 1);
+  });
+
+  const year = monthDate.getFullYear();
+  const monthIndex = monthDate.getMonth();
+  const monthStart = new Date(year, monthIndex, 1);
+  const firstMonth = new Date(minDateObj.getFullYear(), minDateObj.getMonth(), 1);
+  const firstWeekday = (monthStart.getDay() + 6) % 7;
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
+
+  return (
+    <div className="project-time-span-calendar-grid meeting-single-date-calendar">
+      <section className="project-time-span-calendar">
+        <h4 className="project-time-span-calendar-heading">Due Date / Schedule Timeline</h4>
+        <div className="project-time-span-calendar-navigation">
+          <button
+            type="button"
+            className="project-time-span-calendar-nav"
+            disabled={monthStart <= firstMonth}
+            aria-label="Show previous month"
+            onClick={() => setMonthDate(new Date(year, monthIndex - 1, 1))}
+          >
+            ‹
+          </button>
+          <div className="project-time-span-calendar-month">
+            {new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(monthDate)}
+          </div>
+          <button
+            type="button"
+            className="project-time-span-calendar-nav"
+            aria-label="Show next month"
+            onClick={() => setMonthDate(new Date(year, monthIndex + 1, 1))}
+          >
+            ›
+          </button>
+        </div>
+        <div className="project-time-span-calendar-weekdays">
+          {['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((weekday) => (
+            <span key={weekday}>{weekday}</span>
+          ))}
+        </div>
+        <div className="project-time-span-calendar-days">
+          {Array.from({ length: firstWeekday }, (_, index) => (
+            <span key={`blank-${index}`} className="project-time-span-calendar-blank" />
+          ))}
+          {Array.from({ length: daysInMonth }, (_, index) => {
+            const day = index + 1;
+            const dateKey = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+            return (
+              <button
+                type="button"
+                key={dateKey}
+                disabled={dateKey < minDate}
+                aria-pressed={dateKey === value}
+                className={`project-time-span-calendar-day ${dateKey === todayKey ? 'is-today' : ''} ${dateKey === value ? 'is-end-date' : ''}`}
+                onClick={() => onChange(dateKey)}
+              >
+                {day}
+              </button>
+            );
+          })}
+        </div>
+        <output className="project-time-span-selected-date" aria-live="polite">
+          {value
+            ? new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(`${value}T00:00:00Z`))
+            : 'Select a date'}
+        </output>
+      </section>
     </div>
   );
 };
@@ -2368,8 +2448,32 @@ const ScheduleMeetingModal: React.FC<{
 
   const [title, setTitle] = useState(isInstant ? 'Instant team meeting' : '');
   const [date, setDate] = useState(initialDates.date);
-  const [startTime, setStartTime] = useState(initialDates.startTime);
-  const [endTime, setEndTime] = useState(initialDates.endTime);
+  const initialStartTime =
+    initialDates.date === earliest.date && initialDates.startTime < earliest.time
+      ? earliest.time
+      : initialDates.startTime;
+  const [startTime, setStartTime] = useState(initialStartTime);
+  const [endTime, setEndTime] = useState(() => {
+    const [hours, minutes] = initialStartTime.split(':').map(Number);
+    const totalMinutes = Math.min(hours * 60 + minutes + 60, 23 * 60 + 59);
+    return `${String(Math.floor(totalMinutes / 60)).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`;
+  });
+
+  useEffect(() => {
+    const effectiveStart = date === earliest.date
+      ? (startTime < earliest.time ? earliest.time : startTime)
+      : startTime;
+
+    if (effectiveStart !== startTime) {
+      setStartTime(effectiveStart);
+    }
+
+    if (endTime <= effectiveStart) {
+      const [hours, minutes] = effectiveStart.split(':').map(Number);
+      const totalMinutes = Math.min(hours * 60 + minutes + 60, 23 * 60 + 59);
+      setEndTime(`${String(Math.floor(totalMinutes / 60)).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`);
+    }
+  }, [date, earliest.date, earliest.time, startTime, endTime]);
   const [pinned, setPinned] = useState(true);
   const [location, setLocation] = useState('');
   const [notes, setNotes] = useState('');
@@ -2428,19 +2532,24 @@ const ScheduleMeetingModal: React.FC<{
         if (e.target === e.currentTarget) closeModal();
       }}
     >
-      <form className="modal" onSubmit={handleSubmit}>
-        <button type="button" className="close-modal" aria-label="Close" onClick={closeModal}>
-          ×
-        </button>
+      <form className="modal project-task-parent-form project-task-editor-modal meeting-schedule-modal" onSubmit={handleSubmit}>
+        <div className="project-task-editor-header">
+          <div>
+            <span className="messages-create-eyebrow">{isInstant ? 'INSTANT MEETING' : 'NEW MEETING'}</span>
+            <h2>{isInstant ? 'Start Instant Meeting' : 'Schedule Team Meeting'}</h2>
+            <p className="modal-copy">
+              {!projects.length
+                ? 'Create or join a project before scheduling a project meeting.'
+                : isInstant
+                  ? 'Create a video meeting room and invite your project members to join now.'
+                  : 'Schedule a meeting for a project you own or have joined.'}
+            </p>
+          </div>
+          <button type="button" className="close-modal" aria-label="Close" onClick={closeModal}>
+            ×
+          </button>
+        </div>
         <div className="modal-body">
-          <h2>{isInstant ? 'Start Instant Meeting' : 'Schedule Team Meeting'}</h2>
-          <p className="modal-copy">
-            {!projects.length
-              ? 'Create or join a project before scheduling a project meeting.'
-              : isInstant
-                ? 'Create a video meeting room and invite your project members to join now.'
-                : 'Schedule a meeting for a project you own or have joined.'}
-          </p>
 
           <label>
             Project
@@ -2458,13 +2567,28 @@ const ScheduleMeetingModal: React.FC<{
             </select>
           </label>
 
-          <fieldset className="meeting-attendees-fieldset" disabled={!projects.length}>
-            <legend>Invite project members</legend>
+          <details className="meeting-attendees-dropdown" open>
+            <summary>
+              <span>Invite project members</span>
+              <span className="meeting-attendees-count">{attendeeUids.length} selected</span>
+            </summary>
             <div className="meeting-attendees-options">
+              <label className="meeting-attendees-select-all">
+                <span>Select all members</span>
+                <input
+                  type="checkbox"
+                  checked={projectMembers.length > 0 && attendeeUids.length === projectMembers.length}
+                  disabled={!projectMembers.length}
+                  onChange={(e) => {
+                    setAttendeeUids(e.target.checked ? projectMembers.map((person) => String(person.firebaseUid || '')) : []);
+                  }}
+                />
+              </label>
               {projectMembers.map((person) => {
                 const uid = String(person.firebaseUid || '');
                 return (
                   <label key={uid} className="checkbox-label">
+                    <span>{String(person.name || person.email || 'Member')}</span>
                     <input
                       type="checkbox"
                       checked={attendeeUids.includes(uid)}
@@ -2476,12 +2600,11 @@ const ScheduleMeetingModal: React.FC<{
                         }
                       }}
                     />
-                    <span>{String(person.name || person.email || 'Member')}</span>
                   </label>
                 );
               })}
             </div>
-          </fieldset>
+          </details>
 
           <label>
             Meeting Title
@@ -2495,16 +2618,13 @@ const ScheduleMeetingModal: React.FC<{
             />
           </label>
 
-          <label>
-            Date
-            <input
-              type="date"
-              required
-              min={earliest.date}
+          <div className="cal-schedule-picker-card meeting-date-picker-card">
+            <SingleDateCalendar
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              minDate={earliest.date}
+              onChange={setDate}
             />
-          </label>
+          </div>
 
           <div className="form-row meeting-time-range">
             <label>
@@ -2513,8 +2633,17 @@ const ScheduleMeetingModal: React.FC<{
                 type="time"
                 required
                 step={timeStep}
+                min={date === earliest.date ? earliest.time : undefined}
                 value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setStartTime(nextStart);
+                  if (nextStart >= endTime) {
+                    const [hours, minutes] = nextStart.split(':').map(Number);
+                    const totalMinutes = Math.min(hours * 60 + minutes + 60, 23 * 60 + 59);
+                    setEndTime(`${String(Math.floor(totalMinutes / 60)).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`);
+                  }
+                }}
               />
             </label>
             <label>
@@ -2523,6 +2652,7 @@ const ScheduleMeetingModal: React.FC<{
                 type="time"
                 required
                 step={timeStep}
+                min={date === earliest.date ? (startTime > earliest.time ? startTime : earliest.time) : startTime}
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
               />
@@ -2562,7 +2692,7 @@ const ScheduleMeetingModal: React.FC<{
 
           <button
             type="submit"
-            className="primary-button gold"
+            className="primary-button full gold project-task-submit-button meeting-schedule-submit"
             disabled={!projects.length || submitting}
           >
             {submitting
@@ -2572,6 +2702,7 @@ const ScheduleMeetingModal: React.FC<{
               : isInstant
                 ? 'Create meeting'
                 : 'Schedule & Pin Meeting'}
+            {!submitting && <span aria-hidden="true">→</span>}
           </button>
         </div>
       </form>
@@ -2647,17 +2778,22 @@ const CreateReminderModal: React.FC<{ initialProjectId?: string; defaultDate?: s
         if (e.target === e.currentTarget) closeModal();
       }}
     >
-      <form className="modal" onSubmit={handleSubmit}>
-        <button type="button" className="close-modal" aria-label="Close" onClick={closeModal}>
-          ×
-        </button>
+      <form className="modal project-task-parent-form project-task-editor-modal meeting-schedule-modal" onSubmit={handleSubmit}>
+        <div className="project-task-editor-header">
+          <div>
+            <span className="messages-create-eyebrow">NEW REMINDER</span>
+            <h2>Add Team Reminder</h2>
+            <p className="modal-copy">
+              {projects.length
+                ? 'Set a project reminder visible to everyone with access to that project.'
+                : 'Create or join a project before adding a reminder.'}
+            </p>
+          </div>
+          <button type="button" className="close-modal" aria-label="Close" onClick={closeModal}>
+            ×
+          </button>
+        </div>
         <div className="modal-body">
-          <h2>Add Team Reminder</h2>
-          <p className="modal-copy">
-            {projects.length
-              ? 'Set a project reminder visible to everyone with access to that project.'
-              : 'Create or join a project before adding a reminder.'}
-          </p>
 
           <label>
             Project
@@ -2687,43 +2823,43 @@ const CreateReminderModal: React.FC<{ initialProjectId?: string; defaultDate?: s
             />
           </label>
 
-          <label>
-            Date
-            <input
-              type="date"
-              required
-              min={earliest.date}
+          <div className="cal-schedule-picker-card meeting-date-picker-card">
+            <SingleDateCalendar
               value={date}
-              onChange={(e) => setDate(e.target.value)}
+              minDate={earliest.date}
+              onChange={setDate}
             />
-          </label>
+          </div>
 
-          <label>
-            Time
-            <input
-              type="time"
-              required
-              step={900}
-              value={time}
-              onChange={(e) => setTime(e.target.value)}
-            />
-          </label>
+          <div className="form-row reminder-time-priority-row">
+            <label>
+              Time
+              <input
+                type="time"
+                required
+                step={900}
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+              />
+            </label>
 
-          <label>
-            Priority
-            <select value={priority} onChange={(e) => setPriority(e.target.value)}>
-              <option value="Normal">Normal</option>
-              <option value="High">High</option>
-              <option value="Urgent">Urgent</option>
-            </select>
-          </label>
+            <label>
+              Priority
+              <select value={priority} onChange={(e) => setPriority(e.target.value)}>
+                <option value="Normal">Normal</option>
+                <option value="High">High</option>
+                <option value="Urgent">Urgent</option>
+              </select>
+            </label>
+          </div>
 
           <button
             type="submit"
-            className="primary-button gold"
+            className="primary-button full gold project-task-submit-button meeting-schedule-submit"
             disabled={!projects.length || submitting}
           >
             {submitting ? 'Saving Reminder…' : 'Save Reminder'}
+            {!submitting && <span aria-hidden="true">→</span>}
           </button>
         </div>
       </form>
@@ -2764,15 +2900,20 @@ const DayScheduleModal: React.FC<{ dateKey: string }> = ({ dateKey }) => {
         if (e.target === e.currentTarget) closeModal();
       }}
     >
-      <div className="modal" style={{ maxWidth: '560px' }} role="dialog" aria-modal="true">
-        <button type="button" className="close-modal" aria-label="Close" onClick={closeModal}>
-          ×
-        </button>
+      <div className="modal project-task-parent-form project-task-editor-modal day-schedule-modal" role="dialog" aria-modal="true">
+        <div className="project-task-editor-header">
+          <div>
+            <span className="messages-create-eyebrow">DAILY SCHEDULE</span>
+            <h2>Schedule for {formatted}</h2>
+            <p className="modal-copy">
+              Pinned collaboration syncs, deliverable deadlines, and reminders for this day.
+            </p>
+          </div>
+          <button type="button" className="close-modal" aria-label="Close" onClick={closeModal}>
+            ×
+          </button>
+        </div>
         <div className="modal-body">
-          <h2>Schedule for {formatted}</h2>
-          <p className="modal-copy">
-            Pinned collaboration syncs, deliverable deadlines, and reminders for this day.
-          </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <div>
@@ -2910,20 +3051,20 @@ const DayScheduleModal: React.FC<{ dateKey: string }> = ({ dateKey }) => {
             )}
           </div>
 
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+          <div className="day-schedule-actions">
             <button
               type="button"
-              className="primary-button gold"
+              className="primary-button full gold project-task-submit-button meeting-schedule-submit"
               onClick={() =>
                 setActiveModal({ type: 'scheduleMeeting', defaultDate: dateKey })
               }
             >
               + Schedule Meeting
+              <span aria-hidden="true">→</span>
             </button>
             <button
               type="button"
-              className="outline-button"
-              style={{ width: 'auto', color: 'var(--ink)', borderColor: 'var(--line)' }}
+              className="day-schedule-reminder-button"
               onClick={() => setActiveModal({ type: 'createReminder', defaultDate: dateKey })}
             >
               + Add Reminder

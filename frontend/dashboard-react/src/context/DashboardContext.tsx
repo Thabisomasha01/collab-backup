@@ -812,13 +812,11 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   // Synchronize dark-mode classes and CSS variables globally
   useEffect(() => {
-    if (isDarkThemeActive) {
-      document.documentElement.classList.add('dark-mode');
-      document.body.classList.add('dark-mode');
-    } else {
-      document.documentElement.classList.remove('dark-mode');
-      document.body.classList.remove('dark-mode');
-    }
+    const mode = isDarkThemeActive ? 'dark' : 'light';
+    document.documentElement.classList.toggle('dark-mode', isDarkThemeActive);
+    document.body.classList.toggle('dark-mode', isDarkThemeActive);
+    document.documentElement.dataset.theme = mode;
+    document.body.dataset.theme = mode;
   }, [isDarkThemeActive]);
 
   useEffect(() => {
@@ -832,6 +830,8 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const chosen = colors[currentAccent] || colors.gold;
     document.documentElement.style.setProperty('--gold', chosen.gold);
     document.documentElement.style.setProperty('--gold-hover', chosen.hover);
+    document.documentElement.style.setProperty('--accent', chosen.gold);
+    document.documentElement.style.setProperty('--accent-hover', chosen.hover);
   }, [currentAccent]);
 
   const showDashboardToast = useCallback(
@@ -1959,6 +1959,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         await Promise.allSettled([
           loadAllProjectTasks(loadedProjects),
           loadProjectMeetings(loadedProjects),
+          loadProjectCalendarData(loadedProjects),
           loadProjectResources(loadedProjects),
           loadProjectMembers(loadedProjects),
           loadNotificationsFromAPI()
@@ -1991,6 +1992,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
               await Promise.allSettled([
                 loadAllProjectTasks(latest),
                 loadProjectMeetings(latest),
+                loadProjectCalendarData(latest),
                 loadProjectMembers(latest)
               ]);
             } catch {
@@ -2015,6 +2017,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     loadAllProjectTasks,
     loadNotificationsFromAPI,
     loadProjectMeetings,
+    loadProjectCalendarData,
     loadProjectMembers,
     loadProjectResources,
     loadProjectsFromAPI,
