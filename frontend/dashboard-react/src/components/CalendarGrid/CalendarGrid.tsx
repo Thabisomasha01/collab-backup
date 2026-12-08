@@ -688,6 +688,9 @@ export const ActualCalendarGrid: React.FC = () => {
       title: 'Cancel this meeting?',
       message: `"${meeting.title}" will be removed from the project schedule.`,
       confirmLabel: 'Cancel meeting',
+      modalClassName: 'meeting-cancel-confirmation',
+      hideCancel: true,
+      hideHeaderIcon: true,
       destructive: true
     });
     if (!confirmed) return;
@@ -706,7 +709,14 @@ export const ActualCalendarGrid: React.FC = () => {
     }
   };
 
-  const totalVisibleEvents = timelineEvents.length;
+  const selectedDateEventCount = timelineEvents.filter(
+    (event) => event.dateKey === selectedCalDate
+  ).length;
+  const selectedDateLabel = new Intl.DateTimeFormat('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric'
+  }).format(parseLocalDate(selectedCalDate));
 
   const filterLabel =
     calFilter === 'meetings'
@@ -834,9 +844,7 @@ export const ActualCalendarGrid: React.FC = () => {
                 setNewEventMenuOpen(false);
               }}
             >
-              <span>
-                {MONTH_NAMES[calMonth]} {calYear}
-              </span>
+              <span>{selectedDateLabel}</span>
               <ChevronDown size={16} />
             </button>
 
@@ -938,8 +946,8 @@ export const ActualCalendarGrid: React.FC = () => {
               </span>
               <span aria-hidden="true">•</span>
               <span>
-                <CalendarIcon size={13} className={cx('cal-inline-icon')} /> {totalVisibleEvents}{' '}
-                {totalVisibleEvents === 1 ? 'Event' : 'Events'}
+                <CalendarIcon size={13} className={cx('cal-inline-icon')} /> {selectedDateEventCount}{' '}
+                {selectedDateEventCount === 1 ? 'Event' : 'Events'}
               </span>
             </span>
           </div>

@@ -4640,10 +4640,140 @@ body.dark-mode .project-task-editor-modal:has(.meeting-attendees-dropdown) .meet
     width: 100%;
 }
 
-.project-task-editor-modal:has(.meeting-date-picker-card) .reminder-time-priority-row {
+.create-reminder-modal .reminder-time-priority-row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
+    grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+    align-items: start;
+    gap: 16px;
+}
+
+.create-reminder-modal .reminder-time-field,
+.create-reminder-modal .reminder-priority-fieldset {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.create-reminder-modal .reminder-time-field > span,
+.create-reminder-modal .reminder-priority-fieldset > legend {
+    padding: 0;
+    color: #344054;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.create-reminder-modal .reminder-time-field input {
+    width: 100%;
+    min-height: 44px;
+    box-sizing: border-box;
+    padding: 0 12px;
+    border: 1px solid #D0D5DD;
+    border-radius: 10px;
+    background: #FFFFFF;
+    color: #101828;
+    font: 600 14px/1 'DM Sans', sans-serif;
+}
+
+.create-reminder-modal .reminder-time-field input:focus-visible {
+    border-color: #667085;
+    outline: 3px solid rgba(102, 112, 133, .18);
+}
+
+.create-reminder-modal .reminder-priority-options {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid #E4E7EC;
+    border-radius: 10px;
+    background: #F8FAFC;
+}
+
+.create-reminder-modal .reminder-priority-option {
+    position: relative;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.create-reminder-modal .reminder-priority-option input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.create-reminder-modal .reminder-priority-option > span {
+    display: flex;
+    min-height: 34px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 5px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: #667085;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.create-reminder-modal .reminder-priority-option input:checked + span {
+    background: #FFFFFF;
+    box-shadow: 0 1px 3px rgba(16, 24, 40, .12);
+}
+
+.create-reminder-modal .reminder-priority-option[data-priority='normal'] input:checked + span {
+    color: #176B52;
+}
+
+.create-reminder-modal .reminder-priority-option[data-priority='high'] input:checked + span {
+    color: #8A5A00;
+}
+
+.create-reminder-modal .reminder-priority-option[data-priority='urgent'] input:checked + span {
+    color: #B42318;
+}
+
+.create-reminder-modal .reminder-priority-option input:focus-visible + span {
+    outline: 2px solid #667085;
+    outline-offset: 2px;
+}
+
+body.dark-mode .create-reminder-modal .reminder-time-field > span,
+body.dark-mode .create-reminder-modal .reminder-priority-fieldset > legend {
+    color: #D4D4D8;
+}
+
+body.dark-mode .create-reminder-modal .reminder-time-field input {
+    border-color: #484854;
+    background: #202028;
+    color: #F4F4F5;
+}
+
+body.dark-mode .create-reminder-modal .reminder-priority-options {
+    border-color: #383844;
+    background: #202028;
+}
+
+body.dark-mode .create-reminder-modal .reminder-priority-option > span {
+    color: #A1A1AA;
+}
+
+body.dark-mode .create-reminder-modal .reminder-priority-option input:checked + span {
+    background: #30303A;
+    box-shadow: none;
+}
+
+@media (max-width: 480px) {
+    .create-reminder-modal .reminder-time-priority-row {
+        grid-template-columns: 1fr;
+    }
 }
 
 .project-task-editor-modal:has(.meeting-date-picker-card) .project-time-span-calendar-day {
@@ -5474,8 +5604,8 @@ body.dark-mode .upcoming-meetings-table td {
 
 .notification-confirmation-modal.is-compact .notification-confirmation-actions {
 
-    width: 190px;
-    gap: 8px;
+    width: 230px;
+    gap: 10px;
     margin-top: 0;
 
 }
@@ -5484,6 +5614,13 @@ body.dark-mode .upcoming-meetings-table td {
 .notification-confirmation-modal.is-compact .notification-confirmation-actions-revoke {
 
     width: 110px;
+
+}
+
+.notification-confirmation-modal.is-compact.meeting-cancel-confirmation .notification-confirmation-actions-revoke {
+
+    width: 150px;
+    max-width: 150px;
 
 }
 

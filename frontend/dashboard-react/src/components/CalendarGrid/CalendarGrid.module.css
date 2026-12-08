@@ -1278,20 +1278,28 @@
 }
 
 .cal-google-calendar-control {
+    position: relative;
     display: flex;
     min-width: 0;
     max-width: 100%;
     flex: 0 0 auto;
     flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
+    align-items: flex-start;
+    margin-bottom: 20px;
+}
+
+.cal-google-calendar-control > .cal-modern-sync-btn {
+    align-self: flex-start;
 }
 
 .cal-google-connection-state {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
     display: flex;
-    width: 100%;
+    width: max-content;
     min-width: 0;
-    max-width: 100%;
+    max-width: min(320px, 80vw);
     box-sizing: border-box;
     align-items: center;
     justify-content: space-between;
@@ -1304,7 +1312,7 @@
     color: #B42318;
 }
 
-.cal-google-connection-state > span {
+.cal-google-connection-state > span:first-child {
     flex: 1 1 auto;
     min-width: 0;
     max-width: none;
@@ -1314,9 +1322,13 @@
 }
 
 .cal-google-connection-divider {
-    flex: 0 0 1px;
-    height: 14px;
-    background: #D0D5DD;
+    flex: 0 0 auto;
+    color: #98A2B3;
+    font: 600 12px/1 'DM Sans', sans-serif;
+}
+
+.cal-google-connection-divider::before {
+    content: '|';
 }
 
 .cal-google-disconnect-btn {
@@ -1346,10 +1358,6 @@
 
 :global(body.dark-mode) .cal-google-connection-state.is-disconnected {
     color: #FDA29B;
-}
-
-:global(body.dark-mode) .cal-google-connection-divider {
-    background: #4B4B55;
 }
 
 :global(body.dark-mode) .cal-google-disconnect-btn {

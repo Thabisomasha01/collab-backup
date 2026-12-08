@@ -77,6 +77,9 @@ export const Meetings: React.FC = () => {
       title: 'Cancel this meeting?',
       message: `"${meeting.title}" will be removed from the project schedule.`,
       confirmLabel: 'Cancel meeting',
+      modalClassName: 'meeting-cancel-confirmation',
+      hideCancel: true,
+      hideHeaderIcon: true,
       destructive: true
     });
     if (!confirmed) return;

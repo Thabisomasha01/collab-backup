@@ -2778,7 +2778,7 @@ const CreateReminderModal: React.FC<{ initialProjectId?: string; defaultDate?: s
         if (e.target === e.currentTarget) closeModal();
       }}
     >
-      <form className="modal project-task-parent-form project-task-editor-modal meeting-schedule-modal" onSubmit={handleSubmit}>
+      <form className="modal project-task-parent-form project-task-editor-modal meeting-schedule-modal create-reminder-modal" onSubmit={handleSubmit}>
         <div className="project-task-editor-header">
           <div>
             <span className="messages-create-eyebrow">NEW REMINDER</span>
@@ -2832,8 +2832,8 @@ const CreateReminderModal: React.FC<{ initialProjectId?: string; defaultDate?: s
           </div>
 
           <div className="form-row reminder-time-priority-row">
-            <label>
-              Time
+            <label className="reminder-time-field">
+              <span>Time</span>
               <input
                 type="time"
                 required
@@ -2843,14 +2843,27 @@ const CreateReminderModal: React.FC<{ initialProjectId?: string; defaultDate?: s
               />
             </label>
 
-            <label>
-              Priority
-              <select value={priority} onChange={(e) => setPriority(e.target.value)}>
-                <option value="Normal">Normal</option>
-                <option value="High">High</option>
-                <option value="Urgent">Urgent</option>
-              </select>
-            </label>
+            <fieldset className="reminder-priority-fieldset">
+              <legend>Priority</legend>
+              <div className="reminder-priority-options">
+                {['Normal', 'High', 'Urgent'].map((option) => (
+                  <label
+                    key={option}
+                    className="reminder-priority-option"
+                    data-priority={option.toLowerCase()}
+                  >
+                    <input
+                      type="radio"
+                      name="reminder-priority"
+                      value={option}
+                      checked={priority === option}
+                      onChange={() => setPriority(option)}
+                    />
+                    <span>{option}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           </div>
 
           <button
