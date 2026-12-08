@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import type { MeetingRecord, ProjectMember, ReminderRecord, TaskItem } from '../../types/dashboard';
+import { api } from '../../services/api';
 import { createCx } from '../../utils/cx';
 import {
   getDateDayOffset,
@@ -255,13 +256,6 @@ function formatIcsTimestamp(dateKey: string, minutes: number): string {
   return `${compactDate}T${hh}${mm}00`;
 }
 
-function formatGoogleCalendarTimestamp(dateKey: string, minutes: number): string {
-  const compactDate = dateKey.replace(/-/g, '');
-  const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
-  const mm = String(minutes % 60).padStart(2, '0');
-  return `${compactDate}T${hh}${mm}00`;
-}
-
 function escapeIcsText(value: string): string {
   return String(value || '')
     .replace(/\\/g, '\\\\')
@@ -300,6 +294,10 @@ export const ActualCalendarGrid: React.FC = () => {
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [popoverDayIndex, setPopoverDayIndex] = useState<number>(0);
   const [cancellingEventId, setCancellingEventId] = useState<string | null>(null);
+  const [googleCalendarConnected, setGoogleCalendarConnected] = useState<boolean | null>(null);
+  const [googleCalendarEmail, setGoogleCalendarEmail] = useState('');
+  const [googleCalendarBusy, setGoogleCalendarBusy] = useState(false);
+  const [googleCalendarBusyAction, setGoogleCalendarBusyAction] = useState<'connect' | 'sync' | null>(null);
 
   const cardRef = useRef<HTMLElement>(null);
   const timelineScrollRef = useRef<HTMLDivElement>(null);
@@ -308,6 +306,33 @@ export const ActualCalendarGrid: React.FC = () => {
     const interval = window.setInterval(() => setNowTick(new Date()), 60_000);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const callbackResult = new URLSearchParams(window.location.search).get('googleCalendar');
+    if (callbackResult) {
+      if (callbackResult === 'connected') {
+        showDashboardToast('Google Calendar connected.', 'success');
+      } else {
+        showDashboardToast('Google Calendar connection was not completed. Try again.', 'error');
+      }
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('googleCalendar');
+      window.history.replaceState({}, '', cleanUrl.toString());
+    }
+
+    api.get('/google/status')
+      .then((response) => {
+        if (!active) return;
+        const status = response?.data || {};
+        setGoogleCalendarConnected(Boolean(status.connected));
+        setGoogleCalendarEmail(String(status.email || ''));
+      })
+      .catch(() => {
+        if (active) setGoogleCalendarConnected(false);
+      });
+    return () => { active = false; };
+  }, [currentUser?.uid, showDashboardToast]);
 
   useEffect(() => {
     const handlePointerDown = (event: MouseEvent) => {
@@ -601,48 +626,49 @@ export const ActualCalendarGrid: React.FC = () => {
   };
 
   const handleAddToAppleCalendar = () => downloadTeamCalendarIcs('apple');
-  const handleSyncGoogleCalendar = () => {
-    if (!meetings.length && !reminders.length) {
-      showDashboardToast('No meetings or reminders to add to Google Calendar yet.', 'info');
-      return;
+  const handleSyncGoogleCalendar = async () => {
+    if (googleCalendarBusy) return;
+    setGoogleCalendarBusy(true);
+    try {
+      if (!googleCalendarConnected) {
+        setGoogleCalendarBusyAction('connect');
+        const response = await api.get('/google/connect');
+        const authorizationUrl = response?.data?.authorizationUrl;
+        if (!authorizationUrl) throw new Error('Google authorization URL was not returned.');
+        window.location.assign(authorizationUrl);
+        return;
+      }
+
+      setGoogleCalendarBusyAction('sync');
+      const response = await api.post('/google/sync', {});
+      const stats = response?.data?.stats || {};
+      const summary = `Google Calendar synced: ${stats.created || 0} added, ${stats.updated || 0} updated, ${stats.deleted || 0} removed.`;
+      if (stats.failed) {
+        showDashboardToast(`${summary} ${stats.failed} item(s) failed.`, 'warning');
+      } else {
+        showDashboardToast(summary, 'success');
+      }
+    } catch (error: any) {
+      showDashboardToast(error?.message || 'Google Calendar sync failed.', 'error');
+    } finally {
+      setGoogleCalendarBusy(false);
+      setGoogleCalendarBusyAction(null);
     }
+  };
 
-    const events = [
-      ...meetings.map((meeting) => {
-        const startMins = parseTimeToMinutes(meeting.startTime || meeting.time, 9 * 60);
-        const endMins = Math.max(startMins + 30, parseTimeToMinutes(meeting.endTime, startMins + 60));
-        return {
-          title: meeting.title,
-          details: meeting.projectName ? `Meeting with ${meeting.projectName}` : 'Team meeting',
-          location: getSafeMeetingUrl(meeting.location) || meeting.location || '',
-          start: formatGoogleCalendarTimestamp(meeting.date, startMins),
-          end: formatGoogleCalendarTimestamp(meeting.date, endMins)
-        };
-      }),
-      ...reminders.map((reminder) => {
-        const startMins = parseTimeToMinutes(reminder.timeValue || reminder.time, 10 * 60);
-        return {
-          title: reminder.title,
-          details: reminder.projectName ? `Reminder · ${reminder.projectName}` : 'Reminder',
-          location: '',
-          start: formatGoogleCalendarTimestamp(reminder.date, startMins),
-          end: formatGoogleCalendarTimestamp(reminder.date, startMins + 30)
-        };
-      })
-    ];
-
-    events.forEach((event) => {
-      const params = new URLSearchParams({
-        action: 'TEMPLATE',
-        text: event.title,
-        dates: `${event.start}/${event.end}`,
-        details: event.details,
-        ...(event.location ? { location: event.location } : {})
-      });
-      window.open(`https://calendar.google.com/calendar/render?${params.toString()}`, '_blank', 'noopener,noreferrer');
-    });
-
-    showDashboardToast(`Opened ${events.length} meeting/reminder event${events.length === 1 ? '' : 's'} in Google Calendar.`, 'success');
+  const handleDisconnectGoogleCalendar = async () => {
+    if (googleCalendarBusy) return;
+    setGoogleCalendarBusy(true);
+    try {
+      await api.delete('/google/disconnect');
+      setGoogleCalendarConnected(false);
+      setGoogleCalendarEmail('');
+      showDashboardToast('Google Calendar disconnected.', 'success');
+    } catch (error: any) {
+      showDashboardToast(error?.message || 'Google Calendar could not be disconnected.', 'error');
+    } finally {
+      setGoogleCalendarBusy(false);
+    }
   };
 
   const handleShareMeetingLink = async (eventItem: CalendarTimelineEvent) => {
@@ -703,10 +729,6 @@ export const ActualCalendarGrid: React.FC = () => {
   const visibleHeaderMembers = accessibleMembers.slice(0, 3);
   const extraHeaderMembers = Math.max(0, accessibleMembers.length - visibleHeaderMembers.length);
 
-  const currentUserAvatar = getAvatarSource(currentUser);
-  const currentUserInitials =
-    currentUser?.initials || getUserInitials(currentUser?.name || currentUser?.email);
-
   return (
     <section
       ref={cardRef}
@@ -723,6 +745,7 @@ export const ActualCalendarGrid: React.FC = () => {
         </div>
 
         <div className={cx('cal-modern-page-right')}>
+          <div className={cx('cal-modern-calendar-actions')}>
           <button
             type="button"
             className={cx('cal-modern-sync-btn')}
@@ -731,58 +754,66 @@ export const ActualCalendarGrid: React.FC = () => {
             <CalendarIcon size={18} aria-hidden="true" />
             <span>Add to Apple Calendar</span>
           </button>
-          <button
-            type="button"
-            className={cx('cal-modern-sync-btn')}
-            onClick={handleSyncGoogleCalendar}
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-              className={cx('cal-gcal-svg')}
+          <div className={cx('cal-google-calendar-control')}>
+            <button
+              type="button"
+              className={cx('cal-modern-sync-btn')}
+              onClick={handleSyncGoogleCalendar}
+              disabled={googleCalendarBusy || googleCalendarConnected === null}
             >
-              <rect x="3" y="3" width="18" height="18" rx="3" fill="#FFFFFF" stroke="#E2E8F0" />
-              <path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v2H3V6Z" fill="#4285F4" />
-              <path d="M18 3a3 3 0 0 1 3 3v2h-3V3Z" fill="#1967D2" />
-              <path d="M16 18h5v-2.5L16 21v-3Z" fill="#EA4335" />
-              <path d="M18 8h3v8h-3V8Z" fill="#FBBC04" />
-              <path d="M6 18h10v3H6a3 3 0 0 1-3-3h3Z" fill="#34A853" />
-              <text
-                x="12"
-                y="15.8"
-                textAnchor="middle"
-                fontSize="8.5"
-                fontWeight="700"
-                fill="#1E293B"
-                fontFamily="DM Sans, sans-serif"
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+                className={cx('cal-gcal-svg')}
               >
-                31
-              </text>
-            </svg>
-            <span>Sync Google Calendar</span>
-          </button>
-
-          <div className={cx('cal-modern-user-chip')}>
-            {currentUserAvatar ? (
-              <img
-                src={currentUserAvatar}
-                alt={currentUser?.name || 'User'}
-                className={cx('cal-modern-user-avatar')}
-              />
-            ) : (
-              <span className={cx('cal-modern-user-avatar-fallback')}>{currentUserInitials}</span>
-            )}
-            <div className={cx('cal-modern-user-meta')}>
-              <span className={cx('cal-modern-user-name')}>
-                {currentUser?.name || 'Team Member'}
+                <rect x="3" y="3" width="18" height="18" rx="3" fill="#FFFFFF" stroke="#E2E8F0" />
+                <path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v2H3V6Z" fill="#4285F4" />
+                <path d="M18 3a3 3 0 0 1 3 3v2h-3V3Z" fill="#1967D2" />
+                <path d="M16 18h5v-2.5L16 21v-3Z" fill="#EA4335" />
+                <path d="M18 8h3v8h-3V8Z" fill="#FBBC04" />
+                <path d="M6 18h10v3H6a3 3 0 0 1-3-3h3Z" fill="#34A853" />
+                <text
+                  x="12"
+                  y="15.8"
+                  textAnchor="middle"
+                  fontSize="8.5"
+                  fontWeight="700"
+                  fill="#1E293B"
+                  fontFamily="DM Sans, sans-serif"
+                >
+                  31
+                </text>
+              </svg>
+              <span>
+                {googleCalendarBusy
+                  ? googleCalendarBusyAction === 'connect' ? 'Connecting…' : 'Syncing…'
+                  : googleCalendarConnected ? 'Sync Google Calendar' : 'Connect Google Calendar'}
               </span>
-              {currentUser?.email && (
-                <span className={cx('cal-modern-user-email')}>{currentUser.email}</span>
+            </button>
+            <div className={cx('cal-google-connection-state', { 'is-disconnected': googleCalendarConnected === false })}>
+              <span title={googleCalendarEmail || undefined}>
+                {googleCalendarConnected
+                  ? `Connected${googleCalendarEmail ? ` · ${googleCalendarEmail}` : ''}`
+                  : googleCalendarConnected === null ? 'Checking Google status…' : 'Google not connected'}
+              </span>
+              {googleCalendarConnected && (
+                <>
+                  <span className={cx('cal-google-connection-divider')} aria-hidden="true" />
+                  <button
+                    type="button"
+                    className={cx('cal-google-disconnect-btn')}
+                    onClick={handleDisconnectGoogleCalendar}
+                    disabled={googleCalendarBusy}
+                  >
+                    Disconnect
+                  </button>
+                </>
               )}
             </div>
+          </div>
           </div>
         </div>
       </div>
