@@ -4,6 +4,7 @@ const { getFirebaseAdmin } = require('../config/firebaseAdmin');
 const MAX_PROFILE_IMAGE_LENGTH = 350_000;
 const profileImagePattern = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const profileTones = new Set(['coral', 'teal', 'orange', 'purple', 'blue', 'green']);
+const profileTimezones = new Set(['UTC-8', 'UTC-5', 'UTC+0', 'UTC+1', 'UTC+2', 'UTC+5:30']);
 
 const getProfile = async (req, res) => {
     try {
@@ -22,6 +23,7 @@ const getProfile = async (req, res) => {
                     avatar_tone AS tone,
                     status,
                     timezone,
+                    bio,
                     updated_at AS "updatedAt"
                 FROM user_profiles
                 WHERE firebase_uid = $1
@@ -56,26 +58,34 @@ const saveProfile = async (req, res) => {
     const tone = typeof req.body?.tone === 'string' ? req.body.tone : '';
     const status = typeof req.body?.status === 'string' ? req.body.status.trim() : '';
     const timezone = typeof req.body?.timezone === 'string' ? req.body.timezone : '';
+    const bio = typeof req.body?.bio === 'string' ? req.body.bio.trim() : '';
     const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-    let timezoneValid = false;
-    try {
-        new Intl.DateTimeFormat('en-US', { timeZone: timezone });
-        timezoneValid = true;
-    } catch {
-        timezoneValid = false;
+    let timezoneValid = !timezone;
+    if (timezone) {
+        if (profileTimezones.has(timezone)) {
+            timezoneValid = true;
+        } else {
+            try {
+                new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+                timezoneValid = true;
+            } catch {
+                timezoneValid = false;
+            }
+        }
     }
 
     if (
         !name || name.length > 120 ||
         !emailValid || email.length > 320 ||
-        !/^\+\d{1,4}$/.test(phoneCountryCode) ||
-        !phoneNumber || phoneNumber.length > 32 || !/^[\d\s().+-]+$/.test(phoneNumber) ||
-        !workspace || workspace.length > 160 ||
-        !role || role.length > 120 ||
-        !collaborationType || collaborationType.length > 100 ||
+        (phoneCountryCode && !/^\+\d{1,4}$/.test(phoneCountryCode)) ||
+        (phoneNumber && (phoneNumber.length > 32 || !/^[-\d\s().+]+$/.test(phoneNumber))) ||
+        workspace.length > 160 ||
+        role.length > 120 ||
+        collaborationType.length > 100 ||
         (collaborationType === 'Other' && !collaborationDetails) ||
         collaborationDetails.length > 500 ||
-        !industry || industry.length > 120 ||
+        industry.length > 120 ||
+        bio.length > 2000 ||
         !profileTones.has(tone) ||
         status.length > 120 ||
         !timezoneValid
@@ -105,9 +115,10 @@ const saveProfile = async (req, res) => {
                     avatar_tone,
                     status,
                     timezone,
+                    bio,
                     updated_at
                 )
-                VALUES ($1, '', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
+                VALUES ($1, '', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
                 ON CONFLICT (firebase_uid)
                 DO UPDATE SET
                     full_name = EXCLUDED.full_name,
@@ -122,6 +133,7 @@ const saveProfile = async (req, res) => {
                     avatar_tone = EXCLUDED.avatar_tone,
                     status = EXCLUDED.status,
                     timezone = EXCLUDED.timezone,
+                    bio = EXCLUDED.bio,
                     updated_at = NOW()
                 RETURNING
                     full_name AS "name",
@@ -136,6 +148,7 @@ const saveProfile = async (req, res) => {
                     avatar_tone AS tone,
                     status,
                     timezone,
+                    bio,
                     updated_at AS "updatedAt"
             `,
             [
@@ -151,7 +164,8 @@ const saveProfile = async (req, res) => {
                 industry,
                 tone,
                 status,
-                timezone
+                timezone,
+                bio
             ]
         );
         return res.status(200).json({
@@ -213,7 +227,11 @@ const saveProfileImage = async (req, res) => {
     try {
         if (!profileImage) {
             await query(
-                'DELETE FROM user_profiles WHERE firebase_uid = $1',
+                `
+                    UPDATE user_profiles
+                    SET profile_image = '', updated_at = NOW()
+                    WHERE firebase_uid = $1
+                `,
                 [req.firebaseUid]
             );
         } else {

@@ -520,7 +520,6 @@ export const Settings: React.FC = () => {
           <div className={cx('settings-banner-eyebrow')}>
             <span className={cx('settings-gear-icon')}>⚙️</span>
             <span>WORKSPACE SETTINGS</span>
-            <span className={cx('settings-badge-tag')}>Personal &amp; Team</span>
           </div>
           <h2>Account, Security &amp; Appearance</h2>
           <p>
@@ -678,31 +677,6 @@ export const Settings: React.FC = () => {
                 ))}
               </div>
             </div>
-
-            <div className={cx('settings-toggles-list')} style={{ marginTop: 18 }}>
-              <div className={cx('settings-toggle-item')}>
-                <div className={cx('toggle-text')}>
-                  <strong>High-Contrast Mode</strong>
-                  <p>Increase border contrast and text legibility across panels.</p>
-                </div>
-                <label className="switch">
-                  <input
-                    id="toggle-high-contrast"
-                    type="checkbox"
-                    checked={Boolean(collabSettings.highContrast)}
-                    onChange={(e) => {
-                      updateCollabSetting('highContrast', e.target.checked);
-                      addAuditLog(
-                        'High contrast toggled',
-                        `High contrast mode ${e.target.checked ? 'enabled' : 'disabled'}.`,
-                        'palette'
-                      );
-                    }}
-                  />
-                  <span className="slider round" />
-                </label>
-              </div>
-            </div>
           </div>
 
           {/* Profile Card */}
@@ -737,15 +711,7 @@ export const Settings: React.FC = () => {
             </div>
 
             <form id="profile-settings-form" onSubmit={handleProfileSubmit}>
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  gap: 10,
-                  marginBottom: 18
-                }}
-              >
+              <div className={cx('profile-photo-actions')}>
                 <input
                   ref={fileInputRef}
                   id="profile-image-input"

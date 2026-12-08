@@ -3621,25 +3621,6 @@ body.dark-mode .role-pill-btn.active {
 
 }
 
-body.high-contrast {
-
-    --ink: #FFFFFF;
-    --muted: #D4D4D8;
-
-}
-
-body.high-contrast.dark-mode, html.high-contrast.dark-mode {
-
-    background: #000000;
-
-}
-
-body.high-contrast.dark-mode .admin-card, body.high-contrast.dark-mode .modal {
-
-    background: #0D0D11;
-    border-color: #383848;
-
-}
 
 body.dark-mode #profile-settings-form>div[style*="background: #FAFAFB"] {
 

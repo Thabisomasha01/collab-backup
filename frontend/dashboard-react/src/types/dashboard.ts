@@ -612,7 +612,6 @@ export interface AuditEntry {
 export interface ToolSettings {
   theme: ThemeMode;
   accent: AccentTheme;
-  highContrast: boolean;
   stickyNotesVisible: boolean;
   compactMode: boolean;
   desktopNotifications: boolean;

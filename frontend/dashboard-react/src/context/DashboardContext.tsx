@@ -48,7 +48,6 @@ export interface CollabToolSettings {
   huddleLinks: boolean;
   sprintRollover: boolean;
   multiAssignee: boolean;
-  highContrast: boolean;
   adminAuthority: boolean;
   sessionTimeout: boolean;
   twoFactor: boolean;
@@ -70,7 +69,6 @@ export const defaultCollabSettings: CollabToolSettings = {
   huddleLinks: true,
   sprintRollover: true,
   multiAssignee: true,
-  highContrast: false,
   adminAuthority: true,
   sessionTimeout: true,
   twoFactor: true
@@ -812,7 +810,7 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return () => mq.removeEventListener('change', handler);
   }, []);
 
-  // Synchronize dark-mode & high-contrast classes and CSS variables globally
+  // Synchronize dark-mode classes and CSS variables globally
   useEffect(() => {
     if (isDarkThemeActive) {
       document.documentElement.classList.add('dark-mode');
@@ -822,10 +820,6 @@ export const DashboardProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       document.body.classList.remove('dark-mode');
     }
   }, [isDarkThemeActive]);
-
-  useEffect(() => {
-    document.body.classList.toggle('high-contrast', Boolean(collabSettings.highContrast));
-  }, [collabSettings.highContrast]);
 
   useEffect(() => {
     const colors: Record<AccentTheme, { gold: string; hover: string }> = {

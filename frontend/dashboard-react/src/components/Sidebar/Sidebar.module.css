@@ -617,12 +617,6 @@
 }
 }
 
-:global(body.high-contrast.dark-mode) .sidebar {
-
-    background: #0D0D11;
-    border-color: #383848;
-
-}
 
 .profile-save-toast {
 

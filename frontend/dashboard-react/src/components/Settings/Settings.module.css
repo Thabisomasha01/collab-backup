@@ -187,8 +187,8 @@
 
     background: #FFFFFF;
     border: 1px solid var(--line);
-    border-radius: 14px;
-    padding: 24px;
+    border-radius: 12px;
+    padding: 20px;
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.02);
 
 }
@@ -221,11 +221,11 @@
 
 .profile-preview-avatar {
 
-    width: 54px;
-    height: 54px;
-    flex: 0 0 54px;
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
     border-radius: 50%;
-    font-size: 19px;
+    font-size: 17px;
     font-weight: 700;
 
 }
@@ -824,13 +824,6 @@
 
 }
 
-:global(body.high-contrast.dark-mode) .settings-card {
-
-    background: #0D0D11;
-    border-color: #383848;
-
-}
-
 .settings-nav-link {
 
     cursor: pointer;
@@ -860,6 +853,214 @@
     font-size: 11px;
 
 }
+
+.profile-photo-actions {
+
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 0 0 18px;
+
+}
+
+.profile-photo-actions :global(.outline-button),
+.profile-photo-actions :global(.ghost-button) {
+
+    width: auto;
+    min-height: 36px;
+    padding: 8px 12px;
+    border-radius: 7px;
+    font-size: 12px;
+
+}
+
+.profile-photo-actions :global(.outline-button) {
+
+    border: 1px solid #D4D4D8;
+    background: #FFFFFF;
+    color: #27272A;
+    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
+
+}
+
+.profile-photo-actions :global(.outline-button):hover:not(:disabled) {
+
+    border-color: #F5B800;
+    background: #FFFBEB;
+    color: #713F00;
+
+}
+
+.profile-photo-actions :global(.outline-button):disabled,
+.profile-photo-actions :global(.ghost-button):disabled {
+
+    opacity: 0.55;
+    cursor: wait;
+    box-shadow: none;
+
+}
+
+.profile-photo-actions :global(.ghost-button) {
+
+    border: 1px solid transparent;
+    background: transparent;
+    color: #B42318;
+
+}
+
+.profile-photo-actions :global(.ghost-button):hover {
+
+    background: #FFF1F0;
+
+}
+
+:global(#profile-settings-form) :global(.form-grid-2col) {
+
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 14px;
+
+}
+
+:global(#profile-settings-form) :global(.form-group) {
+
+    min-width: 0;
+
+}
+
+:global(#profile-settings-form) :global(.form-group) label {
+
+    display: block;
+    margin-bottom: 6px;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 700;
+
+}
+
+:global(#profile-settings-form) input,
+:global(#profile-settings-form) select,
+:global(#profile-settings-form) textarea {
+
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel, #FFFFFF);
+    color: var(--ink);
+    font: inherit;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+
+}
+
+:global(#profile-settings-form) input,
+:global(#profile-settings-form) select {
+
+    height: 40px;
+    padding: 0 11px;
+    font-size: 13px;
+
+}
+
+:global(#profile-settings-form) textarea {
+
+    min-height: 72px;
+    font-size: 13px;
+    resize: vertical;
+    padding: 10px 12px;
+
+}
+
+:global(#profile-settings-form) input::placeholder,
+:global(#profile-settings-form) textarea::placeholder {
+
+    color: var(--muted);
+
+}
+
+:global(#profile-settings-form) input:focus,
+:global(#profile-settings-form) select:focus,
+:global(#profile-settings-form) textarea:focus {
+
+    outline: none;
+    border-color: #F5B800;
+    box-shadow: 0 0 0 3px rgba(245, 184, 0, 0.14);
+
+}
+
+:global(#profile-settings-form) :global(.form-actions) {
+
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+
+}
+
+:global(#profile-settings-form) :global(.form-actions) :global(.primary-button) {
+
+    min-width: 160px;
+    min-height: 40px;
+    border-radius: 8px;
+    font-size: 12px;
+
+}
+
+:global(body.dark-mode) :global(#profile-settings-form) input,
+:global(body.dark-mode) :global(#profile-settings-form) select,
+:global(body.dark-mode) :global(#profile-settings-form) textarea {
+
+    background: #1A1A20;
+    border-color: #30303A;
+
+}
+
+@media (max-width: 640px) {
+
+.profile-card-header {
+
+        flex-direction: column;
+
+}
+
+.profile-preview {
+
+        width: 100%;
+        margin-left: 0;
+        align-self: stretch;
+
+}
+
+.profile-preview-info {
+
+        text-align: left;
+
+}
+
+:global(#profile-settings-form) :global(.form-grid-2col) {
+
+        grid-template-columns: 1fr;
+        gap: 14px;
+
+}
+
+:global(#profile-settings-form) :global(.form-actions) {
+
+        justify-content: stretch;
+
+}
+
+:global(#profile-settings-form) :global(.form-actions) :global(.primary-button) {
+
+        width: 100%;
+
+}
+
+}
 @media (max-width: 640px) {
 
 #settings-container, .settings-tab-panel {
@@ -878,7 +1079,436 @@
         width: 100%;
         min-width: 0;
         padding: 16px;
-    
+
+}
+
+}
+
+/* ===== Shared components scoped to the settings page ===== */
+
+.settings-container :global(.console-tabs) {
+
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 5px;
+    background: #FFFFFF;
+    border: 1px solid var(--line);
+    border-radius: 50px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.02);
+
+}
+
+.settings-container :global(.console-tab) {
+
+    flex: 1 1 auto;
+    padding: 10px 16px;
+    border: 1px solid transparent;
+    border-radius: 50px;
+    background: transparent;
+    color: var(--muted);
+    font: 700 12.5px 'Manrope', sans-serif;
+    cursor: pointer;
+    transition: all .18s ease;
+    white-space: nowrap;
+
+}
+
+.settings-container :global(.console-tab:hover) {
+
+    background: #F4F4F5;
+    color: var(--ink);
+
+}
+
+.settings-container :global(.console-tab.active) {
+
+    background: #1C1C1F;
+    color: #FFFFFF;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+
+}
+
+:global(body.dark-mode) .settings-container :global(.console-tabs) {
+
+    background: #1A1A20;
+    border-color: #272730;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.console-tab:hover) {
+
+    background: #24242E;
+    color: #FFFFFF;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.console-tab.active) {
+
+    background: #F5B800;
+    color: #1C1C1F;
+
+}
+
+.settings-container :global(.switch) {
+
+    position: relative;
+    display: inline-block;
+    width: 44px;
+    height: 24px;
+    flex-shrink: 0;
+
+}
+
+.settings-container :global(.switch) :global(input) {
+
+    opacity: 0;
+    width: 0;
+    height: 0;
+    position: absolute;
+
+}
+
+.settings-container :global(.switch) :global(.slider) {
+
+    position: absolute;
+    inset: 0;
+    background: #E2E8E2;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background .2s ease;
+
+}
+
+.settings-container :global(.switch) :global(.slider::before) {
+
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #FFFFFF;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    transition: transform .2s ease;
+
+}
+
+.settings-container :global(.switch input:checked + .slider) {
+
+    background: #A7F3D0;
+
+}
+
+.settings-container :global(.switch input:checked + .slider::before) {
+
+    transform: translateX(20px);
+
+}
+
+.settings-container :global(.primary-button),
+.settings-container :global(.outline-button),
+.settings-container :global(.ghost-button) {
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border-radius: 8px;
+    padding: 10px 18px;
+    font: 700 13px 'Manrope', sans-serif;
+    cursor: pointer;
+    transition: all .18s ease;
+
+}
+
+.settings-container :global(.primary-button) {
+
+    background: #1C1C1F;
+    color: #FFFFFF;
+    border: 1px solid #1C1C1F;
+
+}
+
+.settings-container :global(.primary-button:hover:not(:disabled)) {
+
+    background: #3F3F46;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+
+}
+
+.settings-container :global(.outline-button) {
+
+    background: #FFFFFF;
+    color: #27272A;
+    border: 1px solid #D4D4D8;
+    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
+
+}
+
+.settings-container :global(.outline-button:hover:not(:disabled)) {
+
+    border-color: #F5B800;
+    background: #FFFBEB;
+    color: #713F00;
+    transform: translateY(-1px);
+
+}
+
+.settings-container :global(.ghost-button) {
+
+    background: transparent;
+    color: #B42318;
+    border: 1px solid transparent;
+
+}
+
+.settings-container :global(.ghost-button:hover:not(:disabled)) {
+
+    background: #FFF1F0;
+
+}
+
+.settings-container :global(.primary-button:disabled),
+.settings-container :global(.outline-button:disabled),
+.settings-container :global(.ghost-button:disabled) {
+
+    opacity: 0.55;
+    cursor: wait;
+    box-shadow: none;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.primary-button) {
+
+    background: #F5B800;
+    border-color: #F5B800;
+    color: #1C1C1F;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.primary-button:hover:not(:disabled)) {
+
+    background: #FFCB2E;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.outline-button) {
+
+    background: #23232C;
+    border-color: #383848;
+    color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.outline-button:hover:not(:disabled)) {
+
+    border-color: #F5B800;
+    background: #2A2A35;
+    color: #FBBF24;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.ghost-button) {
+
+    color: #F87171;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.ghost-button:hover:not(:disabled)) {
+
+    background: rgba(248, 113, 113, 0.12);
+
+}
+
+.settings-container :global(.form-grid-2col) {
+
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 14px;
+
+}
+
+.settings-container :global(.form-group) {
+
+    min-width: 0;
+    margin-bottom: 14px;
+
+}
+
+.settings-container :global(.form-grid-2col) :global(.form-group) {
+
+    margin-bottom: 0;
+
+}
+
+.settings-container :global(.form-group) :global(label) {
+
+    display: block;
+    margin-bottom: 6px;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 700;
+
+}
+
+.settings-container :global(.form-group) :global(input),
+.settings-container :global(.form-group) :global(select),
+.settings-container :global(.form-group) :global(textarea) {
+
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel, #FFFFFF);
+    color: var(--ink);
+    font: inherit;
+    font-size: 13px;
+    transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+
+}
+
+.settings-container :global(.form-group) :global(input),
+.settings-container :global(.form-group) :global(select) {
+
+    height: 40px;
+    padding: 0 11px;
+
+}
+
+.settings-container :global(.form-group) :global(textarea) {
+
+    min-height: 72px;
+    resize: vertical;
+    padding: 10px 12px;
+
+}
+
+.settings-container :global(.form-group) :global(input::placeholder),
+.settings-container :global(.form-group) :global(textarea::placeholder) {
+
+    color: var(--muted);
+
+}
+
+.settings-container :global(.form-group input:focus),
+.settings-container :global(.form-group select:focus),
+.settings-container :global(.form-group textarea:focus) {
+
+    outline: none;
+    border-color: #F5B800;
+    box-shadow: 0 0 0 3px rgba(245, 184, 0, 0.14);
+
+}
+
+.settings-container :global(.form-actions) {
+
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+
+}
+
+.settings-container :global(.form-actions) :global(.primary-button) {
+
+    min-width: 160px;
+    min-height: 40px;
+    border-radius: 8px;
+    font-size: 12px;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.form-group input),
+:global(body.dark-mode) .settings-container :global(.form-group select),
+:global(body.dark-mode) .settings-container :global(.form-group textarea) {
+
+    background: #1A1A20;
+    border-color: #30303A;
+
+}
+
+.settings-container :global(.password-wrapper) {
+
+    position: relative;
+    display: flex;
+    align-items: center;
+
+}
+
+.settings-container :global(.password-wrapper input) {
+
+    padding-right: 44px;
+
+}
+
+.settings-container :global(.pwd-toggle-btn) {
+
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    font-size: 15px;
+    line-height: 1;
+    padding: 4px;
+    border-radius: 6px;
+    color: var(--muted);
+    transition: color .15s ease;
+
+}
+
+.settings-container :global(.avatar) {
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    color: #FFFFFF;
+    font-weight: 700;
+    user-select: none;
+
+}
+
+.settings-container :global(.coral-bg) { background: #F46B45; }
+.settings-container :global(.teal-bg) { background: #2E9D8F; }
+.settings-container :global(.purple-bg) { background: #7C3AED; }
+.settings-container :global(.blue-bg) { background: #2563EB; }
+.settings-container :global(.amber-bg) { background: #D97706; }
+.settings-container :global(.rose-bg) { background: #E11D48; }
+
+@media (max-width: 640px) {
+
+.settings-container :global(.form-grid-2col) {
+
+        grid-template-columns: 1fr;
+        gap: 14px;
+
+}
+
+.settings-container :global(.form-actions) {
+
+        justify-content: stretch;
+
+}
+
+.settings-container :global(.form-actions) :global(.primary-button) {
+
+        width: 100%;
+
+}
+
+.settings-container :global(.console-tab) {
+
+        flex: 1 1 100%;
+
 }
 
 }
