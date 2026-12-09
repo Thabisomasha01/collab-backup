@@ -1396,6 +1396,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const incoming = incomingCallRef.current;
     if (!incoming) return;
     stopRingtone();
+    if (ringTimeoutRef.current) {
+      window.clearTimeout(ringTimeoutRef.current);
+      ringTimeoutRef.current = null;
+    }
+    cleanupWebRtc();
+    setActiveCall(null);
     setIncomingCall(null);
     try {
       await api.post(

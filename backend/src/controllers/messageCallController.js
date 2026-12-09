@@ -909,7 +909,7 @@ const updateCall = async (req, res) => {
         if (action === 'decline') {
             await client.query(
                 `UPDATE message_call_participants
-                 SET status = 'declined', left_at = NOW()
+                 SET status = 'missed', left_at = NOW()
                  WHERE call_id = $1::uuid AND firebase_uid = $2`,
                 [callId, req.firebaseUid]
             );
@@ -923,7 +923,7 @@ const updateCall = async (req, res) => {
             let updatedCall = call;
             if (!remaining.rowCount) {
                 const updated = await client.query(
-                    `UPDATE message_calls SET status = 'declined', ended_at = NOW(), ended_by_uid = $2
+                    `UPDATE message_calls SET status = 'missed', ended_at = NOW(), ended_by_uid = $2
                      WHERE call_id = $1::uuid
                      RETURNING call_id, conversation_id::text AS conversation_id,
                                caller_uid, caller_name, callee_uid, callee_name,
