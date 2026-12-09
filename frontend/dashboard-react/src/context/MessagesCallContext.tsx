@@ -364,8 +364,21 @@ export function normalizeCallRecord(raw: any): NormalizedCallRecord {
     projectId: raw?.project_id || raw?.projectId || null,
     callType,
     status,
-    initiatorUid: String(raw?.initiator_firebase_uid || raw?.initiatorUid || raw?.initiatorId || ''),
-    initiatorName: String(raw?.initiator_name || raw?.initiatorName || 'Teammate'),
+    initiatorUid: String(
+      raw?.caller_uid ||
+      raw?.callerUid ||
+      raw?.initiator_firebase_uid ||
+      raw?.initiatorUid ||
+      raw?.initiatorId ||
+      ''
+    ),
+    initiatorName: String(
+      raw?.caller_name ||
+      raw?.callerName ||
+      raw?.initiator_name ||
+      raw?.initiatorName ||
+      'Teammate'
+    ),
     initiatorAvatar: raw?.initiator_profile_image || raw?.initiatorAvatar || '',
     conversationName: raw?.conversation_name || raw?.conversationName || '',
     conversationType: raw?.conversation_type || raw?.conversationType || '',
@@ -1281,6 +1294,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
       if (activeCallRef.current || startingCall) return;
       setCallError('');
+      setIncomingCall(null);
+      stopRingtone();
       setStartingCall({ callType, conversationName: conv.name || 'Team call' });
 
       try {
@@ -1761,12 +1776,27 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             });
           }
 
-          if (call.status === 'ringing' && call.initiatorUid !== firebaseUser.uid && !activeCallRef.current) {
-            const alreadyInvited = call.participants.some((p) => p.firebaseUid === firebaseUser.uid);
-            if (alreadyInvited || call.participants.length === 0) {
+          if (
+            call.status === 'ringing' &&
+            call.initiatorUid !== firebaseUser.uid &&
+            !activeCallRef.current
+          ) {
+            const receivingParticipant = call.participants.find(
+              (participant) => participant.firebaseUid === firebaseUser.uid
+            );
+            if (
+              receivingParticipant &&
+              ['ringing', 'accepted'].includes(String(receivingParticipant.status || 'ringing'))
+            ) {
+              setIncomingCall(call);
+              startRingtone();
+            } else if (!call.participants.length) {
               setIncomingCall(call);
               startRingtone();
             }
+          } else if (call.initiatorUid === firebaseUser.uid) {
+            setIncomingCall(null);
+            stopRingtone();
           }
 
           if (incomingCallRef.current?.callId === call.callId && call.status !== 'ringing') {

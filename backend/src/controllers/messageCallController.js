@@ -90,6 +90,8 @@ const toPublicCall = call => ({
     conversation_id: call.conversation_id,
     caller_uid: call.caller_uid,
     caller_name: call.caller_name,
+    initiator_uid: call.caller_uid,
+    initiator_name: call.caller_name,
     callee_uid: call.callee_uid,
     callee_name: call.callee_name,
     call_type: call.call_type,

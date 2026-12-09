@@ -1346,7 +1346,9 @@ export const Messages: React.FC = () => {
                   const isOwnCall = Boolean(currentUid) && call.initiatorUid === currentUid;
                   const callAvatar = isOwnCall
                     ? getAvatarSource(currentUser)
-                    : getAvatarSource(activePeer) || '';
+                    : getAvatarSource(activePeer) || getAvatarSource({
+                        profileImage: call.initiatorAvatar
+                      });
                   const callInitials = getUserInitials(
                     isOwnCall ? (currentUser.name || 'You') : (activePeer?.name || call.initiatorName || 'Teammate')
                   );
@@ -1373,8 +1375,12 @@ export const Messages: React.FC = () => {
                             {missed
                               ? `Missed ${typeLabel.toLowerCase()}`
                               : ongoing
-                                ? `Ongoing ${typeLabel.toLowerCase()}`
-                                : `${typeLabel}${durationLabel}`}
+                                ? isOwnCall
+                                  ? `Outgoing ${typeLabel.toLowerCase()}`
+                                  : `Incoming ${typeLabel.toLowerCase()}`
+                                : isOwnCall
+                                  ? `Outgoing ${typeLabel.toLowerCase()}${durationLabel}`
+                                  : `Incoming ${typeLabel.toLowerCase()}${durationLabel}`}
                           </strong>
                           <span className={cx('call-log-time')}>
                             {formatMessageTime(call.startedAt)}
