@@ -168,6 +168,7 @@ const getCallHistory = async (req, res) => {
         const result = await query(
                         `SELECT calls.call_id, calls.conversation_id::text AS conversation_id,
                                         calls.caller_uid, calls.caller_name, calls.callee_uid, calls.callee_name,
+                                        calls.caller_uid AS initiator_uid, calls.caller_name AS initiator_name,
                                         calls.call_type, calls.status, calls.created_at, calls.accepted_at, calls.ended_at,
                                         calls.ended_by_uid, calls.ring_expires_at
                          FROM message_calls calls
@@ -192,6 +193,7 @@ const getUserCallHistory = async (req, res) => {
         const result = await query(
             `SELECT calls.call_id, calls.conversation_id::text AS conversation_id,
                     calls.caller_uid, calls.caller_name, calls.callee_uid, calls.callee_name,
+                    calls.caller_uid AS initiator_uid, calls.caller_name AS initiator_name,
                     calls.call_type, calls.status, calls.created_at, calls.accepted_at,
                     calls.ended_at, calls.ended_by_uid, calls.ring_expires_at
              FROM message_calls calls

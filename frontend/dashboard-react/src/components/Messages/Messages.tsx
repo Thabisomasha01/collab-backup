@@ -1373,7 +1373,9 @@ export const Messages: React.FC = () => {
                         <div className={cx('call-log-copy')}>
                           <strong className={cx('call-log-label')}>
                             {missed
-                              ? `Missed ${typeLabel.toLowerCase()}`
+                              ? isOwnCall
+                                ? `No answer · ${typeLabel}`
+                                : `Missed ${typeLabel.toLowerCase()}`
                               : ongoing
                                 ? isOwnCall
                                   ? `Outgoing ${typeLabel.toLowerCase()}`

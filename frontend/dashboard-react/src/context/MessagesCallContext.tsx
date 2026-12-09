@@ -365,17 +365,19 @@ export function normalizeCallRecord(raw: any): NormalizedCallRecord {
     callType,
     status,
     initiatorUid: String(
+      raw?.initiator_uid ||
+      raw?.initiatorUid ||
+      raw?.initiator_firebase_uid ||
       raw?.caller_uid ||
       raw?.callerUid ||
-      raw?.initiator_firebase_uid ||
-      raw?.initiatorUid ||
       raw?.initiatorId ||
       ''
     ),
     initiatorName: String(
+      raw?.initiator_name ||
+      raw?.initiatorName ||
       raw?.caller_name ||
       raw?.callerName ||
-      raw?.initiator_name ||
       raw?.initiatorName ||
       'Teammate'
     ),
