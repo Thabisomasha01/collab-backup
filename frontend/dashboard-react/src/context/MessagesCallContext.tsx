@@ -1185,13 +1185,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const getIceServersForCall = useCallback(async (call?: NormalizedCallRecord | null) => {
     if (call?.iceServers?.length) return call.iceServers;
-    try {
-      const res = await api.get('/messages/calls/ice-config');
-      const servers = res?.data?.iceServers || res?.data?.ice_servers;
-      if (Array.isArray(servers) && servers.length) return servers;
-    } catch {
-      // fallback
-    }
+    // Re-enable the optional ICE-config request once the backend route is available.
     return DEFAULT_ICE_SERVERS;
   }, []);
 
@@ -1255,7 +1249,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((track) => {
-          pc.addTrack(track, localStreamRef.current!);
+          const sender = pc.addTrack(track, localStreamRef.current!);
+          if (track.kind === 'video') {
+            const parameters = sender.getParameters();
+            parameters.encodings = [{ ...(parameters.encodings?.[0] || {}), maxBitrate: 700_000 }];
+            void sender.setParameters(parameters).catch(() => {});
+          }
         });
       }
 
@@ -1316,7 +1315,14 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: true,
-      video: callType === 'video' ? { facingMode: 'user' } : false
+      video:
+        callType === 'video'
+          ? {
+              width: { ideal: 640 },
+              height: { ideal: 360 },
+              frameRate: { ideal: 24, max: 30 }
+            }
+          : false
     });
     setLocalStream(stream);
     localStreamRef.current = stream;
