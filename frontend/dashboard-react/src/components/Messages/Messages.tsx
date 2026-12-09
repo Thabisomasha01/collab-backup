@@ -1411,6 +1411,8 @@ export const Messages: React.FC = () => {
                 }
 
                 const msg = entry.message;
+                if (msg.deletedForEveryone) return null;
+
                 const isOwn =
                   Boolean(currentUid) &&
                   (msg.senderFirebaseUid === currentUid || msg.senderId === currentUid);
@@ -1761,21 +1763,6 @@ export const Messages: React.FC = () => {
                                   </svg>
                                   <span>Delete for me</span>
                                 </button>
-                                {isOwn && (
-                                  <button
-                                    type="button"
-                                    className={cx('message-action-option', 'destructive', 'has-icon')}
-                                    onClick={() => {
-                                      setOpenMessageMenuId(null);
-                                      deleteMessage(msg.id, 'everyone');
-                                    }}
-                                  >
-                                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeMiterlimit="10" aria-hidden="true">
-                                      <path d="m19.75 12.25l.75-6.75h-1.75m-15.4 7.65l.775 6.975M8.5 23.5h10l1.25-11.25M11 5.5H2.5l.85 7.65M8.5 5.5h7.75M4.125 20.125L4.5 23.5h4m11.25-11.25L8.5 23.5m10.25-18L4.125 20.125M3.35 13.15L11 5.5m-7.75 6.75L14.5 23.5M4.25 5.5l14.625 14.625m.775-6.975L12 5.5M.5 5.5h22" />
-                                    </svg>
-                                    <span>Delete for everyone</span>
-                                  </button>
-                                )}
                               </div>
                             </div>
                           </>

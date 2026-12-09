@@ -11,6 +11,8 @@ import { api, apiBaseUrl } from '../services/api';
 import type { ChatAttachment, ChatMessage, Conversation } from '../types/dashboard';
 import { getAvatarSource, getUserInitials, useDashboard } from './DashboardContext';
 
+const CALL_RINGTONE_URL = new URL('../../../images/microsoft_ringtone.mp3', import.meta.url).href;
+
 export interface TeammateRecord {
   firebaseUid: string;
   name: string;
@@ -550,7 +552,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     stopRingtone();
     if (!collabSettings.soundNotifs) return;
     try {
-      const audio = new Audio('/images/microsoft_ringtone.mp3');
+      const audio = new Audio(CALL_RINGTONE_URL);
       audio.loop = true;
       audio.volume = 0.72;
       ringAudioRef.current = audio;
@@ -588,6 +590,57 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           // ignore
         }
       });
+    } catch {
+      // ignore
+    }
+  }, [collabSettings.soundNotifs, stopRingtone]);
+
+  const startRingback = useCallback(() => {
+    stopRingtone();
+    if (!collabSettings.soundNotifs) return;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const context = new AudioCtx();
+      const gain = context.createGain();
+      const lowTone = context.createOscillator();
+      const highTone = context.createOscillator();
+      let stopped = false;
+
+      gain.gain.value = 0.0001;
+      lowTone.type = 'sine';
+      lowTone.frequency.value = 440;
+      highTone.type = 'sine';
+      highTone.frequency.value = 480;
+      lowTone.connect(gain);
+      highTone.connect(gain);
+      gain.connect(context.destination);
+      void context.resume().catch(() => {});
+      lowTone.start();
+      highTone.start();
+
+      const ring = () => {
+        if (stopped) return;
+        const now = context.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(0.055, now);
+        gain.gain.setValueAtTime(0.055, now + 1.8);
+        gain.gain.setValueAtTime(0.0001, now + 1.85);
+      };
+
+      ring();
+      const timer = window.setInterval(ring, 6000);
+      ringSynthStopRef.current = () => {
+        stopped = true;
+        window.clearInterval(timer);
+        try {
+          lowTone.stop();
+          highTone.stop();
+        } catch {
+          // ignore
+        }
+        context.close().catch(() => {});
+      };
     } catch {
       // ignore
     }
@@ -1298,8 +1351,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (activeCallRef.current || startingCall) return;
       setCallError('');
       setIncomingCall(null);
-      stopRingtone();
       setStartingCall({ callType, conversationName: conv.name || 'Team call' });
+      startRingback();
 
       try {
         await acquireLocalMedia(callType);
@@ -1352,7 +1405,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           canInvite: createdCall.participants.length < 4
         });
         joinCallRoomSocket(createdCall.callId);
-        startRingtone();
         scheduleMissedTimeout(createdCall);
       } catch (err: any) {
         cleanupWebRtc();
@@ -1369,7 +1421,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       refreshConversations,
       scheduleMissedTimeout,
       selectConversation,
-      startRingtone,
+      startRingback,
       startingCall
     ]
   );

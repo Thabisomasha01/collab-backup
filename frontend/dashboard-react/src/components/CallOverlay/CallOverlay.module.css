@@ -77,6 +77,15 @@
 
 }
 
+@media (min-width: 641px) {
+
+    .collab-call-active.is-audio-call {
+        width: min(560px, 100%);
+        height: min(560px, 88vh);
+    }
+
+}
+
 .collab-call-header {
 
     display: flex;
@@ -374,13 +383,37 @@
 
 .collab-call-avatar {
 
+    position: relative;
     display: grid;
-    width: 160px;
-    height: 160px;
+    width: 168px;
+    height: 168px;
     place-items: center;
+    border: 1px solid rgba(255, 255, 255, .18);
     border-radius: 50%;
     background: #35394F;
-    color: #A9ADBA;
+    color: #F4F7F5;
+    font-size: 42px;
+    font-weight: 700;
+    box-shadow: 0 0 0 10px rgba(255, 255, 255, .04), 0 18px 48px rgba(0, 0, 0, .28);
+
+}
+
+.collab-call-avatar.is-ringing::before {
+
+    position: absolute;
+    z-index: 0;
+    inset: -14px;
+    border: 1px solid rgba(167, 243, 208, .45);
+    border-radius: 50%;
+    content: '';
+    animation: collab-call-ring 2s ease-out infinite;
+
+}
+
+@keyframes collab-call-ring {
+
+    0% { transform: scale(.9); opacity: .8; }
+    100% { transform: scale(1.14); opacity: 0; }
 
 }
 
@@ -522,8 +555,11 @@
 
 .collab-call-incoming {
 
-    min-height: 390px;
-    gap: 12px;
+    width: min(480px, 100%);
+    min-height: 430px;
+    align-items: center;
+    gap: 14px;
+    padding: 38px;
     border-color: rgba(255, 255, 255, .2);
     background: #191D2D;
     color: #F2F5F3;
@@ -531,9 +567,158 @@
 
 }
 
+.collab-call-incoming-status {
+
+    display: inline-flex;
+    min-height: 28px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 11px;
+    border: 1px solid rgba(167, 243, 208, .2);
+    border-radius: 999px;
+    background: rgba(167, 243, 208, .08);
+    color: #C4F1DC;
+    font-size: 11px;
+    font-weight: 700;
+
+}
+
+.collab-call-incoming-status-dot {
+
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #55D69E;
+    box-shadow: 0 0 0 4px rgba(85, 214, 158, .12);
+    animation: collab-call-status-pulse 1.6s ease-in-out infinite;
+
+}
+
+@keyframes collab-call-status-pulse {
+
+    50% { opacity: .42; }
+
+}
+
 .collab-call-incoming-avatar {
 
-    width: 112px;
+    position: relative;
+    isolation: isolate;
+    width: 128px;
+    flex: 0 0 128px;
+    margin: 8px 0 4px;
+    aspect-ratio: 1;
+    border: 1px solid rgba(255, 255, 255, .16);
+    background: #35394F;
+    color: #F4F7F5;
+    font-size: 32px;
+    font-weight: 700;
+    box-shadow: 0 0 0 9px rgba(255, 255, 255, .035), 0 18px 44px rgba(0, 0, 0, .28);
+
+}
+
+.collab-call-incoming-avatar::before {
+
+    position: absolute;
+    z-index: -1;
+    inset: -14px;
+    border: 1px solid rgba(85, 214, 158, .38);
+    border-radius: inherit;
+    content: '';
+    animation: collab-call-incoming-ring 2.4s ease-out infinite;
+
+}
+
+@keyframes collab-call-incoming-ring {
+
+    0% { transform: scale(.88); opacity: .8; }
+    100% { transform: scale(1.16); opacity: 0; }
+
+}
+
+.collab-call-incoming-name {
+
+    max-width: 100%;
+    margin: 0;
+    color: #F7FAF8;
+    font: 800 24px/1.2 'Manrope', sans-serif;
+    overflow-wrap: anywhere;
+    text-align: center;
+
+}
+
+.collab-call-incoming-context {
+
+    max-width: 360px;
+    margin: 0;
+    color: #A9B9B1;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    text-align: center;
+
+}
+
+.collab-call-incoming .collab-call-actions {
+
+    width: 100%;
+    margin-top: 12px;
+    gap: 12px;
+
+}
+
+.collab-call-incoming .collab-call-decline,
+.collab-call-incoming .collab-call-accept {
+
+    display: inline-flex;
+    min-height: 52px;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    padding: 0 16px;
+    border-radius: 14px;
+    font-size: 13px;
+    transition: background-color .15s ease, transform .15s ease;
+
+}
+
+.collab-call-incoming .collab-call-decline:hover,
+.collab-call-incoming .collab-call-accept:hover {
+
+    transform: translateY(-1px);
+
+}
+
+.collab-call-incoming .collab-call-decline:focus-visible,
+.collab-call-incoming .collab-call-accept:focus-visible {
+
+    outline: 2px solid #FFFFFF;
+    outline-offset: 3px;
+
+}
+
+.collab-call-incoming .collab-call-actions svg {
+
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+
+}
+
+.collab-call-incoming .collab-call-decline svg {
+
+    transform: rotate(135deg);
+
+}
+
+.collab-call-incoming .collab-call-accept svg {
+
+    transform: rotate(-45deg);
 
 }
 
@@ -645,7 +830,9 @@
 .collab-call-incoming {
 
         width: 100%;
-        min-height: min(390px, 100vh);
+    min-height: min(430px, 100vh);
+    justify-content: center;
+    padding: 28px 22px;
         border-radius: 0;
     
 }

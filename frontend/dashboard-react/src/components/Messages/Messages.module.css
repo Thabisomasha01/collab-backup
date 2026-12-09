@@ -2052,7 +2052,7 @@
 .message-actions {
 
     position: absolute;
-    z-index: 4;
+    z-index: 6;
     top: 0;
     right: 100%;
     padding: 2px;
@@ -2148,13 +2148,15 @@
 
 .message-action-option {
 
+    width: 100%;
     min-height: 34px;
+    box-sizing: border-box;
     padding: 7px 9px;
     border: 0;
     border-radius: 5px;
     background: transparent;
     color: #3F3F46;
-    font: 500 12px 'DM Sans', sans-serif;
+    font: 800 12px 'DM Sans', sans-serif;
     text-align: left;
     cursor: pointer;
 
@@ -2168,10 +2170,10 @@
 
 }
 
-.message-action-option:hover {
+.message-action-option:hover, .message-action-option:focus-visible {
 
-    background: #F1F5F4;
-    color: #165B51;
+    background: #E4E4E7;
+    color: #1C1C1F;
 
 }
 
@@ -2181,9 +2183,9 @@
 
 }
 
-.message-action-option:global(.destructive):hover {
+.message-action-option:global(.destructive):hover, .message-action-option:global(.destructive):focus-visible {
 
-    background: #FEF2F2;
+    background: #E4E4E7;
     color: #B42318;
 
 }
@@ -3579,10 +3581,10 @@ form.messages-forward-modal .messages-forward-recipient {
 
 }
 
-:global(body.dark-mode) .message-action-option:hover {
+:global(body.dark-mode) .message-action-option:hover, :global(body.dark-mode) .message-action-option:focus-visible {
 
-    background: #30303A;
-    color: #A7F3D0;
+    background: #E4E4E7;
+    color: #1C1C1F;
 
 }
 
@@ -3592,10 +3594,10 @@ form.messages-forward-modal .messages-forward-recipient {
 
 }
 
-:global(body.dark-mode) .message-action-option:global(.destructive):hover {
+:global(body.dark-mode) .message-action-option:global(.destructive):hover, :global(body.dark-mode) .message-action-option:global(.destructive):focus-visible, :global([data-theme="dark"]) .message-action-option:global(.destructive):hover, :global([data-theme="dark"]) .message-action-option:global(.destructive):focus-visible {
 
-    background: #3A2024;
-    color: #FCA5A5;
+    background: #E4E4E7;
+    color: #B42318;
 
 }
 
@@ -3863,7 +3865,14 @@ form.messages-forward-modal .messages-forward-recipient {
 
 }
 
-.message-action-option:not(:global(.destructive)):hover, .messages-emoji-choice:hover {
+.message-action-option:not(:global(.destructive)):hover, .message-action-option:not(:global(.destructive)):focus-visible {
+
+    background-color: #E4E4E7;
+    color: #1C1C1F;
+
+}
+
+.messages-emoji-choice:hover {
 
     background-color: #EAF5F1;
     color: #176B63;
@@ -3884,7 +3893,14 @@ form.messages-forward-modal .messages-forward-recipient {
 
 }
 
-:global(body.dark-mode) .message-action-option:not(:global(.destructive)):hover, :global(body.dark-mode) .messages-emoji-choice:hover, :global([data-theme="dark"]) .message-action-option:not(:global(.destructive)):hover, :global([data-theme="dark"]) .messages-emoji-choice:hover {
+:global(body.dark-mode) .message-action-option:not(:global(.destructive)):hover, :global(body.dark-mode) .message-action-option:not(:global(.destructive)):focus-visible, :global([data-theme="dark"]) .message-action-option:not(:global(.destructive)):hover, :global([data-theme="dark"]) .message-action-option:not(:global(.destructive)):focus-visible {
+
+    background-color: #E4E4E7;
+    color: #1C1C1F;
+
+}
+
+:global(body.dark-mode) .messages-emoji-choice:hover, :global([data-theme="dark"]) .messages-emoji-choice:hover {
 
     background-color: #12352F;
     color: #A7F3D0;

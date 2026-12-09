@@ -195,19 +195,27 @@ export const CallOverlay: React.FC = () => {
 
           {/* Incoming Ringing Dialog */}
           {incomingCall && !activeCall && !startingCall && (
-            <div className={cx('collab-call-dialog', 'collab-call-incoming')} role="dialog" aria-modal="true">
+            <div
+              className={cx('collab-call-dialog', 'collab-call-incoming')}
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Incoming ${incomingCall.callType} call from ${incomingCall.initiatorName}`}
+            >
+              <div className={cx('collab-call-incoming-status')}>
+                <span className={cx('collab-call-incoming-status-dot')} aria-hidden="true" />
+                Incoming {incomingCall.callType === 'video' ? 'video' : 'voice'} call
+              </div>
               <div className={cx('collab-call-incoming-avatar')}>
                 {renderAvatar(
                   incomingCall.initiatorAvatar,
                   getUserInitials(incomingCall.initiatorName)
                 )}
               </div>
-              <h2 className={cx('collab-call-title')}>
-                Incoming {incomingCall.callType === 'video' ? 'video' : 'voice'} call
-              </h2>
-              <p className={cx('collab-call-description')}>
+              <h2 className={cx('collab-call-incoming-name')}>
                 {incomingCall.initiatorName}
-                {incomingCall.conversationName ? ` · ${incomingCall.conversationName}` : ''}
+              </h2>
+              <p className={cx('collab-call-incoming-context')}>
+                {incomingCall.conversationName || 'Would like to connect with you'}
               </p>
               <div className={cx('collab-call-actions')}>
                 <button
@@ -215,14 +223,20 @@ export const CallOverlay: React.FC = () => {
                   className={cx('collab-call-decline')}
                   onClick={declineIncomingCall}
                 >
-                  Decline
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+                  </svg>
+                  <span>Decline</span>
                 </button>
                 <button
                   type="button"
                   className={cx('collab-call-accept')}
                   onClick={acceptIncomingCall}
                 >
-                  Accept
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+                  </svg>
+                  <span>Accept</span>
                 </button>
               </div>
             </div>
@@ -231,7 +245,7 @@ export const CallOverlay: React.FC = () => {
           {/* Active Call Stage */}
           {activeCall && (
             <div
-              className={cx('collab-call-dialog', 'collab-call-active')}
+              className={cx('collab-call-dialog', 'collab-call-active', !isVideoCall && 'is-audio-call')}
               role="dialog"
               aria-modal="true"
               aria-label="Active call"
@@ -344,10 +358,17 @@ export const CallOverlay: React.FC = () => {
                         </div>
                       ))
                     ) : (
-                      <div className={cx('collab-call-avatar')}>
+                      <div
+                        className={cx(
+                          'collab-call-avatar',
+                          String(activeCall.statusText || '').toLowerCase().includes('ring') && 'is-ringing'
+                        )}
+                      >
                         {renderAvatar(
                           activeCall.call.initiatorAvatar,
-                          getUserInitials(activeCall.call.conversationName || 'C')
+                          getUserInitials(
+                            activeCall.call.initiatorName || activeCall.call.conversationName || 'C'
+                          )
                         )}
                       </div>
                     )}
