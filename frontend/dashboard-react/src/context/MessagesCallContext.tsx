@@ -1253,7 +1253,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             conversationId: call?.conversationId,
             callId: call?.callId,
             targetUid: remoteUid,
-            signal: { type: 'offer', sdp: offer }
+            signal: { type: 'offer', sdp: offer.sdp }
           });
         }
         return existing;
@@ -1311,7 +1311,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           conversationId: call?.conversationId,
           callId: call?.callId,
           targetUid: remoteUid,
-          signal: { type: 'offer', sdp: offer }
+          signal: { type: 'offer', sdp: offer.sdp }
         });
       }
 
@@ -1664,7 +1664,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // Elapsed timer for active call
   useEffect(() => {
-    if (!activeCall || activeCall.call.status !== 'active' || !activeCall.startedAtMs) return;
+    if (!activeCall || !['active', 'accepted'].includes(activeCall.call.status) || !activeCall.startedAtMs) return;
     const timer = window.setInterval(() => {
       setActiveCall((prev) => {
         if (!prev || !prev.startedAtMs) return prev;
@@ -1937,7 +1937,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                       ...prev,
                       call,
                       startedAtMs:
-                        prev.startedAtMs || (call.status === 'active' ? Date.now() : null),
+                        prev.startedAtMs ||
+                        (['active', 'accepted'].includes(call.status) ? Date.now() : null),
                       statusText:
                         call.status === 'active'
                           ? 'Connected'
@@ -1967,6 +1968,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             return {
               ...prev,
               call: { ...prev.call, status: 'accepted', participants },
+              startedAtMs: prev.startedAtMs || Date.now(),
               statusText: 'Connecting…'
             };
           });
@@ -2014,7 +2016,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           try {
             const pc = await createPeerConnection(fromUid, false);
             if (signal.type === 'offer' && signal.sdp) {
-              await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+              await pc.setRemoteDescription(
+                new RTCSessionDescription({ type: 'offer', sdp: signal.sdp })
+              );
               const queued = pendingIceCandidatesRef.current.get(fromUid) || [];
               for (const cand of queued) {
                 await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
@@ -2027,10 +2031,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 conversationId: call?.conversationId || payload?.conversation_id,
                 callId,
                 targetUid: fromUid,
-                signal: { type: 'answer', sdp: answer }
+                signal: { type: 'answer', sdp: answer.sdp }
               });
             } else if (signal.type === 'answer' && signal.sdp) {
-              await pc.setRemoteDescription(new RTCSessionDescription(signal.sdp));
+              await pc.setRemoteDescription(
+                new RTCSessionDescription({ type: 'answer', sdp: signal.sdp })
+              );
               const queued = pendingIceCandidatesRef.current.get(fromUid) || [];
               for (const cand of queued) {
                 await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});

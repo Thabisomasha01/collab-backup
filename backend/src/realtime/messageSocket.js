@@ -32,6 +32,7 @@ const normalizeCallSignal = signal => {
             return null;
         }
         return {
+            type: 'candidate',
             candidate: {
                 candidate: candidate.candidate,
                 sdpMid: candidate.sdpMid ?? null,
