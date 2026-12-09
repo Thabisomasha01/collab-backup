@@ -897,7 +897,10 @@ const updateCall = async (req, res) => {
             return res.json({
                 success: true,
                 data: {
-                    call: { ice_servers: await getMessageCallIceServers(req.firebaseUid) },
+                    call: {
+                        ...toPublicCall(updatedCall),
+                        ice_servers: await getMessageCallIceServers(req.firebaseUid)
+                    },
                     participants: await getCallParticipants(callId)
                 }
             });
@@ -945,15 +948,24 @@ const updateCall = async (req, res) => {
             return res.json({ success: true });
         }
         if (action === 'end' && !isCaller) {
-            await client.query(
-                `UPDATE message_call_participants
-                 SET status = 'left', left_at = NOW()
-                 WHERE call_id = $1::uuid AND firebase_uid = $2`,
+            const remainingParticipants = await client.query(
+                `SELECT COUNT(*)::integer AS count
+                 FROM message_call_participants
+                 WHERE call_id = $1::uuid AND firebase_uid <> $2
+                   AND status IN ('ringing', 'accepted')`,
                 [callId, req.firebaseUid]
             );
-            await client.query('COMMIT');
-            await emitCallParticipantsUpdate(callId);
-            return res.json({ success: true });
+            if (remainingParticipants.rows[0].count > 1) {
+                await client.query(
+                    `UPDATE message_call_participants
+                     SET status = 'left', left_at = NOW()
+                     WHERE call_id = $1::uuid AND firebase_uid = $2`,
+                    [callId, req.firebaseUid]
+                );
+                await client.query('COMMIT');
+                await emitCallParticipantsUpdate(callId);
+                return res.json({ success: true });
+            }
         }
         const status = action === 'missed' || (action === 'end' && call.status === 'ringing')
             ? 'missed'

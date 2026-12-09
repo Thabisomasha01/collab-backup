@@ -1480,6 +1480,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const call = normalizeCallRecord({
         ...incoming,
         ...(responseCall || {}),
+        status: 'accepted',
         participants: responseCall?.participants || res?.data?.participants || incoming.participants
       });
       setIncomingCall(null);
@@ -1567,7 +1568,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const cur = activeCallRef.current;
     if (!cur) return;
     const { call } = cur;
-    socketRef.current?.emit('call:leave', { callId: call.callId });
+    socketRef.current?.emit('call:leave', call.callId);
     cleanupWebRtc();
     setActiveCall(null);
     try {
