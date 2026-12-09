@@ -294,7 +294,9 @@ const attachMessageSocket = server => {
                     activeCalls: activeCalls.rows.map(row => ({
                         ...row,
                         created_at: row.created_at.toISOString(),
-                        ring_expires_at: row.ring_expires_at.toISOString(),
+                        ring_expires_at: row.ring_expires_at instanceof Date
+                            ? row.ring_expires_at.toISOString()
+                            : null,
                         peer_uid: row.caller_uid === uid ? row.callee_uid : row.caller_uid,
                         ice_servers: iceServers
                     }))

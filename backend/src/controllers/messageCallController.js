@@ -368,7 +368,7 @@ const startCall = async (req, res) => {
             call_type: callType,
             status: 'ringing',
             created_at: createdAt.toISOString(),
-            ring_expires_at: ringExpiresAt.toISOString()
+            ring_expires_at: ringExpiresAt instanceof Date ? ringExpiresAt.toISOString() : null
         };
         queueCallNotification(
             calleeUid,
