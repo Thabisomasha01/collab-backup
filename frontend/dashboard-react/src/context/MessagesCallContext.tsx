@@ -1717,6 +1717,28 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         });
 
+        socket.on('message:read', (payload: any) => {
+          const conversationId = String(payload?.conversation_id || payload?.conversationId || '');
+          const readerUid = String(payload?.firebase_uid || payload?.firebaseUid || '');
+          if (!conversationId || !readerUid || readerUid === firebaseUser.uid) return;
+          const readAt = String(payload?.read_at || payload?.readAt || new Date().toISOString());
+          setMessages((prev) =>
+            prev.map((message) => {
+              if (
+                message.conversationId !== conversationId ||
+                message.senderFirebaseUid !== firebaseUser.uid
+              ) {
+                return message;
+              }
+              return {
+                ...message,
+                readAt,
+                readBy: Array.from(new Set([...(message.readBy || []), readerUid]))
+              };
+            })
+          );
+        });
+
         socket.on('call:updated', (payload: any) => {
           const call = normalizeCallRecord(payload?.call || payload);
           if (activeConversationIdRef.current === call.conversationId) {

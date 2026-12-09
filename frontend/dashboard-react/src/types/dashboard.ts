@@ -565,6 +565,7 @@ export interface ChatMessage {
   linkedProjectId?: string | null;
   linkedTaskTitle?: string | null;
   readBy?: string[];
+  readAt?: string | null;
   editedAt?: string | null;
   deletedForEveryone?: boolean;
   createdAt: string;

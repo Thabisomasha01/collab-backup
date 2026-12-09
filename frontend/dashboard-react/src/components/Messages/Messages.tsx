@@ -1340,8 +1340,9 @@ export const Messages: React.FC = () => {
                 );
                 const isReadByOther =
                   isOwn &&
-                  Array.isArray(msg.readBy) &&
-                  msg.readBy.some((u) => u && u !== currentUid);
+                  (Boolean(msg.readAt) ||
+                    (Array.isArray(msg.readBy) &&
+                      msg.readBy.some((u) => u && u !== currentUid)));
 
                 return (
                   <div
