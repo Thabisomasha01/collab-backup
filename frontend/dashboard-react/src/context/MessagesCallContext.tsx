@@ -347,16 +347,17 @@ export function normalizeCallRecord(raw: any): NormalizedCallRecord {
 
   const startedAt = raw?.started_at || raw?.startedAt || raw?.created_at || null;
   const endedAt = raw?.ended_at || raw?.endedAt || null;
-  let durationSeconds = Number(raw?.duration_seconds ?? raw?.durationSeconds ?? 0);
-  if (!durationSeconds && startedAt && endedAt) {
+  const status = String(raw?.status || 'ringing').toLowerCase();
+  let durationSeconds = ['ringing', 'missed', 'declined'].includes(status)
+    ? 0
+    : Number(raw?.duration_seconds ?? raw?.durationSeconds ?? 0);
+  if (!durationSeconds && startedAt && endedAt && ['active', 'ended'].includes(status)) {
     const startMs = new Date(startedAt).getTime();
     const endMs = new Date(endedAt).getTime();
     if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
       durationSeconds = Math.round((endMs - startMs) / 1000);
     }
   }
-  const status = String(raw?.status || 'ringing').toLowerCase();
-
   return {
     callId,
     conversationId: String(raw?.conversation_id || raw?.conversationId || ''),

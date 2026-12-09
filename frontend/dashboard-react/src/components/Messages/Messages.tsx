@@ -564,6 +564,11 @@ export const Messages: React.FC = () => {
   }, [messages, callHistory]);
 
   const activeConvDisplay = activeConversation ? getConversationDisplay(activeConversation) : null;
+  const activePeer = activeConversation?.participants?.find(
+    (participant) => participant.firebaseUid !== currentUid
+  );
+  const activePeerAvatar = activePeer ? getAvatarSource(activePeer) : '';
+  const activePeerInitials = activePeer?.initials || getUserInitials(activePeer?.name || activeConvDisplay?.displayName || 'Teammate');
 
   // Handle infinite scroll up for older messages
   const handleFeedScroll = () => {
@@ -1184,29 +1189,40 @@ export const Messages: React.FC = () => {
         <header id="messages-thread-header" className={cx('messages-thread-header')}>
           {activeConversation && activeConvDisplay ? (
             <>
-              <div>
-                <h2>{activeConvDisplay.displayName}</h2>
-                {activeConvDisplay.isDirect ? (
-                  <p
-                    className={cx(
-                      'messages-presence',
-                      activeConvDisplay.isOnline
-                        ? 'messages-presence-online'
-                        : 'messages-presence-offline'
+              <div className={cx('messages-thread-person')}>
+                {activeConvDisplay.isDirect && (
+                  <span className={cx('messages-thread-avatar')}>
+                    {activePeerAvatar ? (
+                      <img src={activePeerAvatar} alt="" />
+                    ) : (
+                      activePeerInitials
                     )}
-                  >
-                    {activeConvDisplay.isOnline && <span className={cx('messages-presence-dot')} />}
-                    <span>{activeConvDisplay.subtitle}</span>
-                  </p>
-                ) : (
-                  <p>{activeConvDisplay.subtitle}</p>
+                  </span>
                 )}
+                <div className={cx('messages-thread-person-details')}>
+                  <h2>{activeConvDisplay.displayName}</h2>
+                  {activeConvDisplay.isDirect ? (
+                    <p
+                      className={cx(
+                        'messages-presence',
+                        activeConvDisplay.isOnline
+                          ? 'messages-presence-online'
+                          : 'messages-presence-offline'
+                      )}
+                    >
+                      {activeConvDisplay.isOnline && <span className={cx('messages-presence-dot')} />}
+                      <span>{activeConvDisplay.subtitle}</span>
+                    </p>
+                  ) : (
+                    <p>{activeConvDisplay.subtitle}</p>
+                  )}
+                </div>
               </div>
 
               <div className={cx('messages-thread-actions')}>
                 <button
                   type="button"
-                  className={callStyles['collab-call-launch']}
+                  className={cx('messages-header-call-button')}
                   title="Start voice call"
                   aria-label="Start voice call"
                   onClick={() => startCall('audio', activeConversation)}
@@ -1218,7 +1234,7 @@ export const Messages: React.FC = () => {
 
                 <button
                   type="button"
-                  className={callStyles['collab-call-launch']}
+                  className={cx('messages-header-call-button')}
                   title="Start video call"
                   aria-label="Start video call"
                   onClick={() => startCall('video', activeConversation)}
@@ -1324,11 +1340,30 @@ export const Messages: React.FC = () => {
                   const missed = Boolean(call.isMissed);
                   const ongoing = call.status === 'active' || call.status === 'ringing';
                   const typeLabel = call.callType === 'video' ? 'Video call' : 'Voice call';
-                  const durationLabel = call.durationSeconds
+                  const durationLabel = !missed && call.status === 'ended' && call.durationSeconds
                     ? ` · ${formatClockSeconds(call.durationSeconds)}`
                     : '';
+                  const isOwnCall = Boolean(currentUid) && call.initiatorUid === currentUid;
+                  const callAvatar = isOwnCall
+                    ? getAvatarSource(currentUser)
+                    : getAvatarSource(activePeer) || '';
+                  const callInitials = getUserInitials(
+                    isOwnCall ? (currentUser.name || 'You') : (activePeer?.name || call.initiatorName || 'Teammate')
+                  );
                   return (
-                    <div key={entry.id} className={cx('call-log-row')}>
+                    <div
+                      key={entry.id}
+                      className={cx(
+                        'call-log-row',
+                        'is-direct-thread',
+                        isOwnCall && 'own'
+                      )}
+                    >
+                      {!isOwnCall && (
+                        <span className={cx('message-row-avatar', 'received')}>
+                          {callAvatar ? <img src={callAvatar} alt="" /> : callInitials}
+                        </span>
+                      )}
                       <div className={cx('call-log-card', missed && 'is-missed')}>
                         <span className={cx('call-log-icon')} aria-hidden="true">
                           {call.callType === 'video' ? '📹' : '📞'}
@@ -1341,9 +1376,6 @@ export const Messages: React.FC = () => {
                                 ? `Ongoing ${typeLabel.toLowerCase()}`
                                 : `${typeLabel}${durationLabel}`}
                           </strong>
-                          <span className={cx('call-log-participant')}>
-                            Started by {call.initiatorName || 'Teammate'}
-                          </span>
                           <span className={cx('call-log-time')}>
                             {formatMessageTime(call.startedAt)}
                           </span>
@@ -1359,6 +1391,11 @@ export const Messages: React.FC = () => {
                           </button>
                         )}
                       </div>
+                      {isOwnCall && (
+                        <span className={cx('message-row-avatar', 'sent')}>
+                          {callAvatar ? <img src={callAvatar} alt="" /> : callInitials}
+                        </span>
+                      )}
                     </div>
                   );
                 }
@@ -1367,6 +1404,17 @@ export const Messages: React.FC = () => {
                 const isOwn =
                   Boolean(currentUid) &&
                   (msg.senderFirebaseUid === currentUid || msg.senderId === currentUid);
+                const isDirectThread = ['direct', 'dm'].includes(String(activeConversation?.type || '').toLowerCase());
+                const senderAvatar = isOwn
+                  ? getAvatarSource(currentUser)
+                  : getAvatarSource(activePeer) || String(
+                      msg.senderProfileImage ||
+                      msg.senderAvatar ||
+                      ''
+                    );
+                const senderInitials = getUserInitials(
+                  isOwn ? (currentUser.name || 'You') : (activePeer?.name || msg.senderName || 'Teammate')
+                );
                 const isDeleted = Boolean(msg.deletedForEveryone);
                 const reactionEntries = Object.entries(msg.reactions || {}).filter(
                   ([, uids]) => uids.length > 0
@@ -1382,10 +1430,16 @@ export const Messages: React.FC = () => {
                     data-message-id={msg.id}
                     className={cx(
                       'message-row',
+                      isDirectThread && 'is-direct-thread',
                       isOwn ? ['own', 'message-row-sent'] : 'message-row-received',
                       highlightedMessageId === msg.id && 'is-context-target'
                     )}
                   >
+                    {isDirectThread && !isOwn && (
+                      <span className={cx('message-row-avatar', 'received')}>
+                        {senderAvatar ? <img src={senderAvatar} alt="" /> : senderInitials}
+                      </span>
+                    )}
                     <div
                       className={cx(
                         'message-content',
@@ -1398,7 +1452,7 @@ export const Messages: React.FC = () => {
                           isOwn && 'message-bubble-sent'
                         )}
                       >
-                        {!isOwn && (
+                        {!isDirectThread && !isOwn && (
                           <div className={cx('message-meta')}>
                             {msg.senderName || 'Teammate'}
                           </div>
@@ -1709,6 +1763,11 @@ export const Messages: React.FC = () => {
                         </div>
                       )}
                     </div>
+                    {isDirectThread && isOwn && (
+                      <span className={cx('message-row-avatar', 'sent')}>
+                        {senderAvatar ? <img src={senderAvatar} alt="" /> : senderInitials}
+                      </span>
+                    )}
                   </div>
                 );
               })}

@@ -951,7 +951,9 @@ const updateCall = async (req, res) => {
             await emitCallParticipantsUpdate(callId);
             return res.json({ success: true });
         }
-        const status = action === 'missed' ? 'missed' : 'ended';
+        const status = action === 'missed' || (action === 'end' && call.status === 'ringing')
+            ? 'missed'
+            : 'ended';
         await client.query(
             `UPDATE message_calls SET status = $2, ended_at = NOW(), ended_by_uid = $3
              WHERE call_id = $1::uuid`,
@@ -960,11 +962,12 @@ const updateCall = async (req, res) => {
         await client.query(
             `UPDATE message_call_participants
              SET status = CASE
-                     WHEN firebase_uid = $2 AND $3 = 'missed' THEN 'missed'
+                     WHEN $3 = 'missed' AND firebase_uid = $2 THEN 'accepted'
+                     WHEN $3 = 'missed' THEN 'missed'
                      ELSE 'left'
                  END,
                  left_at = CASE
-                     WHEN firebase_uid = $2 AND $3 = 'missed' THEN left_at
+                     WHEN $3 = 'missed' AND firebase_uid = $2 THEN left_at
                      ELSE NOW()
                  END
              WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
