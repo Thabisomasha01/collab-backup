@@ -140,6 +140,20 @@ export const CallOverlay: React.FC = () => {
   const callType = activeCall?.call.callType || 'audio';
   const isVideoCall = callType === 'video';
   const isMultiPeer = remotePeers.length > 1 || (activeCall?.call.participants?.length || 0) > 2;
+  const activeRemotePeer = remotePeers.find((peer) => peer.firebaseUid !== currentUid) || remotePeers[0];
+  const activeRemoteParticipant = activeCall?.call.participants.find(
+    (participant) => participant.firebaseUid && participant.firebaseUid !== currentUid
+  );
+  const activeRemoteName = activeRemotePeer?.name || activeRemoteParticipant?.name || (
+    activeCall?.isOutgoing
+      ? activeCall.call.calleeName || activeCall.call.conversationName
+      : activeCall?.call.initiatorName || activeCall?.call.conversationName
+  ) || 'Connecting...';
+  const activeRemoteAvatar = activeRemotePeer?.profileImage || activeRemoteParticipant?.profileImage || (
+    activeCall?.isOutgoing ? activeCall.call.calleeAvatar : activeCall?.call.initiatorAvatar
+  );
+  const activeRemoteInitials = activeRemotePeer?.initials || activeRemoteParticipant?.initials ||
+    getUserInitials(activeRemoteName);
 
   const renderAvatar = (profileImage?: string, initials = 'TM') =>
     profileImage ? (
@@ -253,7 +267,7 @@ export const CallOverlay: React.FC = () => {
               <header className={cx('collab-call-header')}>
                 <div className={cx('collab-call-details')}>
                   <strong className={cx('collab-call-name')}>
-                    {activeCall.call.conversationName || activeCall.call.initiatorName || 'Collab Call'}
+                    {activeRemoteName}
                   </strong>
                   <span className={cx('collab-call-status')}>
                     {isVideoCall ? 'Video call' : 'Voice call'} · {activeCall.statusText}
@@ -327,13 +341,12 @@ export const CallOverlay: React.FC = () => {
                             <div className={cx('collab-call-video-placeholder')}>
                               <div className={cx('collab-call-video-avatar')}>
                                 {renderAvatar(
-                                  remotePeers[0]?.profileImage,
-                                  remotePeers[0]?.initials ||
-                                    getUserInitials(activeCall.call.conversationName || 'C')
+                                  activeRemoteAvatar,
+                                  activeRemoteInitials
                                 )}
                               </div>
                               <span>
-                                {remotePeers[0]?.name || activeCall.call.conversationName || 'Connecting...'}
+                                {activeRemoteName}
                               </span>
                             </div>
                           </>
@@ -365,10 +378,8 @@ export const CallOverlay: React.FC = () => {
                         )}
                       >
                         {renderAvatar(
-                          activeCall.call.initiatorAvatar,
-                          getUserInitials(
-                            activeCall.call.initiatorName || activeCall.call.conversationName || 'C'
-                          )
+                          activeRemoteAvatar,
+                          activeRemoteInitials
                         )}
                       </div>
                     )}
