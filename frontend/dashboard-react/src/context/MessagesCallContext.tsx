@@ -1594,16 +1594,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       api.post('/messages/presence', { isOnline }).catch(() => {});
     };
 
-    sendPresence(document.visibilityState !== 'hidden');
+    sendPresence(true);
     presenceTimer = window.setInterval(() => {
-      if (!cancelled) sendPresence(document.visibilityState !== 'hidden');
+      if (!cancelled) sendPresence(true);
     }, 25000);
 
-    const handleVisibility = () => sendPresence(document.visibilityState !== 'hidden');
     const handlePageHide = () => sendPresence(false);
-    document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('pagehide', handlePageHide);
-    window.addEventListener('pageshow', handleVisibility);
 
     (async () => {
       try {
@@ -1913,9 +1910,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return () => {
       cancelled = true;
       if (presenceTimer) window.clearInterval(presenceTimer);
-      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pagehide', handlePageHide);
-      window.removeEventListener('pageshow', handleVisibility);
       if (socketRef.current) {
         socketRef.current.disconnect();
         socketRef.current = null;
