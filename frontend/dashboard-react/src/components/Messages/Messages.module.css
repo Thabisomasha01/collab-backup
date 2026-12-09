@@ -2223,7 +2223,10 @@
 
 .messages-send-button:disabled {
 
-    opacity: .55;
+    opacity: 1;
+    background: #E6D391;
+    color: #62531E;
+    box-shadow: none;
     cursor: not-allowed;
     transform: none;
 

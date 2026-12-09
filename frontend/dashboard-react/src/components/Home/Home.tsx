@@ -466,7 +466,6 @@ export const Home: React.FC = () => {
               ) : (
                 meetings.slice(0, 6).map((meeting) => {
                   const externalUrl = getSafeExternalUrl(meeting.location || '');
-                  const hostSrc = String((meeting as any).hostProfileImage || '');
                   return (
                     <tr
                       key={meeting.id}
@@ -488,50 +487,10 @@ export const Home: React.FC = () => {
                       <td>{meeting.date}</td>
                       <td>{meeting.time}</td>
                       <td>
-                        <div className="upcoming-meeting-host">
-                          {hostSrc ? (
-                            <img
-                              className="avatar"
-                              src={hostSrc}
-                              alt={meeting.hostName || 'Host'}
-                              style={{ width: 24, height: 24, objectFit: 'cover' }}
-                            />
-                          ) : (
-                            <span
-                              className="avatar coral-bg"
-                              style={{ width: 24, height: 24, fontSize: 10 }}
-                            >
-                              {(meeting.hostName || 'H').slice(0, 2).toUpperCase()}
-                            </span>
-                          )}
-                          <span>{meeting.hostName || 'Project member'}</span>
-                        </div>
+                        <span>{meeting.hostName || 'Project member'}</span>
                       </td>
                       <td>
-                        <div className="upcoming-meeting-attendees">
-                          <div className="avatar-stack">
-                            {(meeting.attendees || []).slice(0, 3).map((att, idx) => {
-                              const attSrc = getAvatarSource(att);
-                              return attSrc ? (
-                                <img
-                                  key={att.firebaseUid || idx}
-                                  className="avatar"
-                                  src={attSrc}
-                                  alt={att.name || 'Attendee'}
-                                  style={{ objectFit: 'cover' }}
-                                />
-                              ) : (
-                                <span
-                                  key={att.firebaseUid || idx}
-                                  className={`avatar ${att.tone || 'teal'}-bg`}
-                                >
-                                  {att.initials || 'PM'}
-                                </span>
-                              );
-                            })}
-                          </div>
-                          <span>{(meeting.attendees || []).length}</span>
-                        </div>
+                        {(meeting.attendees || []).length}
                       </td>
                       <td>{meeting.projectName || 'Workspace'}</td>
                       <td>

@@ -579,8 +579,25 @@ export const Messages: React.FC = () => {
       selectConversation(existing.id);
       return;
     }
+
+    const sharedProject = projects.find((project) => {
+      const memberUids = new Set([
+        project.creatorFirebaseUid || '',
+        ...project.acceptedMembers.map((member) =>
+          String(member.firebaseUid || member.firebase_uid || member.uid || member.userId || '')
+        )
+      ]);
+      return memberUids.has(currentUid) && memberUids.has(mate.firebaseUid);
+    });
+
+    if (!sharedProject) {
+      showDashboardToast('You need a shared project to start a direct message.', 'info');
+      return;
+    }
+
     await createConversation({
       type: 'direct',
+      projectId: sharedProject.projectId,
       memberFirebaseUids: [mate.firebaseUid]
     });
   };
@@ -1908,9 +1925,8 @@ export const Messages: React.FC = () => {
             {isSending ? (
               'Sending...'
             ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-                <line x1="22" y1="2" x2="11" y2="13" />
-                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M22.617 13q-.165.186-.38.31l-.095.048l-17.993 8.496h.001A1.498 1.498 0 0 1 2.1 19.97L4.696 13zM3.28 2.016a1.5 1.5 0 0 1 .873.135v.001l17.989 8.494l.094.05q.216.121.38.304H4.694L2.1 4.038l-.037-.106a1.5 1.5 0 0 1-.025-.775l.03-.11a1.5 1.5 0 0 1 1.212-1.03" />
               </svg>
             )}
           </button>

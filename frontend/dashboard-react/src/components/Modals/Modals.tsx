@@ -3157,18 +3157,24 @@ const CreateResourceModal: React.FC<{ initialProjectId?: string; resourceId?: st
         if (e.target === e.currentTarget) closeModal();
       }}
     >
-      <form className="modal" onSubmit={handleSubmit}>
-        <button type="button" className="close-modal" aria-label="Close" onClick={closeModal}>
-          ×
-        </button>
+      <form className="modal project-task-parent-form project-task-editor-modal meeting-schedule-modal" onSubmit={handleSubmit}>
+        <div className="project-task-editor-header">
+          <div>
+            <span className="messages-create-eyebrow">
+              {editing ? 'EDIT RESOURCE' : 'NEW RESOURCE'}
+            </span>
+            <h2>{editing ? 'Edit Pinned Resource' : 'Add Pinned Resource'}</h2>
+            <p className="modal-copy">
+              {editing
+                ? 'Update this project resource. Project members will be notified.'
+                : 'Pin a resource to one of your projects. Only that project’s members can view it.'}
+            </p>
+          </div>
+          <button type="button" className="close-modal" aria-label="Close" onClick={closeModal}>
+            ×
+          </button>
+        </div>
         <div className="modal-body">
-          <h2>{editing ? 'Edit Pinned Resource' : 'Add Pinned Resource'}</h2>
-          <p className="modal-copy">
-            {editing
-              ? 'Update this project resource. Project members will be notified.'
-              : 'Pin a resource to one of your projects. Only that project’s members can view it.'}
-          </p>
-
           <label>
             Project
             <select
@@ -3221,7 +3227,7 @@ const CreateResourceModal: React.FC<{ initialProjectId?: string; resourceId?: st
 
           <button
             type="submit"
-            className="primary-button gold full"
+            className="primary-button gold full project-task-submit-button meeting-schedule-submit"
             disabled={!ownedProjects.length || submitting}
           >
             {submitting

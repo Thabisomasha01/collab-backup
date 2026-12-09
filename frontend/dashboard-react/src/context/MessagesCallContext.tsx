@@ -428,6 +428,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   activeViewRef.current = activeView;
   const conversationsRef = useRef<Conversation[]>([]);
   conversationsRef.current = conversations;
+  const teammatesRef = useRef<TeammateRecord[]>([]);
   const activeCallRef = useRef<ActiveCallSession | null>(null);
   activeCallRef.current = activeCall;
   const incomingCallRef = useRef<NormalizedCallRecord | null>(null);
@@ -502,6 +503,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       return a.name.localeCompare(b.name);
     });
   }, [projects, accessibleMembers, conversations, currentUid, presenceMap]);
+  teammatesRef.current = teammates;
 
   // Update total unread count badge in DashboardContext whenever conversations change
   useEffect(() => {
@@ -664,6 +666,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const selectConversation = useCallback(
     (conversationId: string | null) => {
+      const previousConversationId = activeConversationIdRef.current;
+      if (previousConversationId !== conversationId) {
+        if (previousConversationId) {
+          socketRef.current?.emit('conversation:leave', previousConversationId);
+        }
+        activeConversationIdRef.current = conversationId;
+        if (conversationId && socketRef.current?.connected) {
+          socketRef.current.emit('conversation:join', conversationId);
+        }
+      }
       setActiveConversationId(conversationId);
       if (!conversationId) {
         setMessages([]);
@@ -1140,7 +1152,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     remoteStreamsRef.current.forEach((stream, uid) => {
       if (uid === currentUid || seen.has(uid)) return;
-      const mate = teammates.find((t) => t.firebaseUid === uid);
+      const mate = teammatesRef.current.find((t) => t.firebaseUid === uid);
       peers.push({
         firebaseUid: uid,
         name: mate?.name || 'Participant',
@@ -1152,7 +1164,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     });
 
     setRemotePeers(peers);
-  }, [currentUid, teammates]);
+  }, [currentUid]);
 
   const createPeerConnection = useCallback(
     async (remoteUid: string, shouldOffer: boolean) => {
@@ -1579,10 +1591,15 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           autoConnect: false,
           reconnection: true,
           reconnectionAttempts: Infinity,
-          transports: ['websocket', 'polling'],
+          transports: ['polling', 'websocket'],
           tryAllTransports: true
         });
         socketRef.current = socket;
+
+        socket.on('connect', () => {
+          const conversationId = activeConversationIdRef.current;
+          if (conversationId) socket.emit('conversation:join', conversationId);
+        });
 
         socket.on('connect_error', async (err: any) => {
           if (!tokenRefreshedOnce && /auth|token|expired/i.test(String(err?.message || ''))) {
