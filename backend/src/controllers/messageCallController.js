@@ -313,7 +313,7 @@ const startCall = async (req, res) => {
                 expires_at, ring_expires_at
              ) VALUES (
                 $1::uuid, $2::uuid, $3, $4, $5, $6, $7, 'ringing',
-                '', '', 'infinity'::timestamptz, NOW() + INTERVAL '5 minutes'
+                '', '', 'infinity'::timestamptz, 'infinity'::timestamptz
              )
              RETURNING created_at, ring_expires_at`,
             [
