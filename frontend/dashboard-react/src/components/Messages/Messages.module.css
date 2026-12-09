@@ -836,17 +836,67 @@
 
 .messages-conversation {
 
-    display: flex;
+    position: relative;
+    display: grid;
+    width: 100%;
     min-width: 0;
-    flex-direction: column;
-    gap: 3px;
-    padding: 10px;
+    grid-template-columns: 36px minmax(0, 1fr);
+    align-items: center;
+    gap: 9px;
+    padding: 9px 8px;
     border: 0;
-    border-radius: 7px;
+    border-radius: 8px;
     background: transparent;
     color: #3F3F46;
     text-align: left;
     cursor: pointer;
+
+}
+
+.messages-conversation-avatar {
+
+    position: relative;
+    display: grid;
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
+    place-items: center;
+    border: 1px solid #E4E7EC;
+    border-radius: 50%;
+    background: #EAF2EF;
+    color: #287B6E;
+    font: 750 10px 'DM Sans', sans-serif;
+
+}
+
+.messages-conversation-avatar img {
+
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+
+}
+
+.messages-conversation-online {
+
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 8px;
+    height: 8px;
+    border: 2px solid #FFFFFF;
+    border-radius: 50%;
+    background: #22C55E;
+
+}
+
+.messages-conversation-details {
+
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
 
 }
 
@@ -856,20 +906,22 @@
     min-width: 0;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
 
 }
 
 .messages-conversation:hover {
 
-    background: #F0F1F2;
+    background: #F8F8F9;
 
 }
 
 .messages-conversation:global(.active) {
 
-    background: #E8F2EF;
-    color: #165B51;
+    border: 1px solid #E4E7EC;
+    background: #FFFFFF;
+    color: #27272A;
+    box-shadow: 0 2px 8px rgba(24, 34, 48, .08);
 
 }
 
@@ -878,7 +930,29 @@
     overflow: hidden;
     min-width: 0;
     flex: 1;
+    color: #27272A;
     font-size: 12px;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+}
+
+.messages-conversation-date {
+
+    flex: 0 0 auto;
+    color: #A1A1AA;
+    font-size: 9px;
+    font-variant-numeric: tabular-nums;
+
+}
+
+.messages-conversation-category {
+
+    overflow: hidden;
+    color: #287B6E;
+    font-size: 9px;
+    font-weight: 650;
     text-overflow: ellipsis;
     white-space: nowrap;
 
@@ -892,6 +966,9 @@
 
 .messages-unread-count {
 
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
     display: inline-grid;
     min-width: 18px;
     height: 18px;
@@ -2223,10 +2300,7 @@
 
 .messages-send-button:disabled {
 
-    opacity: 1;
-    background: #E6D391;
-    color: #62531E;
-    box-shadow: none;
+    opacity: .55;
     cursor: not-allowed;
     transform: none;
 
@@ -2962,6 +3036,54 @@ form.messages-forward-modal .messages-forward-recipient {
 :global(body.dark-mode) .messages-conversation {
 
     color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) .messages-conversation:hover {
+
+    background: #252530;
+
+}
+
+:global(body.dark-mode) .messages-conversation:global(.active) {
+
+    border-color: #34343F;
+    background: #202028;
+    color: #F4F4F6;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
+
+}
+
+:global(body.dark-mode) .messages-conversation-name {
+
+    color: #F4F4F6;
+
+}
+
+:global(body.dark-mode) .messages-conversation-date,
+:global(body.dark-mode) .messages-conversation-preview {
+
+    color: #A1A1AA;
+
+}
+
+:global(body.dark-mode) .messages-conversation-category {
+
+    color: #82C7B6;
+
+}
+
+:global(body.dark-mode) .messages-conversation-avatar {
+
+    border-color: #383844;
+    background: #252B29;
+    color: #A7F3D0;
+
+}
+
+:global(body.dark-mode) .messages-conversation-online {
+
+    border-color: #16161C;
 
 }
 

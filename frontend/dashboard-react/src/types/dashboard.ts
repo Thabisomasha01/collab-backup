@@ -484,6 +484,7 @@ export interface ChatParticipant {
   profile_image?: string;
   photoURL?: string;
   role?: string;
+  industry?: string;
   online?: boolean;
   isOnline?: boolean;
   is_online?: boolean;

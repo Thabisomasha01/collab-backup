@@ -55,6 +55,15 @@ function formatLastSeen(iso?: string | null): string {
   return `Last seen ${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 }
 
+function formatConversationDate(iso?: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${day}.${month}.${date.getFullYear()}`;
+}
+
 function normalizePeaks(peaks?: number[]): number[] {
   const out: number[] = [];
   if (Array.isArray(peaks) && peaks.length) {
@@ -973,6 +982,17 @@ export const Messages: React.FC = () => {
     const isActive = conv.id === activeConversationId;
     const unread = Number(conv.unreadCount) || 0;
     const { displayName, isDirect, isOnline } = getConversationDisplay(conv);
+    const peer = isDirect
+      ? conv.participants?.find((participant) => participant.firebaseUid !== currentUid)
+      : undefined;
+    const avatarSource = peer ? getAvatarSource(peer) : '';
+    const avatarInitials = peer?.initials || getUserInitials(displayName);
+    const category = isDirect
+      ? peer?.role || peer?.industry || 'Member'
+      : conv.type === 'group'
+        ? 'Group chat'
+        : 'Project channel';
+
     return (
       <button
         key={conv.id}
@@ -980,16 +1000,29 @@ export const Messages: React.FC = () => {
         className={cx('messages-conversation', isActive && 'active', unread > 0 && 'has-unread')}
         onClick={() => selectConversation(conv.id)}
       >
-        <div className={cx('messages-conversation-title-row')}>
-          <span className={cx('messages-conversation-name')}>
-            {isDirect && isOnline ? '● ' : conv.type === 'channel' ? '# ' : ''}
-            {displayName}
-          </span>
-          {unread > 0 && <span className={cx('messages-unread-count')}>{unread}</span>}
-        </div>
-        <span className={cx('messages-conversation-preview')}>
-          {conv.lastMessageText || 'No messages yet'}
+        <span className={cx('messages-conversation-avatar')}>
+          {avatarSource ? (
+            <img src={avatarSource} alt="" />
+          ) : (
+            avatarInitials
+          )}
+          {isDirect && isOnline && <span className={cx('messages-conversation-online')} />}
         </span>
+
+        <span className={cx('messages-conversation-details')}>
+          <span className={cx('messages-conversation-title-row')}>
+            <strong className={cx('messages-conversation-name')}>{displayName}</strong>
+            <time className={cx('messages-conversation-date')} dateTime={conv.lastMessageAt || undefined}>
+              {formatConversationDate(conv.lastMessageAt)}
+            </time>
+          </span>
+          <span className={cx('messages-conversation-category')}>{category}</span>
+          <span className={cx('messages-conversation-preview')}>
+            {conv.lastMessageText || 'No messages yet'}
+          </span>
+        </span>
+
+        {unread > 0 && <span className={cx('messages-unread-count')}>{unread}</span>}
       </button>
     );
   };
@@ -1340,9 +1373,8 @@ export const Messages: React.FC = () => {
                 );
                 const isReadByOther =
                   isOwn &&
-                  (Boolean(msg.readAt) ||
-                    (Array.isArray(msg.readBy) &&
-                      msg.readBy.some((u) => u && u !== currentUid)));
+                  Array.isArray(msg.readBy) &&
+                  msg.readBy.some((u) => u && u !== currentUid);
 
                 return (
                   <div

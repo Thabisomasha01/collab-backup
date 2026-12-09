@@ -297,7 +297,8 @@ export function normalizeConversation(raw: any): Conversation {
       profileImage: m?.profile_image || m?.profileImage || m?.photoURL || m?.avatar || '',
       initials: m?.initials || getUserInitials(name),
       tone: m?.tone || 'teal',
-      role: m?.role || 'Member',
+      role: String(m?.role || m?.profession || m?.industry || '').trim(),
+      industry: String(m?.industry || '').trim(),
       isOnline: Boolean(m?.is_online ?? m?.isOnline),
       lastSeenAt: m?.last_seen_at || m?.lastSeenAt || null
     };

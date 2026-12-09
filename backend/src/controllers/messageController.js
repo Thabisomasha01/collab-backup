@@ -265,6 +265,8 @@ const getConversations = async (req, res) => {
                             'email', m.email,
                             'name', m.display_name,
                             'profileImage', COALESCE(up.profile_image, ''),
+                            'role', COALESCE(up.role, ''),
+                            'industry', COALESCE(up.industry, ''),
                             'last_seen_at', presence.last_seen_at,
                             'is_online', COALESCE(presence.is_online, FALSE),
                             'last_read_at', m.last_read_at
@@ -433,7 +435,9 @@ const createConversation = async (req, res) => {
         }
         const memberResult = await query(
             `SELECT member.firebase_uid, member.email, member.display_name,
-                    COALESCE(profile.profile_image, '') AS profile_image
+                    COALESCE(profile.profile_image, '') AS profile_image,
+                    COALESCE(profile.role, '') AS role,
+                    COALESCE(profile.industry, '') AS industry
              FROM message_conversation_members member
              LEFT JOIN user_profiles profile ON profile.firebase_uid = member.firebase_uid
              WHERE member.conversation_id = $1::uuid`,
@@ -452,7 +456,9 @@ const createConversation = async (req, res) => {
                         firebaseUid: member.firebase_uid,
                         email: member.email,
                         name: member.display_name,
-                        profileImage: member.profile_image
+                        profileImage: member.profile_image,
+                        role: member.role,
+                        industry: member.industry
                     }))
                 }
             }
