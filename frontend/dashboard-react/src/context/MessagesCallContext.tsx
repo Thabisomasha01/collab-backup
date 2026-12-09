@@ -1361,17 +1361,24 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         const cur = activeCallRef.current;
         if (!cur || cur.call.callId !== call.callId || cur.call.status !== 'ringing') return;
         try {
-          await api.post(
+          const response = await api.post(
             `/messages/conversations/${encodeURIComponent(call.conversationId)}/calls/${encodeURIComponent(call.callId)}/missed`,
             {}
           );
+          const retryMs = Number(response?.data?.retry_after_ms || 0);
+          if (response?.code === 'CALL_NOT_EXPIRED' && retryMs > 0) {
+            ringTimeoutRef.current = window.setTimeout(tryMarkMissed, retryMs + 120);
+            return;
+          }
           cleanupWebRtc();
           setActiveCall(null);
           fetchConversationThread(call.conversationId);
         } catch (err: any) {
-          const retryMs = Number(err?.data?.retry_after_ms || err?.retry_after_ms || 0);
+          const retryMs = Number(
+            err?.payload?.data?.retry_after_ms || err?.data?.retry_after_ms || err?.retry_after_ms || 0
+          );
           if (err?.status === 409 && retryMs > 0) {
-            missedCallRetryTimerRef.current = window.setTimeout(tryMarkMissed, retryMs + 120);
+            ringTimeoutRef.current = window.setTimeout(tryMarkMissed, retryMs + 120);
           }
         }
       };

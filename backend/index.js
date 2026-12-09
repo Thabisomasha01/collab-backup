@@ -15,7 +15,7 @@ const { attachMessageSocket } = require('./src/realtime/messageSocket');
 const { sweepTaskDeadlines } = require('./src/services/taskDeadlineService');
 const { syncAllConnectedGoogleCalendars } = require('./src/services/googleCalendarService');
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = Number(process.env.PORT) || 3001;
 let migrationsReady = false;
 let initPromise = null;
 

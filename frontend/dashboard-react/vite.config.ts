@@ -7,14 +7,15 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 3000,
+    strictPort: true,
     allowedHosts: true,
     proxy: {
       '/api': {
-        target: 'https://collab-backup-backend.onrender.com',
+        target: 'http://localhost:3001',
         changeOrigin: true
       },
       '/socket.io': {
-        target: 'https://collab-backup-backend.onrender.com',
+        target: 'http://localhost:3001',
         changeOrigin: true,
         ws: true
       }
