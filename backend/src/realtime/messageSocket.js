@@ -328,7 +328,7 @@ const attachMessageSocket = server => {
                        AND participant.firebase_uid = $2
                        AND participant.status = 'accepted'
                        AND call.status IN ('ringing', 'accepted')
-                       AND call.expires_at > NOW()`,
+                       AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())`,
                     [callId, uid]
                 );
                 const call = callResult.rows[0];
@@ -400,7 +400,8 @@ const attachMessageSocket = server => {
                                              ON recipient.call_id = call.call_id AND recipient.firebase_uid = $4
                      WHERE call.call_id = $1::uuid
                        AND call.conversation_id = $2::uuid
-                       AND call.expires_at > NOW()`,
+                                             AND call.status IN ('ringing', 'accepted')
+                                             AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())`,
                                         [callId, conversationId, uid, targetUid]
                 );
                 const call = callResult.rows[0];
@@ -478,7 +479,6 @@ const attachMessageSocket = server => {
                      WHERE participant.firebase_uid = $1
                        AND participant.status = 'ringing'
                        AND call.status IN ('ringing', 'accepted')
-                       AND call.expires_at > NOW()
                        AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())
                      ORDER BY participant.invited_at DESC
                      LIMIT 10`,

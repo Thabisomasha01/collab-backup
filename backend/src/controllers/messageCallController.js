@@ -313,7 +313,7 @@ const startCall = async (req, res) => {
                 expires_at, ring_expires_at
              ) VALUES (
                 $1::uuid, $2::uuid, $3, $4, $5, $6, $7, 'ringing',
-                '', '', NOW() + INTERVAL '1 hour', NOW() + INTERVAL '90 seconds'
+                '', '', 'infinity'::timestamptz, NOW() + INTERVAL '5 minutes'
              )
              RETURNING created_at, ring_expires_at`,
             [
@@ -437,7 +437,7 @@ const inviteCallParticipants = async (req, res) => {
         );
         const call = callResult.rows[0];
         if (!call || call.caller_uid !== req.firebaseUid ||
-            !['ringing', 'accepted'].includes(call.status) || new Date(call.expires_at) <= new Date()) {
+            !['ringing', 'accepted'].includes(call.status)) {
             await client.query('ROLLBACK');
             return res.status(409).json({
                 success: false, code: 'CALL_NOT_ACTIVE', message: 'Only the caller can invite members to an active call.'
@@ -577,7 +577,6 @@ const joinInvitedCall = async (req, res) => {
                AND participant.firebase_uid = $3
                AND participant.status IN ('ringing', 'accepted')
                AND call.status IN ('ringing', 'accepted')
-               AND call.expires_at > NOW()
                AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())
              FOR UPDATE OF call, participant`,
             [callId, conversationId, req.firebaseUid]
@@ -838,8 +837,8 @@ const updateCall = async (req, res) => {
                     message: 'This call can no longer be accepted.'
                 });
             }
-            const expired = new Date(call.expires_at) <= new Date() ||
-                (call.status === 'ringing' && new Date(call.ring_expires_at) <= new Date());
+            const expired = call.status === 'ringing' &&
+                new Date(call.ring_expires_at) <= new Date();
             if (expired) {
                 await client.query(
                     `UPDATE message_calls SET status = 'missed', ended_at = NOW()
