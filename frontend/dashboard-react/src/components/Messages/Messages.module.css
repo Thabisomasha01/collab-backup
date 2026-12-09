@@ -1984,7 +1984,7 @@
 .message-add-reaction-wrap {
 
     position: absolute;
-    z-index: 2;
+    z-index: 5;
     top: 5px;
     right: auto;
     left: calc(100% + 5px);
@@ -1994,9 +1994,27 @@
 
 }
 
+.message-add-reaction-wrap::before {
+
+    position: absolute;
+    top: 0;
+    left: -10px;
+    width: 14px;
+    height: 100%;
+    content: '';
+
+}
+
 .message-row.own .message-add-reaction-wrap {
 
     right: calc(100% + 5px);
+    left: auto;
+
+}
+
+.message-row.own .message-add-reaction-wrap::before {
+
+    right: -10px;
     left: auto;
 
 }
@@ -2010,11 +2028,24 @@
 
 .message-add-reaction {
 
-    width: 28px;
-    min-width: 28px;
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
     box-sizing: border-box;
-    font-size: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
     color: #71717A;
+    font-size: 24px;
+    line-height: 1;
+
+}
+
+.message-add-reaction:hover, .message-add-reaction:focus-visible {
+
+    background: transparent;
+    color: #F0B640;
 
 }
 
@@ -2129,6 +2160,14 @@
 
 }
 
+.message-action-option.has-icon {
+
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+}
+
 .message-action-option:hover {
 
     background: #F1F5F4;
@@ -2190,14 +2229,19 @@
 
     right: 4px;
     bottom: calc(100% + 8px);
+    z-index: 10000;
+    pointer-events: auto;
 
 }
 
 .messages-emoji-choice {
 
+    position: relative;
+    z-index: 1;
     display: grid;
     width: 32px;
     height: 32px;
+    pointer-events: auto;
     place-items: center;
     border: 0;
     border-radius: 6px;
@@ -2207,9 +2251,13 @@
 
 }
 
-.messages-emoji-choice:hover {
+.messages-emoji-choice:hover,
+.messages-emoji-choice:focus-visible,
+.messages-emoji-choice:active {
 
-    background: #F0F1F2;
+    background: #E9F5EF;
+    outline: 2px solid #287B6E;
+    outline-offset: 1px;
 
 }
 
@@ -2432,11 +2480,22 @@
 
 .messages-emoji-toggle {
 
+    position: relative;
+    z-index: 2;
     width: 36px;
     height: 38px;
     flex: 0 0 36px;
     border-radius: 7px;
+    padding: 7px;
     font-size: 18px;
+
+}
+
+.messages-emoji-toggle svg {
+
+    width: 22px;
+    height: 22px;
+    display: block;
 
 }
 
@@ -3446,10 +3505,18 @@ form.messages-forward-modal .messages-forward-recipient {
 
 }
 
-:global(body.dark-mode) .message-reaction, :global(body.dark-mode) .message-add-reaction, :global(body.dark-mode) .messages-emoji-toggle, :global(body.dark-mode) .messages-emoji-menu, :global(body.dark-mode) .messages-emoji-picker {
+:global(body.dark-mode) .message-reaction, :global(body.dark-mode) .messages-emoji-toggle, :global(body.dark-mode) .messages-emoji-menu, :global(body.dark-mode) .messages-emoji-picker {
 
     background: #202028;
     border-color: #383844;
+    color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) .message-add-reaction {
+
+    border: 0;
+    background: transparent;
     color: #E4E4E7;
 
 }

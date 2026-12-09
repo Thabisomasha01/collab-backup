@@ -113,13 +113,14 @@ export const Sidebar: React.FC = () => {
             </g>
           </svg>
           Messages{' '}
-          <b
-            id="messages-nav-badge"
-            className={cx('messages-nav-badge')}
-            hidden={messagesUnreadCount === 0}
-          >
-            {messagesUnreadCount}
-          </b>
+          {messagesUnreadCount > 0 && (
+            <b
+              id="messages-nav-badge"
+              className={cx('messages-nav-badge')}
+            >
+              {messagesUnreadCount}
+            </b>
+          )}
         </a>
 
         <a

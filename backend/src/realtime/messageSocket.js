@@ -58,10 +58,14 @@ const setPresence = async (uid, isOnline) => {
         [uid, isOnline]
     );
     if (!result.rowCount) return
+    const presenceTimestamp = new Date().toISOString();
     const presence = {
+        firebaseUid: uid,
         firebase_uid: uid,
+        isOnline: isOnline,
         is_online: isOnline,
-        last_seen_at: new Date().toISOString()
+        lastSeenAt: presenceTimestamp,
+        last_seen_at: presenceTimestamp
     }
     try {
         io?.to(userRoom(uid)).emit('presence:updated', presence)

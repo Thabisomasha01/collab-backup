@@ -460,6 +460,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const ringAudioRef = useRef<HTMLAudioElement | null>(null);
   const ringSynthStopRef = useRef<(() => void) | null>(null);
   const missedCallRetryTimerRef = useRef<number | null>(null);
+  const seenUnreadMessageIdsRef = useRef<Set<string>>(new Set());
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
 
@@ -1639,10 +1640,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         socket.on('presence:updated', (payload: any) => {
           const uid = String(payload?.firebaseUid || payload?.firebase_uid || '');
           if (!uid) return;
+          const incomingOnline = payload.isOnline ?? payload.is_online;
           setPresenceMap((prev) => ({
             ...prev,
             [uid]: {
-              isOnline: Boolean(payload.isOnline ?? payload.is_online),
+              isOnline: typeof incomingOnline === 'boolean'
+                ? incomingOnline
+                : Boolean(prev[uid]?.isOnline),
               lastSeenAt: payload.lastSeenAt ?? payload.last_seen_at ?? prev[uid]?.lastSeenAt ?? null
             }
           }));
@@ -1708,9 +1712,22 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             });
           }
 
+          const unreadKey = msg.clientMessageId || msg.id;
+          const shouldIncrementUnread =
+            !viewingThisThread &&
+            msg.senderFirebaseUid !== firebaseUser.uid &&
+            Boolean(unreadKey) &&
+            !seenUnreadMessageIdsRef.current.has(unreadKey);
+          if (shouldIncrementUnread) {
+            seenUnreadMessageIdsRef.current.add(unreadKey);
+            setMessagesUnreadCount((prevCount) => prevCount + 1);
+          }
+
           setConversations((prev) => {
+            let foundConversation = false;
             const next = prev.map((c) => {
               if (c.id !== convId) return c;
+              foundConversation = true;
               return {
                 ...c,
                 lastMessageText: msg.body || (msg.attachments?.length ? 'Attachment' : ''),
@@ -1721,6 +1738,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                     : (Number(c.unreadCount) || 0) + 1
               };
             });
+            if (!foundConversation) {
+              refreshConversations({ selectLatest: false }).catch(() => {});
+            }
             return next.sort(
               (a, b) =>
                 new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()

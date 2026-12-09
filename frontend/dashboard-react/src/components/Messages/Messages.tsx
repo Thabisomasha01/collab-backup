@@ -519,7 +519,9 @@ export const Messages: React.FC = () => {
         const peer = (conv.participants || []).find((p) => p.firebaseUid !== currentUid);
         const peerUid = peer?.firebaseUid || '';
         const presence = peerUid ? presenceMap[peerUid] : undefined;
-        const isOnline = presence !== undefined ? presence.isOnline : Boolean(peer?.isOnline);
+        const isOnline = Boolean(
+          presence?.isOnline ?? peer?.isOnline
+        );
         const lastSeenAt = presence?.lastSeenAt ?? peer?.lastSeenAt ?? null;
         return {
           displayName: peer?.name || conv.name || 'Direct Message',
@@ -1604,7 +1606,7 @@ export const Messages: React.FC = () => {
                                   );
                                 }}
                               >
-                                ☺
+                                🤗
                               </button>
                               <div
                                 className={cx('messages-emoji-menu')}
@@ -1653,7 +1655,7 @@ export const Messages: React.FC = () => {
                               >
                                 <button
                                   type="button"
-                                  className={cx('message-action-option')}
+                                  className={cx('message-action-option', 'has-icon')}
                                   onClick={() => {
                                     setOpenMessageMenuId(null);
                                     setEditingMsg(null);
@@ -1661,12 +1663,15 @@ export const Messages: React.FC = () => {
                                     inputRef.current?.focus();
                                   }}
                                 >
-                                  Reply
+                                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                                    <path fill="currentColor" d="M19 19v-4q0-1.25-.875-2.125T16 12H6.825l3.6 3.6L9 17l-6-6l6-6l1.425 1.4l-3.6 3.6H16q2.075 0 3.538 1.463T21 15v4z" />
+                                  </svg>
+                                  <span>Reply</span>
                                 </button>
                                 {isOwn && (
                                   <button
                                     type="button"
-                                    className={cx('message-action-option')}
+                                    className={cx('message-action-option', 'has-icon')}
                                     onClick={() => {
                                       setOpenMessageMenuId(null);
                                       setReplyingTo(null);
@@ -1675,12 +1680,15 @@ export const Messages: React.FC = () => {
                                       inputRef.current?.focus();
                                     }}
                                   >
-                                    Edit message
+                                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                                      <path fill="currentColor" d="m9.896 20l1-1H21v1zM4 20v-2.52L17.18 4.288q.122-.121.324-.204t.41-.083q.188 0 .377.076q.19.076.355.216l1.068 1.073q.14.166.213.355q.073.19.073.372q0 .208-.08.407t-.207.326L6.52 20zM17.504 7.589L19 6.111L17.889 5l-1.477 1.496z" />
+                                    </svg>
+                                    <span>Edit message</span>
                                   </button>
                                 )}
                                 <button
                                   type="button"
-                                  className={cx('message-action-option')}
+                                  className={cx('message-action-option', !msg.linkedTaskId && 'has-icon')}
                                   onClick={() => {
                                     setOpenMessageMenuId(null);
                                     if (msg.linkedTaskId) {
@@ -1690,31 +1698,44 @@ export const Messages: React.FC = () => {
                                     }
                                   }}
                                 >
-                                  {msg.linkedTaskId ? 'Open linked task' : 'Convert to task'}
+                                  {!msg.linkedTaskId && (
+                                    <svg viewBox="0 0 48 48" width="16" height="16" aria-hidden="true">
+                                      <path fill="currentColor" fillRule="evenodd" d="M38.83 2.905c-.103-.885-.615-1.692-1.45-2.116c-.821-.417-1.745-.36-2.498.023c-.663.338-1.643.88-2.985 1.727c-1.012.639-1.743 1.183-2.274 1.636c-.722.616-1.195 1.506-1.195 2.51c0 1.005.473 1.895 1.195 2.51c.53.454 1.262.998 2.274 1.637c1.342.847 2.322 1.39 2.985 1.727c.753.383 1.677.44 2.498.023c.835-.424 1.347-1.23 1.45-2.115c.06-.512.115-1.205.145-2.143q.795.07 1.445.145c1.168.135 2.025.98 2.175 2.172a66 66 0 0 1 .408 4.655a2 2 0 0 0 3.994-.22a70 70 0 0 0-.433-4.937c-.38-2.993-2.662-5.295-5.685-5.644a54 54 0 0 0-1.935-.187a22 22 0 0 0-.113-1.403M4.998 33.019a2 2 0 1 0-3.994.22c.111 2.016.27 3.651.432 4.933c.378 2.995 2.663 5.299 5.688 5.648a62 62 0 0 0 1.935.172q.045.555.11 1.103c.103.886.615 1.692 1.45 2.116c.821.417 1.746.36 2.498-.023c1.748-.89 3.631-1.973 5.26-3.363c.721-.616 1.194-1.506 1.194-2.51c0-1.005-.473-1.895-1.194-2.51c-1.629-1.39-3.512-2.473-5.26-3.364c-.753-.383-1.677-.44-2.498-.023c-.835.424-1.347 1.23-1.45 2.116a32 32 0 0 0-.19 2.44a48 48 0 0 1-1.396-.127c-1.17-.135-2.028-.983-2.178-2.176c-.15-1.185-.3-2.728-.407-4.652M15.57 1.009c-2.837-.037-5.696.014-8.555.217c-3.134.223-5.532 2.666-5.732 5.787a141 141 0 0 0 0 17.966c.2 3.12 2.598 5.564 5.732 5.786c3.607.256 7.223.287 10.81.165a2 2 0 1 0-.136-3.998c-3.475.119-6.948.088-10.391-.157c-1.12-.079-1.95-.91-2.023-2.052a137 137 0 0 1 0-17.454c.073-1.142.903-1.973 2.023-2.053a97 97 0 0 1 7.76-.212c.024.713.056 1.434.09 2.177a5.823 5.823 0 0 0 5.555 5.561c.626.03 1.5.059 2.263.082l.014 1.48a2 2 0 1 0 4-.037l-.018-1.934a2.3 2.3 0 0 0-.059-.49c-.593-2.547-2.084-4.97-3.979-6.864c-1.893-1.894-4.325-3.394-6.935-3.925a2.3 2.3 0 0 0-.419-.045M34 21c-2.846 0-5.09.1-6.73.217c-1.127.08-1.957.914-2.03 2.054C25.115 25.219 25 28.076 25 32s.115 6.78.24 8.73c.073 1.14.903 1.973 2.03 2.053c1.64.116 3.884.217 6.73.217s5.09-.1 6.73-.217c1.127-.08 1.957-.914 2.03-2.054c.125-1.948.24-4.805.24-8.729q0-1.717-.027-3.167a162 162 0 0 1-2.275-.09a5.827 5.827 0 0 1-5.563-5.562c-.032-.706-.062-1.447-.086-2.176Q34.54 21 34 21m-7.013-3.773A100 100 0 0 1 34 17q.822 0 1.58.01a2 2 0 0 1 .367.04c.657.131 3.834.903 6.967 4.036c2.917 2.917 3.787 5.872 4 6.792q.045.202.05.408q.035 1.678.036 3.714c0 4.001-.117 6.944-.248 8.985c-.2 3.124-2.603 5.566-5.738 5.788A100 100 0 0 1 34 47c-2.94 0-5.278-.104-7.013-.227c-3.136-.222-5.539-2.664-5.74-5.788C21.118 38.944 21 36.001 21 32s.117-6.944.248-8.985c.2-3.124 2.603-5.566 5.739-5.788" />
+                                    </svg>
+                                  )}
+                                  <span>{msg.linkedTaskId ? 'Open linked task' : 'Convert to task'}</span>
                                 </button>
                                 <button
                                   type="button"
-                                  className={cx('message-action-option')}
+                                  className={cx('message-action-option', 'has-icon')}
                                   onClick={() => {
                                     setOpenMessageMenuId(null);
                                     toggleDecisionMessage(msg.id, !msg.isDecision);
                                   }}
                                 >
-                                  {msg.isDecision ? 'Unmark decision' : 'Mark as decision'}
+                                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" aria-hidden="true">
+                                    <path d="m12.57 3.32l2.61 2.61q.57.57 0 1.14l-2.61 2.61q-.57.57-1.14 0L8.82 7.07q-.57-.57 0-1.14l2.61-2.61q.57-.57 1.14 0M12 10.25v2.25m-6 2.75V12.5h12v2.75" />
+                                    <rect width="6.5" height="6" x="2.75" y="15.25" rx="1.75" />
+                                    <rect width="6.5" height="6" x="14.75" y="15.25" rx="1.75" />
+                                  </svg>
+                                  <span>{msg.isDecision ? 'Unmark decision' : 'Mark as decision'}</span>
                                 </button>
                                 <button
                                   type="button"
-                                  className={cx('message-action-option')}
+                                  className={cx('message-action-option', 'has-icon')}
                                   onClick={() => {
                                     setOpenMessageMenuId(null);
                                     togglePinMessage(msg.id, !msg.isPinned);
                                   }}
                                 >
-                                  {msg.isPinned ? 'Unpin message' : 'Pin message'}
+                                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                                    <path fill="currentColor" d="M14 12.41V5h1V4H8v1h1v7.41l-2 2V15h9v-.59zM17 14v2h-5v4.5l-.5 1.5l-.5-1.5V16H6v-2l2-2V6H7V3h9v3h-1v6z" />
+                                  </svg>
+                                  <span>{msg.isPinned ? 'Unpin message' : 'Pin message'}</span>
                                 </button>
                                 <button
                                   type="button"
-                                  className={cx('message-action-option')}
+                                  className={cx('message-action-option', 'has-icon')}
                                   onClick={() => {
                                     setOpenMessageMenuId(null);
                                     setForwardMsg(msg);
@@ -1722,28 +1743,37 @@ export const Messages: React.FC = () => {
                                     setForwardSearch('');
                                   }}
                                 >
-                                  Forward
+                                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" aria-hidden="true">
+                                    <path d="M16 4L22 10L16 16M22 10L6 10C3.7909 10 2 11.7909 2 14L2 20" />
+                                  </svg>
+                                  <span>Forward</span>
                                 </button>
                                 <button
                                   type="button"
-                                  className={cx('message-action-option', 'destructive')}
+                                  className={cx('message-action-option', 'destructive', 'has-icon')}
                                   onClick={() => {
                                     setOpenMessageMenuId(null);
                                     deleteMessage(msg.id, 'me');
                                   }}
                                 >
-                                  Delete for me
+                                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeMiterlimit="10" aria-hidden="true">
+                                    <path d="m19.75 12.25l.75-6.75h-1.75m-15.4 7.65l.775 6.975M8.5 23.5h10l1.25-11.25M11 5.5H2.5l.85 7.65M8.5 5.5h7.75M4.125 20.125L4.5 23.5h4m11.25-11.25L8.5 23.5m10.25-18L4.125 20.125M3.35 13.15L11 5.5m-7.75 6.75L14.5 23.5M4.25 5.5l14.625 14.625m.775-6.975L12 5.5M.5 5.5h22" />
+                                  </svg>
+                                  <span>Delete for me</span>
                                 </button>
                                 {isOwn && (
                                   <button
                                     type="button"
-                                    className={cx('message-action-option', 'destructive')}
+                                    className={cx('message-action-option', 'destructive', 'has-icon')}
                                     onClick={() => {
                                       setOpenMessageMenuId(null);
                                       deleteMessage(msg.id, 'everyone');
                                     }}
                                   >
-                                    Delete for everyone
+                                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeMiterlimit="10" aria-hidden="true">
+                                      <path d="m19.75 12.25l.75-6.75h-1.75m-15.4 7.65l.775 6.975M8.5 23.5h10l1.25-11.25M11 5.5H2.5l.85 7.65M8.5 5.5h7.75M4.125 20.125L4.5 23.5h4m11.25-11.25L8.5 23.5m10.25-18L4.125 20.125M3.35 13.15L11 5.5m-7.75 6.75L14.5 23.5M4.25 5.5l14.625 14.625m.775-6.975L12 5.5M.5 5.5h22" />
+                                    </svg>
+                                    <span>Delete for everyone</span>
                                   </button>
                                 )}
                               </div>
@@ -1987,7 +2017,14 @@ export const Messages: React.FC = () => {
               disabled={!activeConversationId}
               onClick={() => setComposerEmojiOpen((prev) => !prev)}
             >
-              ☺
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <g fill="none">
+                  <path fill="#ffef5e" d="M12 23c6.075 0 11-4.925 11-11S18.075 1 12 1S1 5.925 1 12s4.925 11 11 11" />
+                  <path fill="#fff9bf" d="M12 4.826a11.8 11.8 0 0 1 10.994 7.517c0-.114.006-.228.006-.343a11 11 0 1 0-21.994.343A11.8 11.8 0 0 1 12 4.826" />
+                  <path stroke="#191919" strokeLinecap="round" strokeLinejoin="round" d="M14.39 9.505a2.256 2.256 0 0 0 3.827 0m-8.609 0a2.256 2.256 0 0 1-3.826 0m.478 5.843a6.218 6.218 0 0 0 11.479 0" />
+                  <path stroke="#191919" strokeLinecap="round" strokeLinejoin="round" d="M12 23c6.075 0 11-4.925 11-11S18.075 1 12 1S1 5.925 1 12s4.925 11 11 11" />
+                </g>
+              </svg>
             </button>
             <div
               id="messages-emoji-picker"

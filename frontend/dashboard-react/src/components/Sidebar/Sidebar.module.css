@@ -84,6 +84,24 @@
 
 }
 
+.nav-item .messages-nav-badge {
+
+    display: grid;
+    width: 16px;
+    min-width: 16px;
+    height: 16px;
+    margin-left: auto;
+    padding: 0;
+    place-items: center;
+    border-radius: 50%;
+    background: #EF4444;
+    color: #FFFFFF;
+    font-size: 9px;
+    font-weight: 700;
+    line-height: 1;
+
+}
+
 .nav-label {
 
     padding: 0 12px 10px;
