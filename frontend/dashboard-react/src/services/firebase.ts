@@ -22,12 +22,12 @@ export const firebaseAuth = initializeAuth(firebaseApp, {
 });
 export const firestoreDb = getFirestore(firebaseApp);
 
-const configuredApiBaseUrl = window.COLLAB_API_BASE_URL?.trim();
+const configuredApiBaseUrl =
+  import.meta.env.VITE_API_BASE_URL?.trim() || window.COLLAB_API_BASE_URL?.trim();
 
 export const apiBaseUrl = (
-  import.meta.env.DEV
-    ? ''
-    : configuredApiBaseUrl || 'https://collab-backup-backend.onrender.com'
+  configuredApiBaseUrl ||
+  (import.meta.env.DEV ? '' : 'https://collab-backup-backend.onrender.com')
 ).replace(/\/+$/, '');
 
 export async function markCurrentUserOffline(): Promise<void> {
