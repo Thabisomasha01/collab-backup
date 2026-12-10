@@ -1433,9 +1433,13 @@ const InviteCollaboratorModal: React.FC<{ initialProjectId?: string }> = ({
         `${currentUser.name || 'Project creator'} invited ${selectedUsers.map((u) => u.name).join(', ')} to ${targetProj?.name}.`,
         'userPlus'
       );
+      const invitedNames = selectedUsers.map((user) => user.name || user.email);
+      const invitedPeople = invitedNames.length > 1
+        ? `${invitedNames.slice(0, -1).join(', ')}${invitedNames.length > 2 ? ',' : ''} and ${invitedNames.at(-1)}`
+        : invitedNames[0] || 'Someone';
       pushNotification(
         'Invitation Sent',
-        `${selectedUsers.length} ${selectedUsers.length === 1 ? 'person has' : 'people have'} been invited to ${targetProj?.name}.`,
+        `${invitedPeople} ${selectedUsers.length === 1 ? 'has' : 'have'} been invited to ${targetProj?.name}.`,
         '✉️',
         'blue-bg'
       );

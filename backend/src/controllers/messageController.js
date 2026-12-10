@@ -603,6 +603,7 @@ const getMessages = async (req, res) => {
             `SELECT msg.message_id::text AS message_id,
                     msg.conversation_id::text AS conversation_id,
                     msg.sender_firebase_uid, msg.sender_email, msg.sender_name,
+                    COALESCE(profile.profile_image, '') AS sender_profile_image,
                     msg.body, msg.reply_to_message_id::text AS reply_to_message_id,
                     msg.reply_to_body, msg.reply_to_sender_name,
                     msg.attachments, msg.forwarded_from, msg.is_pinned, msg.is_decision,
@@ -616,6 +617,8 @@ const getMessages = async (req, res) => {
              FROM messages msg
              LEFT JOIN message_hidden_for hidden
                ON hidden.message_id = msg.message_id AND hidden.firebase_uid = $2
+                         LEFT JOIN user_profiles profile
+                             ON profile.firebase_uid = msg.sender_firebase_uid
                          LEFT JOIN LATERAL (
                                  SELECT task_id, title, project_id
                                  FROM project_tasks
@@ -722,8 +725,11 @@ const createMessage = async (req, res) => {
             const conversation = await getConversation(req.params.conversationId, req.firebaseUid, client);
             if (!conversation) return { error: 'CONVERSATION_NOT_FOUND' };
             const senderResult = await client.query(
-                `SELECT email, display_name FROM message_conversation_members
-                 WHERE conversation_id = $1::uuid AND firebase_uid = $2`,
+                `SELECT member.email, member.display_name,
+                        COALESCE(profile.profile_image, '') AS profile_image
+                 FROM message_conversation_members member
+                 LEFT JOIN user_profiles profile ON profile.firebase_uid = member.firebase_uid
+                 WHERE member.conversation_id = $1::uuid AND member.firebase_uid = $2`,
                 [conversation.conversation_id, req.firebaseUid]
             );
             const sender = senderResult.rows[0];
@@ -772,7 +778,11 @@ const createMessage = async (req, res) => {
                        AND client_message_id = $3::uuid`,
                     [conversation.conversation_id, req.firebaseUid, clientMessageId]
                 );
-                if (existing.rowCount) return { message: existing.rows[0], duplicate: true };
+                if (existing.rowCount) return {
+                    message: existing.rows[0],
+                    senderProfileImage: sender.profile_image || '',
+                    duplicate: true
+                };
             }
             const row = inserted.rows[0];
             await client.query(
@@ -781,7 +791,12 @@ const createMessage = async (req, res) => {
                  WHERE conversation_id = $1::uuid`,
                 [conversation.conversation_id]
             );
-            return { message: row, conversation, duplicate: false };
+            return {
+                message: row,
+                conversation,
+                senderProfileImage: sender.profile_image || '',
+                duplicate: false
+            };
         });
         if (result.error) return res.status(result.error === 'INVALID_REPLY' ? 400 : 404).json({
             success: false,
@@ -790,7 +805,10 @@ const createMessage = async (req, res) => {
                 ? 'The message being replied to does not exist in this conversation.'
                 : 'Conversation not found.'
         });
-        const message = makeMessage(result.message);
+        const message = makeMessage({
+            ...result.message,
+            sender_profile_image: result.senderProfileImage || ''
+        });
         if (!result.duplicate) {
             emitToConversation(message.conversation_id, 'message:created', { message });
             emitToConversationInbox(message.conversation_id, 'message:unread', {

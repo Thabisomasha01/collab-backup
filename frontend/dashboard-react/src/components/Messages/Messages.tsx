@@ -23,7 +23,8 @@ const VOICE_PLAYBACK_SPEEDS = [1, 1.5, 2] as const;
 
 type TimelineEntry =
   | { kind: 'message'; id: string; timestampMs: number; message: ChatMessage }
-  | { kind: 'call'; id: string; timestampMs: number; call: NormalizedCallRecord };
+  | { kind: 'call'; id: string; timestampMs: number; call: NormalizedCallRecord }
+  | { kind: 'date'; id: string; label: string };
 
 interface VoiceNotePlayerProps {
   src: string;
@@ -38,11 +39,11 @@ function formatClockSeconds(rawSeconds = 0): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-function formatMessageTime(iso?: string | null): string {
+function formatMessageTime(iso?: string | null, options?: { hour12?: boolean }): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...options });
 }
 
 function formatLastSeen(iso?: string | null): string {
@@ -594,8 +595,26 @@ export const Messages: React.FC = () => {
       timestampMs: new Date(call.startedAt || 0).getTime() || 0,
       call
     }));
-    return [...msgEntries, ...callEntries].sort((a, b) => a.timestampMs - b.timestampMs);
-  }, [messages, callHistory]);
+    const orderedEntries = [...msgEntries, ...callEntries].sort((a, b) => a.timestampMs - b.timestampMs);
+    if (String(activeConversation?.type || '').toLowerCase() !== 'channel') return orderedEntries;
+
+    const datedEntries: TimelineEntry[] = [];
+    let previousDate = '';
+    for (const entry of orderedEntries) {
+      const date = new Date(entry.timestampMs);
+      const dateKey = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+      if (dateKey !== previousDate) {
+        datedEntries.push({
+          kind: 'date',
+          id: `date_${dateKey}`,
+          label: date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
+        });
+        previousDate = dateKey;
+      }
+      datedEntries.push(entry);
+    }
+    return datedEntries;
+  }, [messages, callHistory, activeConversation?.type]);
 
   const activeConvDisplay = activeConversation ? getConversationDisplay(activeConversation) : null;
   const activeLinkedTask = activeConversation?.linkedTaskId
@@ -1471,6 +1490,14 @@ export const Messages: React.FC = () => {
               )}
 
               {timeline.map((entry) => {
+                if (entry.kind === 'date') {
+                  return (
+                    <div key={entry.id} className={cx('message-date-divider')}>
+                      <span>{entry.label}</span>
+                    </div>
+                  );
+                }
+
                 if (entry.kind === 'call') {
                   const call = entry.call;
                   const missed = Boolean(call.isMissed);
@@ -1551,15 +1578,29 @@ export const Messages: React.FC = () => {
                   Boolean(currentUid) &&
                   (msg.senderFirebaseUid === currentUid || msg.senderId === currentUid);
                 const isDirectThread = ['direct', 'dm'].includes(String(activeConversation?.type || '').toLowerCase());
-                const senderAvatar = isOwn
-                  ? getAvatarSource(currentUser)
-                  : getAvatarSource(activePeer) || String(
-                      msg.senderProfileImage ||
-                      msg.senderAvatar ||
-                      ''
-                    );
+                const isChannelThread = String(activeConversation?.type || '').toLowerCase() === 'channel';
+                const channelMember = isChannelThread
+                  ? activeConversation?.participants?.find((participant) =>
+                      (participant.firebaseUid || participant.firebase_uid || participant.uid) ===
+                      msg.senderFirebaseUid
+                    )
+                  : undefined;
+                const senderAvatar = isChannelThread
+                  ? getAvatarSource(channelMember) ||
+                    String(msg.senderProfileImage || msg.senderAvatar || '') ||
+                    (isOwn ? getAvatarSource(currentUser) : '')
+                  : isOwn
+                    ? getAvatarSource(currentUser)
+                    : getAvatarSource(activePeer) || String(msg.senderProfileImage || msg.senderAvatar || '');
+                const channelSenderName =
+                  channelMember?.name || (isOwn ? currentUser.name : msg.senderName) || 'Teammate';
+                const channelSenderRole = String(
+                  channelMember?.role || channelMember?.industry || (isOwn ? currentUser.role : '') || ''
+                ).trim();
                 const senderInitials = getUserInitials(
-                  isOwn ? (currentUser.name || 'You') : (activePeer?.name || msg.senderName || 'Teammate')
+                  isOwn
+                    ? (currentUser.name || 'You')
+                    : (isChannelThread ? channelSenderName : activePeer?.name || msg.senderName) || 'Teammate'
                 );
                 const isDeleted = Boolean(msg.deletedForEveryone);
                 const reactionEntries = Object.entries(msg.reactions || {}).filter(
@@ -1578,10 +1619,26 @@ export const Messages: React.FC = () => {
                     className={cx(
                       'message-row',
                       isDirectThread && 'is-direct-thread',
+                      isChannelThread && 'is-channel-thread',
                       isOwn ? ['own', 'message-row-sent'] : 'message-row-received',
                       highlightedMessageId === msg.id && 'is-context-target'
                     )}
                   >
+                    {isChannelThread && (
+                      <div className={cx('channel-message-header')}>
+                        <span className={cx('message-row-avatar', 'received')}>
+                          {senderAvatar ? <img src={senderAvatar} alt="" /> : senderInitials}
+                        </span>
+                        <div className={cx('channel-message-identity')}>
+                          <strong className={cx('channel-message-name')}>{channelSenderName}</strong>
+                          <div className={cx('channel-message-details')}>
+                            {channelSenderRole && <span>{channelSenderRole}</span>}
+                            {channelSenderRole && <span aria-hidden="true">·</span>}
+                            <time>{formatMessageTime(msg.createdAt, { hour12: false })}</time>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                     {isDirectThread && !isOwn && (
                       <span className={cx('message-row-avatar', 'received')}>
                         {senderAvatar ? <img src={senderAvatar} alt="" /> : senderInitials}
@@ -1596,10 +1653,11 @@ export const Messages: React.FC = () => {
                       <div
                         className={cx(
                           'message-bubble',
+                          !isDeleted && 'has-message-toolbar',
                           isOwn && 'message-bubble-sent'
                         )}
                       >
-                        {!isDirectThread && !isOwn && (
+                        {!isDirectThread && !isChannelThread && !isOwn && (
                           <div className={cx('message-meta')}>
                             {msg.senderName || 'Teammate'}
                           </div>
@@ -1728,10 +1786,11 @@ export const Messages: React.FC = () => {
                         {/* Hover Actions Menu */}
                         {!isDeleted && (
                           <>
-                            <div
-                              className={cx('message-add-reaction-wrap')}
-                              onClick={(e) => e.stopPropagation()}
-                            >
+                            <div className={cx('message-action-toolbar')}>
+                              <div
+                                className={cx('message-add-reaction-wrap')}
+                                onClick={(e) => e.stopPropagation()}
+                              >
                               <button
                                 type="button"
                                 className={cx('message-add-reaction')}
@@ -1765,13 +1824,13 @@ export const Messages: React.FC = () => {
                               </div>
                             </div>
 
-                            <div
-                              className={cx(
-                                'message-actions',
-                                openMessageMenuId === msg.id && 'open'
-                              )}
-                              onClick={(e) => e.stopPropagation()}
-                            >
+                              <div
+                                className={cx(
+                                  'message-actions',
+                                  openMessageMenuId === msg.id && 'open'
+                                )}
+                                onClick={(e) => e.stopPropagation()}
+                              >
                               <button
                                 type="button"
                                 className={cx('message-actions-trigger')}
@@ -1898,6 +1957,7 @@ export const Messages: React.FC = () => {
                                   </svg>
                                   <span>Delete for me</span>
                                 </button>
+                              </div>
                               </div>
                             </div>
                           </>
