@@ -8,7 +8,7 @@ const {
 } = require('../realtime/messageSocket');
 const { sendPushNotification } = require('../services/pushNotificationService');
 
-const allowedReactions = new Set(['👍', '❤️', '😂', '🎉', '👀', '🙌', '🔥', '✅', '🤔', '😄']);
+const allowedReactions = new Set(['👍', '❤️', '😂', '😮', '🎉', '🙏', '🔥', '👏', '✅', '👀', '🙌', '🤔', '😄']);
 const maxAttachments = 10;
 const maxAttachmentBytes = 200 * 1024 * 1024;
 const attachmentDataUrlPattern = /^data:[^;,]+(?:;codecs=[^;,]+)?;base64,[a-zA-Z0-9+/=]+$/i;
@@ -889,16 +889,13 @@ const mutateMessage = async (req, res) => {
                 if (!allowedReactions.has(emoji)) return {
                     status: 400, code: 'INVALID_REACTION', message: 'Choose a supported reaction.'
                 };
-                const existing = await client.query(
-                    `SELECT 1 FROM message_reactions
-                     WHERE message_id = $1::uuid AND firebase_uid = $2 AND emoji = $3`,
+                const removed = await client.query(
+                    `DELETE FROM message_reactions
+                     WHERE message_id = $1::uuid AND firebase_uid = $2 AND emoji = $3
+                     RETURNING emoji`,
                     [messageId, req.firebaseUid, emoji]
                 );
-                await client.query(
-                    'DELETE FROM message_reactions WHERE message_id = $1::uuid AND firebase_uid = $2',
-                    [messageId, req.firebaseUid]
-                );
-                if (!existing.rowCount) {
+                if (!removed.rowCount) {
                     await client.query(
                         `INSERT INTO message_reactions (message_id, firebase_uid, emoji)
                          VALUES ($1::uuid, $2, $3)`,

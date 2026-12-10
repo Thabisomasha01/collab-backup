@@ -1819,9 +1819,6 @@ export const Messages: React.FC = () => {
                                     type="button"
                                     className={cx('messages-emoji-choice')}
                                     onClick={() => {
-                                      setOpenMessageEmojiId(null);
-                                      setOpenMessageEmojiRightId(null);
-                                      setOpenMessageEmojiMaxWidth(null);
                                       toggleReaction(msg.id, emoji);
                                     }}
                                   >
