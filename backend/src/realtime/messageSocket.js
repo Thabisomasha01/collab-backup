@@ -169,6 +169,28 @@ const emitToConversation = async (conversationId, event, payload, exceptSocketId
     }
 };
 
+const emitToConversationInbox = async (conversationId, event, payload, excludedUid = null) => {
+    if (!io) return;
+    try {
+        const members = await query(
+            `SELECT firebase_uid FROM message_conversation_members
+             WHERE conversation_id = $1::uuid`,
+            [conversationId]
+        );
+        const room = conversationRoom(conversationId);
+        for (const { firebase_uid: uid } of members.rows) {
+            if (uid === excludedUid || !await isConversationMember(conversationId, uid)) continue;
+            io.to(userRoom(uid)).except(room).emit(event, payload);
+        }
+    } catch (error) {
+        console.error('Unable to broadcast message inbox update:', {
+            conversationId,
+            event,
+            message: error.message
+        });
+    }
+};
+
 const emitToUser = (uid, event, payload) => io?.to(userRoom(uid)).emit(event, payload);
 
 const emitToCallParticipants = (call, event, payload) => {
@@ -510,6 +532,7 @@ const attachMessageSocket = server => {
 module.exports = {
     attachMessageSocket,
     emitToConversation,
+    emitToConversationInbox,
     emitToCallParticipants,
     emitToUser,
     hasConnectedCallParticipants,

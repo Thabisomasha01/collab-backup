@@ -1,6 +1,11 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { pool, query } = require('../config/db');
-const { emitToConversation, emitToUser, setPresence } = require('../realtime/messageSocket');
+const {
+    emitToConversation,
+    emitToConversationInbox,
+    emitToUser,
+    setPresence
+} = require('../realtime/messageSocket');
 const { sendPushNotification } = require('../services/pushNotificationService');
 
 const allowedReactions = new Set(['👍', '❤️', '😂', '🎉', '👀', '🙌', '🔥', '✅', '🤔', '😄']);
@@ -753,6 +758,15 @@ const createMessage = async (req, res) => {
         const message = makeMessage(result.message);
         if (!result.duplicate) {
             emitToConversation(message.conversation_id, 'message:created', { message });
+            emitToConversationInbox(message.conversation_id, 'message:unread', {
+                conversation_id: message.conversation_id,
+                message_id: message.message_id,
+                client_message_id: message.client_message_id,
+                sender_firebase_uid: message.sender_firebase_uid,
+                body: message.body,
+                created_at: message.created_at,
+                has_attachments: Boolean(message.attachments?.length)
+            }, req.firebaseUid);
             queueMessageNotification(message, result.conversation, req.firebaseUid);
         }
         return res.status(result.duplicate ? 200 : 201).json({

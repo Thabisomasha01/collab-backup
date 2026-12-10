@@ -1754,6 +1754,39 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         });
 
+        socket.on('message:unread', (payload: any) => {
+          const conversationId = String(payload?.conversation_id || payload?.conversationId || '');
+          const senderUid = String(payload?.sender_firebase_uid || payload?.senderFirebaseUid || '');
+          const messageKey = String(payload?.client_message_id || payload?.message_id || '');
+          if (!conversationId || !messageKey || senderUid === firebaseUser.uid) return;
+
+          const viewingThisThread =
+            activeViewRef.current === 'Messages' && activeConversationIdRef.current === conversationId;
+          if (viewingThisThread || seenUnreadMessageIdsRef.current.has(messageKey)) return;
+          seenUnreadMessageIdsRef.current.add(messageKey);
+
+          setConversations((prev) => {
+            let foundConversation = false;
+            const next = prev.map((conversation) => {
+              if (conversation.id !== conversationId) return conversation;
+              foundConversation = true;
+              return {
+                ...conversation,
+                lastMessageText: String(payload?.body || (payload?.has_attachments ? 'Attachment' : '')),
+                lastMessageAt: String(payload?.created_at || new Date().toISOString()),
+                unreadCount: (Number(conversation.unreadCount) || 0) + 1
+              };
+            });
+            if (!foundConversation) {
+              refreshConversations({ selectLatest: false }).catch(() => {});
+            }
+            return next.sort(
+              (a, b) =>
+                new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()
+            );
+          });
+        });
+
         socket.on('message:created', (payload: any) => {
           const msg = normalizeChatMessage(payload?.message || payload);
           const convId = msg.conversationId;
