@@ -11,6 +11,9 @@ import { createClassNames } from '../../utils/cx';
 import { FileTypeIcon, formatFileSize } from '../../utils/fileIcons';
 import callStyles from '../CallOverlay/CallOverlay.module.css';
 import { PersonAvatar } from '../ProjectBoard/PersonAvatar';
+import { ChannelMessageRow } from './rows/ChannelMessageRow';
+import { DirectMessageRow } from './rows/DirectMessageRow';
+import { GroupMessageRow } from './rows/GroupMessageRow';
 import styles from './Messages.module.css';
 
 const cx = createClassNames(styles);
@@ -347,6 +350,8 @@ export const Messages: React.FC = () => {
   const [openMessageMenuId, setOpenMessageMenuId] = useState<string | null>(null);
   const [openMessageMenuUpId, setOpenMessageMenuUpId] = useState<string | null>(null);
   const [openMessageEmojiId, setOpenMessageEmojiId] = useState<string | null>(null);
+  const [openMessageEmojiRightId, setOpenMessageEmojiRightId] = useState<string | null>(null);
+  const [openMessageEmojiMaxWidth, setOpenMessageEmojiMaxWidth] = useState<number | null>(null);
   const [threadActionsOpen, setThreadActionsOpen] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
 
@@ -424,6 +429,8 @@ export const Messages: React.FC = () => {
     const handleClickOutside = () => {
       setOpenMessageMenuId(null);
       setOpenMessageEmojiId(null);
+      setOpenMessageEmojiRightId(null);
+      setOpenMessageEmojiMaxWidth(null);
       setThreadActionsOpen(false);
       setComposerEmojiOpen(false);
     };
@@ -1613,51 +1620,15 @@ export const Messages: React.FC = () => {
                     (Array.isArray(msg.readBy) &&
                       msg.readBy.some((u) => u && u !== currentUid)));
 
-                return (
-                  <div
-                    key={entry.id}
-                    data-message-id={msg.id}
-                    className={cx(
-                      'message-row',
-                      isDirectThread && 'is-direct-thread',
-                      isChannelThread && 'is-channel-thread',
-                      isOwn ? ['own', 'message-row-sent'] : 'message-row-received',
-                      highlightedMessageId === msg.id && 'is-context-target'
-                    )}
-                  >
-                    {isChannelThread && (
-                      <div className={cx('channel-message-header')}>
-                        <span className={cx('message-row-avatar', 'received')}>
-                          {senderAvatar ? <img src={senderAvatar} alt="" /> : senderInitials}
-                        </span>
-                        <div className={cx('channel-message-identity')}>
-                          <strong className={cx('channel-message-name')}>{channelSenderName}</strong>
-                          <div className={cx('channel-message-details')}>
-                            {channelSenderRole && <span>{channelSenderRole}</span>}
-                            {channelSenderRole && <span aria-hidden="true">·</span>}
-                            <time>{formatMessageTime(msg.createdAt, { hour12: false })}</time>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                    {isDirectThread && !isOwn && (
-                      <span className={cx('message-row-avatar', 'received')}>
-                        {senderAvatar ? <img src={senderAvatar} alt="" /> : senderInitials}
-                      </span>
-                    )}
+                const messageContent = (
+                  <>
                     <div
                       className={cx(
-                        'message-content',
-                        isOwn ? 'message-content-sent' : 'message-content-received'
+                        'message-bubble',
+                        !isDeleted && 'has-message-toolbar',
+                        isOwn && 'message-bubble-sent'
                       )}
                     >
-                      <div
-                        className={cx(
-                          'message-bubble',
-                          !isDeleted && 'has-message-toolbar',
-                          isOwn && 'message-bubble-sent'
-                        )}
-                      >
                         {!isDirectThread && !isChannelThread && !isOwn && (
                           <div className={cx('message-meta')}>
                             {msg.senderName || 'Teammate'}
@@ -1796,11 +1767,37 @@ export const Messages: React.FC = () => {
                                 type="button"
                                 className={cx('message-add-reaction')}
                                 aria-label="Add reaction"
-                                onClick={() => {
+                                onClick={(event) => {
                                   setOpenMessageMenuId(null);
-                                  setOpenMessageEmojiId((prev) =>
-                                    prev === msg.id ? null : msg.id
+                                  if (openMessageEmojiId === msg.id) {
+                                    setOpenMessageEmojiId(null);
+                                    setOpenMessageEmojiRightId(null);
+                                    setOpenMessageEmojiMaxWidth(null);
+                                    return;
+                                  }
+
+                                  const feedBounds = feedRef.current?.getBoundingClientRect();
+                                  const triggerBounds = event.currentTarget.getBoundingClientRect();
+                                  const feedLeft = feedBounds?.left ?? 0;
+                                  const feedRight = feedBounds?.right ?? window.innerWidth;
+                                  const gap = 5;
+                                  const spaceLeft = Math.max(0, triggerBounds.left - feedLeft - gap);
+                                  const spaceRight = Math.max(0, feedRight - triggerBounds.right - gap);
+                                  const pickerWidth = Math.min(
+                                    370,
+                                    Math.max(0, (feedBounds?.width ?? window.innerWidth) - 24)
                                   );
+                                  const defaultRight = isOwn;
+                                  const defaultSpace = defaultRight ? spaceRight : spaceLeft;
+                                  const alternateSpace = defaultRight ? spaceLeft : spaceRight;
+                                  const opensRight = defaultSpace >= pickerWidth || defaultSpace >= alternateSpace
+                                    ? defaultRight
+                                    : !defaultRight;
+                                  const availableSpace = opensRight ? spaceRight : spaceLeft;
+
+                                  setOpenMessageEmojiRightId(opensRight ? msg.id : null);
+                                  setOpenMessageEmojiMaxWidth(Math.min(pickerWidth, availableSpace));
+                                  setOpenMessageEmojiId(msg.id);
                                 }}
                               >
                                 🤗
@@ -1808,6 +1805,13 @@ export const Messages: React.FC = () => {
                               <div
                                 className={cx('messages-emoji-menu')}
                                 hidden={openMessageEmojiId !== msg.id}
+                                style={openMessageEmojiId === msg.id ? {
+                                  right: openMessageEmojiRightId === msg.id ? 'auto' : 'calc(100% + 5px)',
+                                  left: openMessageEmojiRightId === msg.id ? 'calc(100% + 5px)' : 'auto',
+                                  maxWidth: openMessageEmojiMaxWidth === null
+                                    ? undefined
+                                    : `${openMessageEmojiMaxWidth}px`
+                                } : undefined}
                               >
                                 {QUICK_EMOJIS.map((emoji) => (
                                   <button
@@ -1816,6 +1820,8 @@ export const Messages: React.FC = () => {
                                     className={cx('messages-emoji-choice')}
                                     onClick={() => {
                                       setOpenMessageEmojiId(null);
+                                      setOpenMessageEmojiRightId(null);
+                                      setOpenMessageEmojiMaxWidth(null);
                                       toggleReaction(msg.id, emoji);
                                     }}
                                   >
@@ -1853,8 +1859,9 @@ export const Messages: React.FC = () => {
                                     ? triggerBounds.top - feedBounds.top
                                     : triggerBounds.top;
                                   const requiredSpace = Math.min(300, window.innerHeight * 0.6);
+                                  const shouldOpenUp = isChannelThread || isDirectThread;
                                   setOpenMessageMenuUpId(
-                                    isChannelThread && spaceBelow < requiredSpace && spaceAbove > spaceBelow
+                                    shouldOpenUp && spaceBelow < requiredSpace && spaceAbove > spaceBelow
                                       ? msg.id
                                       : null
                                   );
@@ -1985,31 +1992,65 @@ export const Messages: React.FC = () => {
                         )}
                       </div>
 
-                      {reactionEntries.length > 0 && (
-                        <div className={cx('message-reactions')}>
-                          {reactionEntries.map(([emoji, uids]) => {
-                            const reacted = Boolean(currentUid) && uids.includes(currentUid);
-                            return (
-                              <button
-                                key={emoji}
-                                type="button"
-                                className={cx('message-reaction', reacted && 'active')}
-                                onClick={() => toggleReaction(msg.id, emoji)}
-                              >
-                                <span>{emoji}</span>
-                                <span>{uids.length}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                    {isDirectThread && isOwn && (
-                      <span className={cx('message-row-avatar', 'sent')}>
-                        {senderAvatar ? <img src={senderAvatar} alt="" /> : senderInitials}
-                      </span>
+                    {reactionEntries.length > 0 && (
+                      <div className={cx('message-reactions')}>
+                        {reactionEntries.map(([emoji, uids]) => {
+                          const reacted = Boolean(currentUid) && uids.includes(currentUid);
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className={cx('message-reaction', reacted && 'active')}
+                              onClick={() => toggleReaction(msg.id, emoji)}
+                            >
+                              <span>{emoji}</span>
+                              <span>{uids.length}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     )}
-                  </div>
+                  </>
+                );
+                const rowProps = {
+                  id: msg.id,
+                  isOwn,
+                  isHighlighted: highlightedMessageId === msg.id
+                };
+
+                if (isChannelThread) {
+                  return (
+                    <ChannelMessageRow
+                      key={entry.id}
+                      {...rowProps}
+                      senderAvatar={senderAvatar}
+                      senderInitials={senderInitials}
+                      senderName={channelSenderName}
+                      senderRole={channelSenderRole}
+                      timestamp={formatMessageTime(msg.createdAt, { hour12: false })}
+                    >
+                      {messageContent}
+                    </ChannelMessageRow>
+                  );
+                }
+
+                if (isDirectThread) {
+                  return (
+                    <DirectMessageRow
+                      key={entry.id}
+                      {...rowProps}
+                      senderAvatar={senderAvatar}
+                      senderInitials={senderInitials}
+                    >
+                      {messageContent}
+                    </DirectMessageRow>
+                  );
+                }
+
+                return (
+                  <GroupMessageRow key={entry.id} {...rowProps}>
+                    {messageContent}
+                  </GroupMessageRow>
                 );
               })}
             </>

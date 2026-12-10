@@ -1589,7 +1589,7 @@
     align-items: flex-end;
     gap: 6px;
     padding: 0;
-    margin: 1px 0;
+    margin: 5px 0;
 
 }
 
@@ -2441,6 +2441,55 @@
 
 }
 
+.message-row.is-direct-thread .message-action-toolbar {
+
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+
+}
+
+.message-row.is-direct-thread .message-action-toolbar .message-add-reaction-wrap {
+
+    position: absolute;
+    top: 5px;
+    right: auto;
+    bottom: auto;
+    left: calc(100% + 5px);
+
+}
+
+.message-row.is-direct-thread .message-action-toolbar .message-add-reaction-wrap::before {
+
+    display: block;
+
+}
+
+.message-row.is-direct-thread.own .message-action-toolbar .message-add-reaction-wrap {
+
+    right: calc(100% + 5px);
+    left: auto;
+
+}
+
+.message-row.is-direct-thread .message-action-toolbar .message-actions {
+
+    position: absolute;
+    top: 0;
+    right: 100%;
+    bottom: auto;
+    left: auto;
+
+}
+
+.message-row.is-direct-thread.own .message-action-toolbar .message-actions {
+
+    right: auto;
+    left: 100%;
+
+}
+
 .message-action-toolbar {
 
     position: absolute;
@@ -2457,7 +2506,7 @@
 
 }
 
-.message-row.is-channel-thread .message-action-toolbar > * {
+.message-row .message-action-toolbar > * {
 
     pointer-events: auto;
 
@@ -2475,6 +2524,12 @@
 .message-row .message-bubble.has-message-toolbar {
 
     padding-bottom: 46px;
+
+}
+
+.message-row.is-direct-thread .message-bubble.has-message-toolbar {
+
+    padding-bottom: 4px;
 
 }
 
@@ -2570,7 +2625,8 @@
 
 }
 
-.message-row.is-channel-thread .message-actions-menu.opens-up {
+.message-row.is-channel-thread .message-actions-menu.opens-up,
+.message-row.is-direct-thread .message-actions-menu.opens-up {
 
     top: auto;
     bottom: 0;
