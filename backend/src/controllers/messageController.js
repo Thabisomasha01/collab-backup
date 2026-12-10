@@ -225,7 +225,8 @@ const makeMessage = row => ({
 const getConversations = async (req, res) => {
     try {
         const result = await query(
-            `SELECT mc.conversation_id::text AS conversation_id, mc.project_id,
+                `SELECT mc.conversation_id::text AS conversation_id, mc.project_id,
+                    mc.linked_task_id::text AS linked_task_id,
                     mc.conversation_type, mc.name, mc.created_by_firebase_uid,
                     mc.created_at, mc.updated_at,
                     latest.body AS latest_message_body,
@@ -355,12 +356,14 @@ const getConversations = async (req, res) => {
 
 const createConversation = async (req, res) => {
     const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
+    const linkedTaskId = typeof req.body?.linkedTaskId === 'string' ? req.body.linkedTaskId.trim() : '';
     const type = req.body?.type;
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const requested = Array.isArray(req.body?.memberFirebaseUids)
         ? [...new Set(req.body.memberFirebaseUids.filter(uid => typeof uid === 'string' && uid))]
         : [];
     const valid = projectId && ['direct', 'group', 'channel'].includes(type) &&
+        (!linkedTaskId || (type === 'group' && uuidPattern.test(linkedTaskId))) &&
         requested.length <= 50 && requested.length > 0 &&
         requested.every(uid => uid.length <= 128 && uid !== req.firebaseUid) &&
         (type === 'direct' ? requested.length === 1 :
@@ -376,6 +379,14 @@ const createConversation = async (req, res) => {
         const result = await withTransaction(async client => {
             const directory = await projectMembers(projectId, requested, req.firebaseUid, client);
             if (!directory || requested.some(uid => !directory.members.has(uid))) return null;
+            if (linkedTaskId) {
+                const task = await client.query(
+                    `SELECT 1 FROM project_tasks
+                     WHERE task_id = $1::uuid AND project_id = $2`,
+                    [linkedTaskId, projectId]
+                );
+                if (!task.rowCount) return { error: 'TASK_NOT_IN_PROJECT' };
+            }
             const memberUids = [...new Set([req.firebaseUid, ...requested])].sort();
             if (type === 'direct') {
                 await client.query(
@@ -413,10 +424,10 @@ const createConversation = async (req, res) => {
             const safeName = type === 'direct' ? '' : name;
             await client.query(
                 `INSERT INTO message_conversations (
-                    conversation_id, project_id, conversation_type, name,
+                          conversation_id, project_id, linked_task_id, conversation_type, name,
                     created_by_firebase_uid
-                 ) VALUES ($1::uuid, $2, $3, $4, $5)`,
-                [conversationId, projectId, type, safeName, req.firebaseUid]
+                      ) VALUES ($1::uuid, $2, $3::uuid, $4, $5, $6)`,
+                     [conversationId, projectId, linkedTaskId || null, type, safeName, req.firebaseUid]
             );
             for (const uid of memberUids) {
                 const member = uid === req.firebaseUid
@@ -430,8 +441,21 @@ const createConversation = async (req, res) => {
                     [conversationId, uid, member.email, member.name]
                 );
             }
-            return { conversation_id: conversationId, reused: false, memberUids };
+            return {
+                conversation_id: conversationId,
+                project_id: projectId,
+                linked_task_id: linkedTaskId || null,
+                reused: false,
+                memberUids
+            };
         });
+        if (result?.error === 'TASK_NOT_IN_PROJECT') {
+            return res.status(400).json({
+                success: false,
+                code: result.error,
+                message: 'Choose a task from the selected project.'
+            });
+        }
         if (!result) {
             return res.status(403).json({
                 success: false, code: 'PROJECT_MEMBER_ACCESS_DENIED',
@@ -455,6 +479,8 @@ const createConversation = async (req, res) => {
             success: true, data: {
                 conversation: {
                     conversation_id: result.conversation_id,
+                    project_id: result.project_id || projectId,
+                    linked_task_id: result.linked_task_id || null,
                     conversation_type: type,
                     member_uids: result.memberUids,
                     members: memberResult.rows.map(member => ({

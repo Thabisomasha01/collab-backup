@@ -4195,6 +4195,13 @@ body.dark-mode select option:checked, [data-theme="dark"] select option:checked 
 
 }
 
+.messages-create-modal.messages-group-create-modal {
+
+    width: min(390px, 100%);
+    max-width: 390px;
+
+}
+
 
 .messages-create-header {
 

@@ -115,6 +115,7 @@ interface MessagesCallContextValue {
     projectId?: string | null;
     type: 'channel' | 'group' | 'direct' | 'dm';
     name?: string;
+    linkedTaskId?: string | null;
     memberFirebaseUids: string[];
   }) => Promise<Conversation | null>;
   clearConversation: (conversationId: string) => Promise<void>;
@@ -316,6 +317,7 @@ export function normalizeConversation(raw: any): Conversation {
     name: String(raw?.name || raw?.title || 'Conversation'),
     title: String(raw?.title || raw?.name || 'Conversation'),
     projectId: raw?.project_id || raw?.projectId || null,
+    linkedTaskId: raw?.linked_task_id || raw?.linkedTaskId || null,
     participants,
     memberUids: Array.isArray(raw?.member_uids || raw?.memberUids)
       ? raw.member_uids || raw.memberUids
@@ -1078,6 +1080,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       projectId?: string | null;
       type: 'channel' | 'group' | 'direct' | 'dm';
       name?: string;
+      linkedTaskId?: string | null;
       memberFirebaseUids: string[];
     }): Promise<Conversation | null> => {
       try {

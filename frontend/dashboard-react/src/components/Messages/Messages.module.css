@@ -976,7 +976,7 @@
     place-items: center;
     padding: 0 5px;
     border-radius: 999px;
-    background: #287B6E;
+    background: #EF4444;
     color: #FFFFFF;
     font-size: 9px;
     font-weight: 750;
@@ -986,7 +986,7 @@
 
 .messages-conversation:global(.active) .messages-unread-count {
 
-    background: #165B51;
+    background: #DC2626;
 
 }
 
@@ -1186,6 +1186,32 @@
     display: flex;
     min-width: 0;
     flex-direction: column;
+
+}
+
+.messages-linked-task {
+
+    overflow: hidden;
+    max-width: 100%;
+    margin-top: 3px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #2563EB;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 650;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+
+}
+
+.messages-linked-task:disabled {
+
+    color: #71717A;
+    cursor: default;
 
 }
 

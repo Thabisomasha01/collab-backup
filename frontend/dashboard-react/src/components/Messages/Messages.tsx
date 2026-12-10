@@ -279,6 +279,8 @@ export const Messages: React.FC = () => {
     currentUser,
     firebaseUser,
     projects,
+    activeProject,
+    accessibleTasks,
     pendingMessageContext,
     clearPendingMessageContext,
     setActiveModal,
@@ -318,6 +320,29 @@ export const Messages: React.FC = () => {
   } = useMessagesCall();
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
+  const groupProject = useMemo(
+    () => projects.find((project) => project.projectId === createProjectId),
+    [projects, createProjectId]
+  );
+  const groupProjectMemberUids = useMemo(
+    () => new Set([
+      groupProject?.creatorFirebaseUid,
+      ...(groupProject?.acceptedMembers || []).map(
+        (member) => member.firebaseUid || member.firebase_uid || member.uid
+      )
+    ].filter((uid): uid is string => Boolean(uid))),
+    [groupProject]
+  );
+  const groupProjectTasks = useMemo(
+    () => accessibleTasks.filter((task) => {
+      const taskProjectId = task.projectId || task.project_id;
+      const taskProject = projects.find((project) => project.name === task.project);
+      return taskProjectId
+        ? taskProjectId === createProjectId
+        : taskProject?.projectId === createProjectId;
+    }),
+    [accessibleTasks, projects, createProjectId]
+  );
 
   // Composer & context state
   const [composerText, setComposerText] = useState('');
@@ -345,6 +370,7 @@ export const Messages: React.FC = () => {
   const [createModalType, setCreateModalType] = useState<'channel' | 'group' | 'direct' | null>(null);
   const [createName, setCreateName] = useState('');
   const [createProjectId, setCreateProjectId] = useState('');
+  const [createLinkedTaskId, setCreateLinkedTaskId] = useState('');
   const [createSelectedUids, setCreateSelectedUids] = useState<string[]>([]);
   const [createMemberSearch, setCreateMemberSearch] = useState('');
   const [creatingConv, setCreatingConv] = useState(false);
@@ -566,6 +592,11 @@ export const Messages: React.FC = () => {
   }, [messages, callHistory]);
 
   const activeConvDisplay = activeConversation ? getConversationDisplay(activeConversation) : null;
+  const activeLinkedTask = activeConversation?.linkedTaskId
+    ? accessibleTasks.find(
+        (task) => String(task.taskId || task.task_id || task.id) === activeConversation.linkedTaskId
+      )
+    : undefined;
   const activePeer = activeConversation?.participants?.find(
     (participant) => participant.firebaseUid !== currentUid
   );
@@ -909,8 +940,12 @@ export const Messages: React.FC = () => {
       showDashboardToast('Select a teammate to message.', 'error');
       return;
     }
-    if (createModalType === 'group' && createSelectedUids.length < 1) {
-      showDashboardToast('Select at least one member for the group.', 'error');
+    if (createModalType === 'group' && createSelectedUids.length < 2) {
+      showDashboardToast('Select at least two teammates for the group.', 'error');
+      return;
+    }
+    if (createModalType === 'group' && !createProjectId) {
+      showDashboardToast('Select a project for the group.', 'error');
       return;
     }
     if ((createModalType === 'channel' || createModalType === 'group') && !createName.trim()) {
@@ -923,13 +958,18 @@ export const Messages: React.FC = () => {
       const created = await createConversation({
         type: createModalType,
         name: createName.trim() || undefined,
-        projectId: createModalType === 'channel' && createProjectId ? createProjectId : undefined,
+        projectId:
+          (createModalType === 'channel' || createModalType === 'group') && createProjectId
+            ? createProjectId
+            : undefined,
+        linkedTaskId: createModalType === 'group' ? createLinkedTaskId || undefined : undefined,
         memberFirebaseUids: createSelectedUids
       });
       if (created) {
         setCreateModalType(null);
         setCreateName('');
         setCreateProjectId('');
+        setCreateLinkedTaskId('');
         setCreateSelectedUids([]);
         setCreateMemberSearch('');
       }
@@ -965,13 +1005,18 @@ export const Messages: React.FC = () => {
   // Filtered teammates for Create modal
   const filteredCreateTeammates = useMemo(() => {
     const q = createMemberSearch.trim().toLowerCase();
-    return teammates.filter(
+    const candidates = createModalType === 'group'
+      ? teammates.filter((teammate) =>
+          teammate.firebaseUid !== currentUid && groupProjectMemberUids.has(teammate.firebaseUid)
+        )
+      : teammates;
+    return candidates.filter(
       (t) =>
         !q ||
         t.name.toLowerCase().includes(q) ||
         t.email.toLowerCase().includes(q)
     );
-  }, [teammates, createMemberSearch]);
+  }, [teammates, createMemberSearch, createModalType, currentUid, groupProjectMemberUids]);
 
   // Filtered conversations for Forward modal
   const forwardCandidates = useMemo(() => {
@@ -1056,6 +1101,7 @@ export const Messages: React.FC = () => {
             onClick={() => {
               setCreateName('');
               setCreateProjectId(projects[0]?.projectId || '');
+              setCreateLinkedTaskId('');
               setCreateSelectedUids([]);
               setCreateMemberSearch('');
               setCreateModalType('channel');
@@ -1072,6 +1118,7 @@ export const Messages: React.FC = () => {
             className={cx('messages-direct-button')}
             onClick={() => {
               setCreateName('');
+              setCreateLinkedTaskId('');
               setCreateSelectedUids([]);
               setCreateMemberSearch('');
               setCreateModalType('direct');
@@ -1085,6 +1132,8 @@ export const Messages: React.FC = () => {
             className={cx('messages-direct-button')}
             onClick={() => {
               setCreateName('');
+              setCreateProjectId(activeProject?.projectId || projects[0]?.projectId || '');
+              setCreateLinkedTaskId('');
               setCreateSelectedUids([]);
               setCreateMemberSearch('');
               setCreateModalType('group');
@@ -1217,6 +1266,18 @@ export const Messages: React.FC = () => {
                     </p>
                   ) : (
                     <p>{activeConvDisplay.subtitle}</p>
+                  )}
+                  {activeConversation.linkedTaskId && (
+                    <button
+                      type="button"
+                      className={cx('messages-linked-task')}
+                      disabled={!activeLinkedTask}
+                      onClick={() => {
+                        if (activeLinkedTask) openTaskDetails(activeLinkedTask.id);
+                      }}
+                    >
+                      {activeLinkedTask ? `Task: ${activeLinkedTask.title}` : 'Linked task unavailable'}
+                    </button>
                   )}
                 </div>
               </div>
@@ -2066,7 +2127,7 @@ export const Messages: React.FC = () => {
           }}
         >
           <form
-            className="modal messages-create-modal"
+            className={`modal messages-create-modal ${createModalType === 'group' ? 'messages-group-create-modal' : ''}`}
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleCreateConversationSubmit}
           >
@@ -2084,7 +2145,7 @@ export const Messages: React.FC = () => {
                   {createModalType === 'channel'
                     ? 'Create a shared channel tied to a project or topic.'
                     : createModalType === 'group'
-                      ? 'Bring teammates together into a persistent group thread.'
+                      ? 'Start a general group or link the chat to a task.'
                       : 'Start a private 1-on-1 conversation with a teammate.'}
                 </p>
               </div>
@@ -2113,6 +2174,72 @@ export const Messages: React.FC = () => {
               </label>
             )}
 
+            {createModalType === 'group' && (
+              <>
+                <label className="messages-create-label">
+                  <span>Project</span>
+                  <select
+                    required
+                    value={createProjectId}
+                    onChange={(e) => {
+                      setCreateProjectId(e.target.value);
+                      setCreateLinkedTaskId('');
+                      setCreateSelectedUids([]);
+                    }}
+                  >
+                    <option value="" disabled>Select a project</option>
+                    {projects.map((project) => (
+                      <option key={project.projectId} value={project.projectId}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="messages-create-label">
+                  <span>Link to task (optional)</span>
+                  <select
+                    value={createLinkedTaskId}
+                    disabled={!createProjectId}
+                    onChange={(e) => {
+                      const linkedTaskId = e.target.value;
+                      setCreateLinkedTaskId(linkedTaskId);
+                      const task = groupProjectTasks.find(
+                        (candidate) => String(candidate.taskId || candidate.task_id || candidate.id) === linkedTaskId
+                      );
+                      if (!task) return;
+                      const assignedUids = [
+                        task.assigneeFirebaseUid,
+                        task.assignee_firebase_uid,
+                        ...(task.assigneeFirebaseUids || []),
+                        ...(task.assignee_firebase_uids || []),
+                        ...(task.assignees || []).map(
+                          (assignee) => assignee.firebaseUid || assignee.firebase_uid || assignee.uid
+                        )
+                      ].filter(
+                        (uid): uid is string =>
+                          Boolean(uid) && uid !== currentUid && groupProjectMemberUids.has(uid)
+                      );
+                      setCreateSelectedUids((previous) =>
+                        [...new Set([...previous, ...assignedUids])]
+                      );
+                    }}
+                  >
+                    <option value="">General group (no task)</option>
+                    {groupProjectTasks.map((task) => (
+                      <option
+                        key={String(task.taskId || task.task_id || task.id)}
+                        value={String(task.taskId || task.task_id || task.id)}
+                      >
+                        {task.title}
+                      </option>
+                    ))}
+                  </select>
+                  <small>Leave this blank to create a general group.</small>
+                </label>
+              </>
+            )}
+
             {createModalType === 'channel' && projects.length > 0 && (
               <label className="messages-create-label">
                 <span>Linked project (optional)</span>
@@ -2132,7 +2259,11 @@ export const Messages: React.FC = () => {
 
             <div className="messages-create-label">
               <span>
-                {createModalType === 'direct' ? 'Choose a teammate' : 'Select members'}
+                {createModalType === 'direct'
+                  ? 'Choose a teammate'
+                  : createModalType === 'group'
+                    ? 'Select members (choose at least 2)'
+                    : 'Select members'}
               </span>
               <input
                 type="search"

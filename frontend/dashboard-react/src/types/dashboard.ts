@@ -503,6 +503,8 @@ export interface Conversation {
   description?: string;
   projectId?: string | null;
   project_id?: string | null;
+  linkedTaskId?: string | null;
+  linked_task_id?: string | null;
   participants?: ChatParticipant[];
   unreadCount?: number;
   unread_count?: number;
