@@ -9,7 +9,6 @@ import type { NormalizedCallRecord } from '../../context/MessagesCallContext';
 import type { ChatAttachment, ChatMessage, Conversation } from '../../types/dashboard';
 import { createClassNames } from '../../utils/cx';
 import { FileTypeIcon, formatFileSize } from '../../utils/fileIcons';
-import callStyles from '../CallOverlay/CallOverlay.module.css';
 import { PersonAvatar } from '../ProjectBoard/PersonAvatar';
 import { ChannelMessageRow } from './rows/ChannelMessageRow';
 import { DirectMessageRow } from './rows/DirectMessageRow';
@@ -591,13 +590,13 @@ export const Messages: React.FC = () => {
 
   // Merge chronological timeline of messages + call logs
   const timeline = useMemo<TimelineEntry[]>(() => {
-    const msgEntries: TimelineEntry[] = messages.map((msg) => ({
+    const msgEntries: Extract<TimelineEntry, { kind: 'message' }>[] = messages.map((msg) => ({
       kind: 'message',
       id: `msg_${msg.id}`,
       timestampMs: new Date(msg.createdAt || 0).getTime() || 0,
       message: msg
     }));
-    const callEntries: TimelineEntry[] = callHistory.map((call) => ({
+    const callEntries: Extract<TimelineEntry, { kind: 'call' }>[] = callHistory.map((call) => ({
       kind: 'call',
       id: `call_${call.callId}`,
       timestampMs: new Date(call.startedAt || 0).getTime() || 0,
@@ -1622,6 +1621,24 @@ export const Messages: React.FC = () => {
 
                 const messageContent = (
                   <>
+                    {reactionEntries.length > 0 && (
+                      <div className={cx('message-reactions')}>
+                        {reactionEntries.map(([emoji, uids]) => {
+                          const reacted = Boolean(currentUid) && uids.includes(currentUid);
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className={cx('message-reaction', reacted && 'active')}
+                              onClick={() => toggleReaction(msg.id, emoji)}
+                            >
+                              <span>{emoji}</span>
+                              <span>{uids.length}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     <div
                       className={cx(
                         'message-bubble',
@@ -1760,7 +1777,10 @@ export const Messages: React.FC = () => {
                           <>
                             <div className={cx('message-action-toolbar')}>
                               <div
-                                className={cx('message-add-reaction-wrap')}
+                                className={cx(
+                                  'message-add-reaction-wrap',
+                                  openMessageEmojiId === msg.id && 'open'
+                                )}
                                 onClick={(e) => e.stopPropagation()}
                               >
                               <button
@@ -1989,30 +2009,13 @@ export const Messages: React.FC = () => {
                         )}
                       </div>
 
-                    {reactionEntries.length > 0 && (
-                      <div className={cx('message-reactions')}>
-                        {reactionEntries.map(([emoji, uids]) => {
-                          const reacted = Boolean(currentUid) && uids.includes(currentUid);
-                          return (
-                            <button
-                              key={emoji}
-                              type="button"
-                              className={cx('message-reaction', reacted && 'active')}
-                              onClick={() => toggleReaction(msg.id, emoji)}
-                            >
-                              <span>{emoji}</span>
-                              <span>{uids.length}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
                   </>
                 );
                 const rowProps = {
                   id: msg.id,
                   isOwn,
-                  isHighlighted: highlightedMessageId === msg.id
+                  isHighlighted: highlightedMessageId === msg.id,
+                  hasReactions: reactionEntries.length > 0
                 };
 
                 if (isChannelThread) {
@@ -2411,7 +2414,9 @@ export const Messages: React.FC = () => {
                         )
                       ].filter(
                         (uid): uid is string =>
-                          Boolean(uid) && uid !== currentUid && groupProjectMemberUids.has(uid)
+                          typeof uid === 'string' &&
+                          uid !== currentUid &&
+                          groupProjectMemberUids.has(uid)
                       );
                       setCreateSelectedUids((previous) =>
                         [...new Set([...previous, ...assignedUids])]
@@ -2503,7 +2508,14 @@ export const Messages: React.FC = () => {
                         className={`messages-member-option ${checked ? 'selected' : ''}`}
                       >
                         <PersonAvatar
-                          person={mate}
+                          person={{
+                            name: mate.name,
+                            initials: mate.initials,
+                            tone: mate.tone,
+                            firebaseUid: mate.firebaseUid,
+                            email: mate.email,
+                            profileImage: mate.profileImage
+                          } as Partial<import('../../types/dashboard').ProjectMember>}
                           className="messages-create-avatar"
                           size={30}
                         />

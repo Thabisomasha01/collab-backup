@@ -9,6 +9,7 @@ export const GroupMessageRow: React.FC<MessageRowProps> = ({
   id,
   isOwn,
   isHighlighted,
+  hasReactions,
   children
 }) => (
   <div
@@ -16,6 +17,7 @@ export const GroupMessageRow: React.FC<MessageRowProps> = ({
     className={cx(
       'message-row',
       'is-group-thread',
+      hasReactions && 'has-message-reactions',
       isOwn && 'own',
       isOwn ? ['own', 'message-row-sent'] : 'message-row-received',
       isHighlighted && 'is-context-target'

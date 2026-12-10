@@ -2223,12 +2223,42 @@
 
 .message-reactions {
 
+    position: absolute;
+    z-index: 8;
+    right: 0;
+    bottom: -19px;
+    left: auto;
     display: flex;
+    width: fit-content;
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: 5px;
-    margin: 3px 0 15px;
+    margin: 0;
+
+}
+
+.message-row:not(.own) .message-reactions {
+
+    right: auto;
+    left: 0;
+    justify-content: flex-start;
+
+}
+
+.message-row.own .message-reactions {
+
+    right: 0;
+    left: auto;
+    justify-content: flex-end;
+
+}
+
+.message-row.is-direct-thread.has-message-reactions,
+.message-row.is-channel-thread.has-message-reactions,
+.message-row.is-group-thread.has-message-reactions {
+
+    margin-bottom: 24px;
 
 }
 
@@ -2352,6 +2382,13 @@
 }
 
 .message-row:hover .message-add-reaction-wrap, .message-row:focus-within .message-add-reaction-wrap {
+
+    visibility: visible;
+    opacity: 1;
+
+}
+
+.message-add-reaction-wrap.open {
 
     visibility: visible;
     opacity: 1;

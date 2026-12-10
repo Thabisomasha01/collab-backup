@@ -634,7 +634,7 @@ const getMessages = async (req, res) => {
              LEFT JOIN LATERAL (
                  SELECT jsonb_agg(jsonb_build_object('emoji', grouped.emoji, 'users', grouped.users)) AS items
                  FROM (
-                     SELECT r.emoji, jsonb_agg(DISTINCT LOWER(member.email)) AS users
+                     SELECT r.emoji, jsonb_agg(DISTINCT member.firebase_uid) AS users
                      FROM message_reactions r
                      JOIN message_conversation_members member
                        ON member.conversation_id = msg.conversation_id
@@ -918,7 +918,7 @@ const mutateMessage = async (req, res) => {
                         COALESCE((
                             SELECT jsonb_agg(jsonb_build_object('emoji', grouped.emoji, 'users', grouped.users))
                             FROM (
-                                SELECT r.emoji, jsonb_agg(DISTINCT LOWER(member.email)) AS users
+                                SELECT r.emoji, jsonb_agg(DISTINCT member.firebase_uid) AS users
                                 FROM message_reactions r
                                 JOIN message_conversation_members member
                                   ON member.conversation_id = msg.conversation_id

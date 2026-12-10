@@ -17,6 +17,7 @@ export const ChannelMessageRow: React.FC<ChannelMessageRowProps> = ({
   id,
   isOwn,
   isHighlighted,
+  hasReactions,
   senderAvatar,
   senderInitials,
   senderName,
@@ -29,6 +30,7 @@ export const ChannelMessageRow: React.FC<ChannelMessageRowProps> = ({
     className={cx(
       'message-row',
       'is-channel-thread',
+      hasReactions && 'has-message-reactions',
       isOwn && 'own',
       isOwn ? ['own', 'message-row-sent'] : 'message-row-received',
       isHighlighted && 'is-context-target'

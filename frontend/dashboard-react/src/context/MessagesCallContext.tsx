@@ -216,6 +216,17 @@ function normalizeAttachments(raw: unknown): ChatAttachment[] {
 function normalizeReactions(raw: unknown): Record<string, string[]> {
   if (!raw || typeof raw !== 'object') return {};
   const result: Record<string, string[]> = {};
+  if (Array.isArray(raw)) {
+    raw.forEach((entry) => {
+      if (!entry || typeof entry !== 'object') return;
+      const reaction = entry as { emoji?: unknown; users?: unknown };
+      const emoji = String(reaction.emoji || '');
+      if (!emoji || !Array.isArray(reaction.users)) return;
+      const users = reaction.users.map((user) => String(user)).filter(Boolean);
+      if (users.length) result[emoji] = users;
+    });
+    return result;
+  }
   Object.entries(raw as Record<string, unknown>).forEach(([emoji, val]) => {
     if (Array.isArray(val)) {
       const uids = val.map((x) => String(x)).filter(Boolean);
@@ -460,6 +471,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   incomingCallRef.current = incomingCall;
   const localStreamRef = useRef<MediaStream | null>(null);
   localStreamRef.current = localStream;
+  const reactionVersionRef = useRef(new Map<string, number>());
 
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const pendingIceCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
@@ -971,20 +983,53 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     async (messageId: string, emoji: string) => {
       const convId = activeConversationIdRef.current;
       if (!convId) return;
+      const currentMessage = messages.find((message) => message.id === messageId);
+      const previousUsers = currentMessage?.reactions?.[emoji] || [];
+      const alreadyReacted = previousUsers.includes(currentUid);
+      const nextUsers = alreadyReacted
+        ? previousUsers.filter((uid) => uid !== currentUid)
+        : [...previousUsers, currentUid];
+      const versionKey = `${messageId}:${emoji}`;
+      const version = (reactionVersionRef.current.get(versionKey) || 0) + 1;
+      reactionVersionRef.current.set(versionKey, version);
+
+      if (currentUid && currentMessage) {
+        setMessages((previousMessages) => previousMessages.map((message) => {
+          if (message.id !== messageId) return message;
+          const reactions = { ...(message.reactions || {}) };
+          if (nextUsers.length) reactions[emoji] = nextUsers;
+          else delete reactions[emoji];
+          return { ...message, reactions };
+        }));
+      }
+
       try {
         const res = await api.patch(
           `/messages/conversations/${encodeURIComponent(convId)}/messages/${encodeURIComponent(messageId)}/reaction`,
           { emoji }
         );
         const updated = res?.data?.message ? normalizeChatMessage(res.data.message) : null;
-        if (updated) {
+        if (updated && !currentMessage) {
           setMessages((prev) => prev.map((m) => (m.id === messageId ? updated : m)));
         }
+        if (reactionVersionRef.current.get(versionKey) === version) {
+          reactionVersionRef.current.delete(versionKey);
+        }
       } catch (err: any) {
+        if (reactionVersionRef.current.get(versionKey) === version) {
+          reactionVersionRef.current.delete(versionKey);
+          setMessages((previousMessages) => previousMessages.map((message) => {
+            if (message.id !== messageId) return message;
+            const reactions = { ...(message.reactions || {}) };
+            if (previousUsers.length) reactions[emoji] = previousUsers;
+            else delete reactions[emoji];
+            return { ...message, reactions };
+          }));
+        }
         showDashboardToast(err?.message || 'Unable to update reaction.', 'error');
       }
     },
-    [showDashboardToast]
+    [currentUid, messages, showDashboardToast]
   );
 
   const togglePinMessage = useCallback(

@@ -14,6 +14,7 @@ export const DirectMessageRow: React.FC<DirectMessageRowProps> = ({
   id,
   isOwn,
   isHighlighted,
+  hasReactions,
   senderAvatar,
   senderInitials,
   children
@@ -23,6 +24,7 @@ export const DirectMessageRow: React.FC<DirectMessageRowProps> = ({
     className={cx(
       'message-row',
       'is-direct-thread',
+      hasReactions && 'has-message-reactions',
       isOwn && 'own',
       isOwn ? ['own', 'message-row-sent'] : 'message-row-received',
       isHighlighted && 'is-context-target'
