@@ -345,6 +345,7 @@ export const Messages: React.FC = () => {
 
   // Menus & highlight state
   const [openMessageMenuId, setOpenMessageMenuId] = useState<string | null>(null);
+  const [openMessageMenuUpId, setOpenMessageMenuUpId] = useState<string | null>(null);
   const [openMessageEmojiId, setOpenMessageEmojiId] = useState<string | null>(null);
   const [threadActionsOpen, setThreadActionsOpen] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
@@ -1836,17 +1837,37 @@ export const Messages: React.FC = () => {
                                 className={cx('message-actions-trigger')}
                                 aria-label="Message options"
                                 aria-expanded={openMessageMenuId === msg.id}
-                                onClick={() => {
+                                onClick={(event) => {
                                   setOpenMessageEmojiId(null);
-                                  setOpenMessageMenuId((prev) =>
-                                    prev === msg.id ? null : msg.id
+                                  if (openMessageMenuId === msg.id) {
+                                    setOpenMessageMenuId(null);
+                                    setOpenMessageMenuUpId(null);
+                                    return;
+                                  }
+                                  const feedBounds = feedRef.current?.getBoundingClientRect();
+                                  const triggerBounds = event.currentTarget.getBoundingClientRect();
+                                  const spaceBelow = feedBounds
+                                    ? feedBounds.bottom - triggerBounds.top
+                                    : window.innerHeight - triggerBounds.top;
+                                  const spaceAbove = feedBounds
+                                    ? triggerBounds.top - feedBounds.top
+                                    : triggerBounds.top;
+                                  const requiredSpace = Math.min(300, window.innerHeight * 0.6);
+                                  setOpenMessageMenuUpId(
+                                    isChannelThread && spaceBelow < requiredSpace && spaceAbove > spaceBelow
+                                      ? msg.id
+                                      : null
                                   );
+                                  setOpenMessageMenuId(msg.id);
                                 }}
                               >
                                 ⋮
                               </button>
                               <div
-                                className={cx('message-actions-menu')}
+                                className={cx(
+                                  'message-actions-menu',
+                                  openMessageMenuUpId === msg.id && 'opens-up'
+                                )}
                                 hidden={openMessageMenuId !== msg.id}
                               >
                                 <button

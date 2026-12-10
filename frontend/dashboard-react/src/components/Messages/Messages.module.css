@@ -1416,6 +1416,22 @@
 
 }
 
+.message-row.is-channel-thread:not(.own) {
+
+    width: calc(100% + 41px);
+    margin-left: -41px;
+    padding-left: 41px;
+
+}
+
+.message-row.is-channel-thread.own {
+
+    width: calc(100% + 41px);
+    margin-right: -41px;
+    padding-right: 41px;
+
+}
+
 .channel-message-header {
 
     display: flex;
@@ -2404,7 +2420,7 @@
     top: 0;
     right: auto;
     bottom: auto;
-    left: -36px;
+    left: -41px;
 
 }
 
@@ -2419,7 +2435,7 @@
 
     position: absolute;
     top: 0;
-    right: -36px;
+    right: -41px;
     bottom: auto;
     left: auto;
 
@@ -2428,6 +2444,7 @@
 .message-action-toolbar {
 
     position: absolute;
+    z-index: 20;
     top: 0;
     right: 8px;
     bottom: 3px;
@@ -2436,6 +2453,13 @@
     align-items: flex-end;
     justify-content: flex-end;
     gap: 4px;
+    pointer-events: none;
+
+}
+
+.message-row.is-channel-thread .message-action-toolbar > * {
+
+    pointer-events: auto;
 
 }
 
@@ -2451,6 +2475,13 @@
 .message-row .message-bubble.has-message-toolbar {
 
     padding-bottom: 46px;
+
+}
+
+.message-row.is-channel-thread:not(.own) .message-bubble,
+.message-row.is-channel-thread:not(.own) .message-bubble.has-message-toolbar {
+
+    padding-bottom: 8px;
 
 }
 
@@ -2522,6 +2553,27 @@
 
     right: 28px;
     left: auto;
+
+}
+
+.message-row.is-channel-thread:not(.own) .message-actions-menu {
+
+    right: auto;
+    left: 42px;
+
+}
+
+.message-row.is-channel-thread.own .message-actions-menu {
+
+    right: 42px;
+    left: auto;
+
+}
+
+.message-row.is-channel-thread .message-actions-menu.opens-up {
+
+    top: auto;
+    bottom: 0;
 
 }
 
