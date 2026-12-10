@@ -1341,13 +1341,6 @@ const InviteCollaboratorModal: React.FC<{ initialProjectId?: string }> = ({
     [projects, uid]
   );
 
-  const [selectedProjectId, setSelectedProjectId] = useState(
-    () =>
-      ownedProjects.find((p) => p.projectId === initialProjectId)?.projectId ||
-      ownedProjects.find((p) => p.projectId === activeProject?.projectId)?.projectId ||
-      ownedProjects[0]?.projectId ||
-      ''
-  );
   const [searchQuery, setSearchQuery] = useState('');
   const [searchStatus, setSearchStatus] = useState('Enter at least 2 characters to search.');
   const [results, setResults] = useState<SearchedUser[]>([]);
@@ -1405,12 +1398,19 @@ const InviteCollaboratorModal: React.FC<{ initialProjectId?: string }> = ({
 
   if (!ownedProjects.length) return null;
 
-  const targetProj = ownedProjects.find((p) => p.projectId === selectedProjectId) || ownedProjects[0];
+  const targetProj =
+    ownedProjects.find((p) => p.projectId === initialProjectId) ||
+    ownedProjects.find((p) => p.projectId === activeProject?.projectId) ||
+    ownedProjects[0];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedUsers.length) {
       setErrorMsg('Search for and select at least one registered Collab user first.');
+      return;
+    }
+    if (!targetProj) {
+      setErrorMsg('The project for this invitation could not be found.');
       return;
     }
     setErrorMsg('');
@@ -1425,7 +1425,7 @@ const InviteCollaboratorModal: React.FC<{ initialProjectId?: string }> = ({
         users: selectedUsers.map((u) => ({ firebaseUid: u.firebaseUid, email: u.email })),
         emails: selectedUsers.map((u) => u.email),
         role,
-        projectId: selectedProjectId,
+        projectId: targetProj.projectId,
         inviterAvatar
       });
       addAuditLog(
@@ -1557,20 +1557,6 @@ const InviteCollaboratorModal: React.FC<{ initialProjectId?: string }> = ({
                   </option>
                 ))}
               </optgroup>
-            ))}
-          </select>
-        </label>
-
-        <label className="messages-create-label">
-          Assign to Project
-          <select
-            value={selectedProjectId}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
-          >
-            {ownedProjects.map((p) => (
-              <option key={p.projectId} value={p.projectId}>
-                {p.name}
-              </option>
             ))}
           </select>
         </label>

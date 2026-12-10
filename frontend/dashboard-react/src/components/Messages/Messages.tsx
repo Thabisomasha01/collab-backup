@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Search } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import {
   type TeammateRecord,
@@ -9,6 +10,7 @@ import type { ChatAttachment, ChatMessage, Conversation } from '../../types/dash
 import { createClassNames } from '../../utils/cx';
 import { FileTypeIcon, formatFileSize } from '../../utils/fileIcons';
 import callStyles from '../CallOverlay/CallOverlay.module.css';
+import { PersonAvatar } from '../ProjectBoard/PersonAvatar';
 import styles from './Messages.module.css';
 
 const cx = createClassNames(styles);
@@ -16,6 +18,7 @@ const cx = createClassNames(styles);
 const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '🎉', '🙏', '🔥', '👏', '✅', '👀'];
 const WAVEFORM_BAR_COUNT = 40;
 const MAX_TOTAL_ATTACHMENT_BYTES = 200 * 1024 * 1024;
+const MAX_CONVERSATION_MEMBERS = 50;
 const VOICE_PLAYBACK_SPEEDS = [1, 1.5, 2] as const;
 
 type TimelineEntry =
@@ -97,6 +100,8 @@ function blobToDataUrl(blob: Blob): Promise<string> {
     reader.readAsDataURL(blob);
   });
 }
+
+const GROUP_AVATAR_COLOR = '#74C4E8';
 
 const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   src,
@@ -320,29 +325,6 @@ export const Messages: React.FC = () => {
   } = useMessagesCall();
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
-  const groupProject = useMemo(
-    () => projects.find((project) => project.projectId === createProjectId),
-    [projects, createProjectId]
-  );
-  const groupProjectMemberUids = useMemo(
-    () => new Set([
-      groupProject?.creatorFirebaseUid,
-      ...(groupProject?.acceptedMembers || []).map(
-        (member) => member.firebaseUid || member.firebase_uid || member.uid
-      )
-    ].filter((uid): uid is string => Boolean(uid))),
-    [groupProject]
-  );
-  const groupProjectTasks = useMemo(
-    () => accessibleTasks.filter((task) => {
-      const taskProjectId = task.projectId || task.project_id;
-      const taskProject = projects.find((project) => project.name === task.project);
-      return taskProjectId
-        ? taskProjectId === createProjectId
-        : taskProject?.projectId === createProjectId;
-    }),
-    [accessibleTasks, projects, createProjectId]
-  );
 
   // Composer & context state
   const [composerText, setComposerText] = useState('');
@@ -374,6 +356,30 @@ export const Messages: React.FC = () => {
   const [createSelectedUids, setCreateSelectedUids] = useState<string[]>([]);
   const [createMemberSearch, setCreateMemberSearch] = useState('');
   const [creatingConv, setCreatingConv] = useState(false);
+
+  const groupProject = useMemo(
+    () => projects.find((project) => project.projectId === createProjectId),
+    [projects, createProjectId]
+  );
+  const groupProjectMemberUids = useMemo(
+    () => new Set([
+      groupProject?.creatorFirebaseUid,
+      ...(groupProject?.acceptedMembers || []).map(
+        (member) => member.firebaseUid || member.firebase_uid || member.uid
+      )
+    ].filter((uid): uid is string => Boolean(uid))),
+    [groupProject]
+  );
+  const groupProjectTasks = useMemo(
+    () => accessibleTasks.filter((task) => {
+      const taskProjectId = task.projectId || task.project_id;
+      const taskProject = projects.find((project) => project.name === task.project);
+      return taskProjectId
+        ? taskProjectId === createProjectId
+        : taskProject?.projectId === createProjectId;
+    }),
+    [accessibleTasks, projects, createProjectId]
+  );
 
   const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
   const [forwardSearch, setForwardSearch] = useState('');
@@ -1009,6 +1015,20 @@ export const Messages: React.FC = () => {
       ? teammates.filter((teammate) =>
           teammate.firebaseUid !== currentUid && groupProjectMemberUids.has(teammate.firebaseUid)
         )
+      : createModalType === 'direct'
+        ? teammates.filter((teammate) =>
+            teammate.firebaseUid !== currentUid && projects.some((project) => {
+              const projectMemberUids = new Set([
+                project.creatorFirebaseUid,
+                ...(project.acceptedMembers || []).map(
+                  (member) => member.firebaseUid || member.firebase_uid || member.uid
+                )
+              ].filter((uid): uid is string => Boolean(uid)));
+              return projectMemberUids.has(currentUid) && projectMemberUids.has(teammate.firebaseUid);
+            })
+          )
+        : createModalType === 'channel'
+          ? teammates.filter((teammate) => teammate.firebaseUid !== currentUid)
       : teammates;
     return candidates.filter(
       (t) =>
@@ -1016,7 +1036,28 @@ export const Messages: React.FC = () => {
         t.name.toLowerCase().includes(q) ||
         t.email.toLowerCase().includes(q)
     );
-  }, [teammates, createMemberSearch, createModalType, currentUid, groupProjectMemberUids]);
+  }, [teammates, projects, createMemberSearch, createModalType, currentUid, groupProjectMemberUids]);
+
+  const visibleCreateMemberUids = filteredCreateTeammates.map((teammate) => teammate.firebaseUid);
+  const allVisibleCreateMembersSelected =
+    visibleCreateMemberUids.length > 0 &&
+    visibleCreateMemberUids.every((uid) => createSelectedUids.includes(uid));
+  const toggleVisibleCreateMembers = () => {
+    const visibleUids = new Set(visibleCreateMemberUids);
+    if (allVisibleCreateMembersSelected) {
+      setCreateSelectedUids((previous) => previous.filter((uid) => !visibleUids.has(uid)));
+      return;
+    }
+
+    const newUids = visibleCreateMemberUids.filter((uid) => !createSelectedUids.includes(uid));
+    const availableSlots = Math.max(0, MAX_CONVERSATION_MEMBERS - createSelectedUids.length);
+    if (newUids.length > availableSlots) {
+      showDashboardToast(`You can select up to ${MAX_CONVERSATION_MEMBERS} members.`, 'error');
+    }
+    setCreateSelectedUids((previous) => [
+      ...new Set([...previous, ...newUids.slice(0, availableSlots)])
+    ]);
+  };
 
   // Filtered conversations for Forward modal
   const forwardCandidates = useMemo(() => {
@@ -1039,9 +1080,16 @@ export const Messages: React.FC = () => {
       : undefined;
     const avatarSource = peer ? getAvatarSource(peer) : '';
     const avatarInitials = peer?.initials || getUserInitials(displayName);
+    const conversationType = String(conv.type).toLowerCase();
+    const groupAvatar = conversationType === 'group'
+      ? { color: GROUP_AVATAR_COLOR }
+      : null;
+    const channelAvatar = conversationType === 'channel'
+      ? { color: '#74C4E8' }
+      : null;
     const category = isDirect
       ? peer?.role || peer?.industry || 'Member'
-      : conv.type === 'group'
+      : conversationType === 'group'
         ? 'Group chat'
         : 'Project channel';
 
@@ -1052,9 +1100,34 @@ export const Messages: React.FC = () => {
         className={cx('messages-conversation', isActive && 'active', unread > 0 && 'has-unread')}
         onClick={() => selectConversation(conv.id)}
       >
-        <span className={cx('messages-conversation-avatar')}>
+        <span
+          className={cx(
+            'messages-conversation-avatar',
+            groupAvatar && 'messages-conversation-group-avatar',
+            channelAvatar && 'messages-conversation-channel-avatar'
+          )}
+          style={groupAvatar || channelAvatar ? {
+            backgroundColor: (groupAvatar || channelAvatar)?.color,
+            borderColor: (groupAvatar || channelAvatar)?.color,
+            color: '#FFFFFF'
+          } : undefined}
+        >
           {avatarSource ? (
             <img src={avatarSource} alt="" />
+          ) : groupAvatar ? (
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path
+                fill="currentColor"
+                d="M3 2h10v2H3zm12 0h6v2h-6zM3 10h10v2H3zm12 0h6v2h-6zm-4-6h2v6h-2zm8 0h2v6h-2zM3 4h2v6H3zM0 14h2v8H0zm14 0h2v8h-2zm8 0h2v8h-2zM2 14h12v2H2zm16 0h4v2h-4z"
+              />
+            </svg>
+          ) : channelAvatar ? (
+            <svg viewBox="0 0 36 36" aria-hidden="true" focusable="false">
+              <path
+                fill="currentColor"
+                d="M31.87 10h-5.55l1-4.83A1 1 0 0 0 26.35 4h-2a1 1 0 0 0-1 .78L22.33 10h-5.4l1-4.83A1 1 0 0 0 17 4h-2a1 1 0 0 0-1 .78L13 10H7a1 1 0 0 0-1 .8l-.41 2a1 1 0 0 0 1 1.2h5.55l-1.64 8h-6a1 1 0 0 0-1 .8l-.41 2a1 1 0 0 0 1 1.2h5.59l-1 4.83a1 1 0 0 0 1 1.17h2a1 1 0 0 0 .95-.78L13.67 26h5.4l-1 4.83A1 1 0 0 0 19 32h2a1 1 0 0 0 1-.78L23.05 26h6a1 1 0 0 0 1-.8l.4-2a1 1 0 0 0-1-1.2h-5.58l1.63-8h6a1 1 0 0 0 1-.8l.41-2a1 1 0 0 0-1.04-1.2m-12 12h-5.4l1.64-8h5.4Z"
+              />
+            </svg>
           ) : (
             avatarInitials
           )}
@@ -1345,7 +1418,7 @@ export const Messages: React.FC = () => {
                         setClearOrDeleteModal('clear');
                       }}
                     >
-                      Clear all messages
+                      Clear messages and calls
                     </button>
                     <button
                       type="button"
@@ -1355,7 +1428,7 @@ export const Messages: React.FC = () => {
                         setClearOrDeleteModal('delete');
                       }}
                     >
-                      Delete chat for me
+                      Delete chat
                     </button>
                   </div>
                 </div>
@@ -1494,8 +1567,9 @@ export const Messages: React.FC = () => {
                 );
                 const isReadByOther =
                   isOwn &&
-                  Array.isArray(msg.readBy) &&
-                  msg.readBy.some((u) => u && u !== currentUid);
+                  (Boolean(msg.readAt) ||
+                    (Array.isArray(msg.readBy) &&
+                      msg.readBy.some((u) => u && u !== currentUid)));
 
                 return (
                   <div
@@ -2127,7 +2201,7 @@ export const Messages: React.FC = () => {
           }}
         >
           <form
-            className={`modal messages-create-modal ${createModalType === 'group' ? 'messages-group-create-modal' : ''}`}
+            className={`modal messages-create-modal ${createModalType === 'group' ? 'messages-group-create-modal' : ''} ${createModalType === 'direct' ? 'messages-direct-create-modal' : ''} ${createModalType === 'channel' ? 'messages-channel-create-modal' : ''} ${createModalType === 'group' || createModalType === 'direct' || createModalType === 'channel' ? 'messages-chat-create-modal' : ''}`}
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleCreateConversationSubmit}
           >
@@ -2257,57 +2331,90 @@ export const Messages: React.FC = () => {
               </label>
             )}
 
-            <div className="messages-create-label">
-              <span>
-                {createModalType === 'direct'
-                  ? 'Choose a teammate'
-                  : createModalType === 'group'
-                    ? 'Select members (choose at least 2)'
-                    : 'Select members'}
-              </span>
-              <input
-                type="search"
-                placeholder="Search teammates..."
-                value={createMemberSearch}
-                onChange={(e) => setCreateMemberSearch(e.target.value)}
-              />
-            </div>
+            <section className={cx('messages-create-member-picker')} aria-label="Choose members">
+              <div className={cx('messages-create-member-heading')}>
+                <div className={cx('messages-create-member-heading-copy')}>
+                  <strong>{createModalType === 'direct' ? 'Teammate' : 'Members'}</strong>
+                  <span>
+                    {createModalType === 'group'
+                      ? 'Choose at least 2 teammates'
+                      : createModalType === 'direct'
+                        ? 'Choose one person to message'
+                        : 'Add people to this channel'}
+                  </span>
+                </div>
+                <div className={cx('messages-create-member-actions')}>
+                  {createModalType !== 'direct' && filteredCreateTeammates.length > 0 && (
+                    <button
+                      type="button"
+                      className={cx('messages-create-member-select-all')}
+                      onClick={toggleVisibleCreateMembers}
+                    >
+                      {allVisibleCreateMembersSelected ? 'Clear visible' : 'Select all'}
+                    </button>
+                  )}
+                  <span className={cx('messages-create-member-count')}>
+                    {createSelectedUids.length} selected
+                  </span>
+                </div>
+              </div>
 
-            <div className={cx('messages-member-list')}>
-              {!filteredCreateTeammates.length ? (
-                <p className={cx('messages-list-empty')}>No matching teammates found.</p>
-              ) : (
-                filteredCreateTeammates.map((mate) => {
-                  const checked = createSelectedUids.includes(mate.firebaseUid);
-                  return (
-                    <label key={mate.firebaseUid} className="messages-member-option">
-                      <span className="messages-create-avatar">{mate.initials}</span>
-                      <span style={{ flex: 1, minWidth: 0 }}>{mate.name}</span>
-                      <input
-                        type={createModalType === 'direct' ? 'radio' : 'checkbox'}
-                        name="createConvMember"
-                        checked={checked}
-                        onChange={() => {
-                          if (createModalType === 'direct') {
-                            setCreateSelectedUids([mate.firebaseUid]);
-                          } else {
-                            setCreateSelectedUids((prev) =>
-                              prev.includes(mate.firebaseUid)
-                                ? prev.filter((id) => id !== mate.firebaseUid)
-                                : [...prev, mate.firebaseUid]
-                            );
-                          }
-                        }}
-                      />
-                    </label>
-                  );
-                })
-              )}
-            </div>
+              <label className={cx('messages-create-member-search')}>
+                <Search size={16} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Search teammates"
+                  placeholder="Search teammates"
+                  value={createMemberSearch}
+                  onChange={(e) => setCreateMemberSearch(e.target.value)}
+                />
+              </label>
+
+              <div className={cx('messages-member-list')}>
+                {createModalType === 'group' && !createProjectId ? (
+                  <p className={cx('messages-list-empty')}>Choose a project to see its members.</p>
+                ) : !filteredCreateTeammates.length ? (
+                  <p className={cx('messages-list-empty')}>No matching teammates found.</p>
+                ) : (
+                  filteredCreateTeammates.map((mate) => {
+                    const checked = createSelectedUids.includes(mate.firebaseUid);
+                    return (
+                      <label
+                        key={mate.firebaseUid}
+                        className={`messages-member-option ${checked ? 'selected' : ''}`}
+                      >
+                        <PersonAvatar
+                          person={mate}
+                          className="messages-create-avatar"
+                          size={30}
+                        />
+                        <span className={cx('messages-member-name')}>{mate.name}</span>
+                        <input
+                          type={createModalType === 'direct' ? 'radio' : 'checkbox'}
+                          name="createConvMember"
+                          checked={checked}
+                          onChange={() => {
+                            if (createModalType === 'direct') {
+                              setCreateSelectedUids([mate.firebaseUid]);
+                            } else {
+                              setCreateSelectedUids((prev) =>
+                                prev.includes(mate.firebaseUid)
+                                  ? prev.filter((id) => id !== mate.firebaseUid)
+                                  : [...prev, mate.firebaseUid]
+                              );
+                            }
+                          }}
+                        />
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </section>
 
             <button
               type="submit"
-              className="primary-button full messages-create-submit"
+              className={`primary-button full messages-create-submit ${createModalType === 'group' ? 'messages-group-create-submit' : ''} ${createModalType === 'group' || createModalType === 'direct' || createModalType === 'channel' ? 'messages-chat-create-submit' : ''}`}
               disabled={creatingConv}
             >
               {creatingConv
@@ -2317,6 +2424,9 @@ export const Messages: React.FC = () => {
                   : createModalType === 'group'
                     ? 'Create Group'
                     : 'Create Channel'}
+                {(createModalType === 'group' || createModalType === 'direct' || createModalType === 'channel') && !creatingConv && (
+                  <ArrowRight size={18} aria-hidden="true" />
+                )}
             </button>
           </form>
         </div>
@@ -2451,12 +2561,12 @@ export const Messages: React.FC = () => {
                 <span className="messages-create-eyebrow">Conversation Action</span>
                 <h2>
                   {clearOrDeleteModal === 'clear'
-                    ? 'Clear all messages?'
+                    ? 'Clear messages and calls?'
                     : 'Delete chat for you?'}
                 </h2>
                 <p className="modal-copy">
                   {clearOrDeleteModal === 'clear'
-                    ? 'This removes your message history in this chat.'
+                    ? 'This removes your messages and call history in this chat for you only.'
                     : 'This removes the conversation from your sidebar.'}
                 </p>
               </div>
@@ -2481,7 +2591,7 @@ export const Messages: React.FC = () => {
               </button>
               <button
                 type="button"
-                className="primary-button messages-clear-confirm"
+                className={`primary-button messages-clear-confirm ${clearOrDeleteModal === 'delete' ? 'messages-clear-delete-confirm' : 'messages-clear-history-confirm'}`}
                 onClick={async () => {
                   const id = activeConversation.id;
                   const mode = clearOrDeleteModal;
@@ -2493,7 +2603,7 @@ export const Messages: React.FC = () => {
                   }
                 }}
               >
-                {clearOrDeleteModal === 'clear' ? 'Clear Messages' : 'Delete Chat'}
+                {clearOrDeleteModal === 'clear' ? 'Clear History' : 'Delete Chat'}
               </button>
             </div>
           </div>

@@ -694,11 +694,18 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setOlderMessagesCursor(null);
       setHasOlderMessages(false);
       try {
+        const conversationType = conversationsRef.current.find(
+          (conversation) => conversation.id === conversationId
+        )?.type;
+        const shouldLoadCallHistory =
+          !conversationType || ['direct', 'dm'].includes(String(conversationType).toLowerCase());
         const [msgRes, callRes] = await Promise.all([
           api.get(`/messages/conversations/${encodeURIComponent(conversationId)}/messages?limit=100`),
-          api
-            .get(`/messages/conversations/${encodeURIComponent(conversationId)}/calls?limit=100`)
-            .catch(() => null)
+          shouldLoadCallHistory
+            ? api
+                .get(`/messages/conversations/${encodeURIComponent(conversationId)}/calls?limit=100`)
+                .catch(() => null)
+            : Promise.resolve(null)
         ]);
         const rawMsgs = msgRes?.data?.messages || [];
         const normalizedMsgs = Array.isArray(rawMsgs)
@@ -1084,9 +1091,32 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       memberFirebaseUids: string[];
     }): Promise<Conversation | null> => {
       try {
+        const type = payload.type === 'dm' ? 'direct' : payload.type;
+        const actorUid = firebaseUser?.uid || currentUser.uid || '';
+        const requestedProjectId = typeof payload.projectId === 'string'
+          ? payload.projectId.trim()
+          : '';
+        const directRecipientUid = payload.memberFirebaseUids[0];
+        const sharedProject = type === 'direct' && !requestedProjectId && directRecipientUid
+          ? projects.find((project) => {
+              const projectMemberUids = new Set([
+                project.creatorFirebaseUid,
+                ...(project.acceptedMembers || []).map(
+                  (member) => member.firebaseUid || member.firebase_uid || member.uid
+                )
+              ].filter((uid): uid is string => Boolean(uid)));
+              return projectMemberUids.has(actorUid) && projectMemberUids.has(directRecipientUid);
+            })
+          : undefined;
+        const projectId = requestedProjectId || sharedProject?.projectId || undefined;
+        if (type === 'direct' && !projectId) {
+          showDashboardToast('You need a shared project to start a direct message.', 'info');
+          return null;
+        }
         const normalizedPayload = {
           ...payload,
-          type: payload.type === 'dm' ? 'direct' : payload.type
+          type,
+          projectId
         };
         const res = await api.post('/messages/conversations', normalizedPayload);
         const conv = res?.data?.conversation ? normalizeConversation(res.data.conversation) : null;
@@ -1103,7 +1133,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         return null;
       }
     },
-    [selectConversation, showDashboardToast]
+    [currentUser.uid, firebaseUser?.uid, projects, selectConversation, showDashboardToast]
   );
 
   const clearConversation = useCallback(
@@ -1112,6 +1142,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         await api.delete(`/messages/conversations/${encodeURIComponent(conversationId)}/messages`);
         if (activeConversationIdRef.current === conversationId) {
           setMessages([]);
+          setCallHistory([]);
           setHasOlderMessages(false);
           setOlderMessagesCursor(null);
         }
@@ -1120,7 +1151,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             c.id === conversationId ? { ...c, lastMessageText: '', unreadCount: 0 } : c
           )
         );
-        showDashboardToast('Chat messages cleared for you.', 'success');
+        showDashboardToast('Messages and calls cleared for you.', 'success');
       } catch (err: any) {
         showDashboardToast(err?.message || 'Unable to clear chat.', 'error');
       }
@@ -1752,6 +1783,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           const cid = String(payload?.conversationId || payload?.conversation_id || '');
           if (cid && activeConversationIdRef.current === cid) {
             setMessages([]);
+            setCallHistory([]);
             setHasOlderMessages(false);
             setOlderMessagesCursor(null);
           }
