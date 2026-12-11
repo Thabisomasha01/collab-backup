@@ -1375,7 +1375,7 @@ const catchUpConversation = async (req, res) => {
                 client
             );
             if (!conversation) return { error: 'CONVERSATION_NOT_FOUND' };
-            if (!['channel', 'group'].includes(conversation.conversation_type)) {
+            if (conversation.conversation_type !== 'channel') {
                 return { error: 'CATCHUP_UNSUPPORTED_CONVERSATION' };
             }
 
@@ -1455,7 +1455,7 @@ const catchUpConversation = async (req, res) => {
     if (snapshot.error === 'CATCHUP_UNSUPPORTED_CONVERSATION') return res.status(400).json({
         success: false,
         code: snapshot.error,
-        message: 'Catch Me Up is available for channels and group chats.'
+        message: 'Catch Me Up is available for channels only.'
     });
     if (!snapshot.messages.length) {
         if (snapshot.pendingSummaryId && snapshot.pendingSummary) return res.json({
@@ -1502,7 +1502,7 @@ const catchUpConversation = async (req, res) => {
                 client
             );
             if (!conversation) return { error: 'CONVERSATION_NOT_FOUND' };
-            if (!['channel', 'group'].includes(conversation.conversation_type)) {
+            if (conversation.conversation_type !== 'channel') {
                 return { error: 'CATCHUP_UNSUPPORTED_CONVERSATION' };
             }
 
@@ -1572,7 +1572,7 @@ const catchUpConversation = async (req, res) => {
     if (persisted.error === 'CATCHUP_UNSUPPORTED_CONVERSATION') return res.status(400).json({
         success: false,
         code: persisted.error,
-        message: 'Catch Me Up is available for channels and group chats.'
+        message: 'Catch Me Up is available for channels only.'
     });
     if (persisted.error === 'CATCHUP_ALREADY_GENERATED') return res.status(409).json({
         success: false,
@@ -1602,7 +1602,7 @@ const shareCatchUpSummary = async (req, res) => {
                 client
             );
             if (!conversation) return { error: 'CONVERSATION_NOT_FOUND' };
-            if (!['channel', 'group'].includes(conversation.conversation_type)) {
+            if (conversation.conversation_type !== 'channel') {
                 return { error: 'CATCHUP_UNSUPPORTED_CONVERSATION' };
             }
 
@@ -1648,7 +1648,7 @@ const shareCatchUpSummary = async (req, res) => {
         });
         if (result.error === 'CATCHUP_UNSUPPORTED_CONVERSATION') return res.status(400).json({
             success: false, code: result.error,
-            message: 'Catch Me Up can only be shared to channels and groups.'
+            message: 'Catch Me Up can only be shared to channels.'
         });
         if (result.error === 'CATCHUP_SUMMARY_UNAVAILABLE') return res.status(409).json({
             success: false, code: result.error,

@@ -422,7 +422,7 @@ export const Messages: React.FC = () => {
     summaryId: string;
     title: string;
     summary: string;
-    destination: 'channel' | 'group';
+    destination: 'channel';
   } | null>(null);
   const [viewerAttachment, setViewerAttachment] = useState<ChatAttachment | null>(null);
 
@@ -999,7 +999,7 @@ export const Messages: React.FC = () => {
   const handleCatchMeUp = async () => {
     if (!activeConversationId || isCatchingUp) return;
     const conversation = activeConversation;
-    if (!conversation || !['channel', 'group'].includes(String(conversation.type).toLowerCase())) return;
+    if (!conversation || String(conversation.type).toLowerCase() !== 'channel') return;
     setIsCatchingUp(true);
     try {
       const draft = await catchUpConversation(activeConversationId);
@@ -1009,7 +1009,7 @@ export const Messages: React.FC = () => {
           summaryId: draft.summaryId,
           title: conversation.name || activeConvDisplay?.displayName || 'Conversation',
           summary: draft.summary,
-          destination: String(conversation.type).toLowerCase() === 'channel' ? 'channel' : 'group'
+          destination: 'channel'
         });
       }
     } finally {
@@ -1509,14 +1509,14 @@ export const Messages: React.FC = () => {
                   </>
                 )}
 
-                {!activeConvDisplay.isDirect && (
+                {String(activeConversation?.type).toLowerCase() === 'channel' && (
                   <button
                     type="button"
                     className={cx('catch-up-ai-btn')}
                     disabled={isCatchingUp}
                     onClick={handleCatchMeUp}
                   >
-                    {isCatchingUp ? 'Posting...' : '⚡ Catch Me Up'}
+                    {isCatchingUp ? 'Preparing...' : '⚡ Catch Me Up'}
                   </button>
                 )}
 
