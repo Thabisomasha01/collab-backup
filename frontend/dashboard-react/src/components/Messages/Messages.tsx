@@ -562,38 +562,6 @@ export const Messages: React.FC = () => {
     prevThreadLenRef.current = messages.length;
   }, [activeConversationId, messages.length]);
 
-  // Restore a private Catch Me Up draft after refresh or channel switching.
-  useEffect(() => {
-    if (!activeConversationId) {
-      setCatchUpDraft(null);
-      return;
-    }
-    if (String(activeConversation?.type).toLowerCase() !== 'channel') {
-      setCatchUpDraft(null);
-      return;
-    }
-
-    let cancelled = false;
-    restorePendingCatchUpSummary(activeConversationId).then((draft) => {
-      if (cancelled) return;
-      if (draft) {
-        setCatchUpDraft({
-          conversationId: activeConversationId,
-          summaryId: draft.summaryId,
-          title: activeConversation.name || activeConvDisplay?.displayName || 'Channel',
-          summary: draft.summary,
-          destination: 'channel'
-        });
-      } else {
-        setCatchUpDraft(null);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [activeConversationId, activeConversation, activeConvDisplay?.displayName, restorePendingCatchUpSummary]);
-
   // Cleanup recorder on unmount
   const stopRecordingHardware = useCallback(() => {
     if (recordingTimerRef.current) {
@@ -731,6 +699,39 @@ export const Messages: React.FC = () => {
   }, [messages, callHistory, activeConversation?.type]);
 
   const activeConvDisplay = activeConversation ? getConversationDisplay(activeConversation) : null;
+
+  // Restore a private Catch Me Up draft after refresh or channel switching.
+  useEffect(() => {
+    if (!activeConversationId) {
+      setCatchUpDraft(null);
+      return;
+    }
+    if (String(activeConversation?.type).toLowerCase() !== 'channel') {
+      setCatchUpDraft(null);
+      return;
+    }
+
+    let cancelled = false;
+    restorePendingCatchUpSummary(activeConversationId).then((draft) => {
+      if (cancelled) return;
+      if (draft) {
+        setCatchUpDraft({
+          conversationId: activeConversationId,
+          summaryId: draft.summaryId,
+          title: activeConversation.name || activeConvDisplay?.displayName || 'Channel',
+          summary: draft.summary,
+          destination: 'channel'
+        });
+      } else {
+        setCatchUpDraft(null);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeConversationId, activeConversation, activeConvDisplay?.displayName, restorePendingCatchUpSummary]);
+
   const activeLinkedTask = activeConversation?.linkedTaskId
     ? accessibleTasks.find(
         (task) => String(task.taskId || task.task_id || task.id) === activeConversation.linkedTaskId

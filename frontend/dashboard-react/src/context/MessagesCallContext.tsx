@@ -719,7 +719,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           (conversation) => conversation.id === conversationId
         )?.type;
         const shouldLoadCallHistory =
-          !conversationType || ['direct', 'dm'].includes(String(conversationType).toLowerCase());
+          ['direct', 'dm'].includes(String(conversationType || '').toLowerCase());
         const [msgRes, callRes] = await Promise.all([
           api.get(`/messages/conversations/${encodeURIComponent(conversationId)}/messages?limit=100`),
           shouldLoadCallHistory
