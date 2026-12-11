@@ -13,8 +13,8 @@ const allowedReactions = new Set(['👍', '❤️', '😂', '😮', '🎉', '�
 const maxAttachments = 10;
 const maxAttachmentBytes = 200 * 1024 * 1024;
 const collabBotUid = 'collab-bot';
-const maxCatchupMessages = 100;
-const maxCatchupCharacters = 18000;
+const maxCatchupMessages = 5000;
+const maxCatchupCharacters = 250000;
 const attachmentDataUrlPattern = /^data:[^;,]+(?:;codecs=[^;,]+)?;base64,[a-zA-Z0-9+/=]+$/i;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const timestamp = value => value ? new Date(value).toISOString() : null;
@@ -1385,13 +1385,17 @@ const catchUpConversation = async (req, res) => {
                 [conversation.conversation_id, req.firebaseUid]
             );
             const stateResult = await client.query(
-                `SELECT last_summarized_at,
-                        last_summarized_message_id::text AS last_summarized_message_id,
-                        pending_summary_id::text AS pending_summary_id,
-                        pending_summary
-                 FROM message_catchup_user_state
-                 WHERE conversation_id = $1::uuid AND firebase_uid = $2
-                 FOR UPDATE`,
+                `SELECT state.last_summarized_at,
+                        state.last_summarized_message_id::text AS last_summarized_message_id,
+                        state.pending_summary_id::text AS pending_summary_id,
+                        state.pending_summary,
+                        member.joined_at
+                 FROM message_catchup_user_state state
+                 JOIN message_conversation_members member
+                   ON member.conversation_id = state.conversation_id
+                  AND member.firebase_uid = state.firebase_uid
+                 WHERE state.conversation_id = $1::uuid AND state.firebase_uid = $2
+                 FOR UPDATE OF state`,
                 [conversation.conversation_id, req.firebaseUid]
             );
             const state = stateResult.rows[0];
@@ -1400,6 +1404,9 @@ const catchUpConversation = async (req, res) => {
                 : null;
             const cursorMessageId = state.last_summarized_message_id || null;
             const hasCursor = Boolean(cursorAt && cursorMessageId);
+            const joinedAt = state.joined_at
+                ? new Date(state.joined_at).toISOString()
+                : null;
             const messagesResult = hasCursor
                 ? await client.query(
                     `SELECT message_id::text AS message_id, sender_name, body, created_at
@@ -1420,11 +1427,12 @@ const catchUpConversation = async (req, res) => {
                        AND sender_type <> 'bot'
                        AND deleted_at IS NULL
                        AND char_length(BTRIM(body)) > 0
-                     ORDER BY created_at DESC, message_id DESC
-                     LIMIT $2`,
-                    [conversation.conversation_id, maxCatchupMessages]
+                       AND ($2::timestamptz IS NULL OR created_at >= $2::timestamptz)
+                     ORDER BY created_at, message_id
+                     LIMIT $3`,
+                    [conversation.conversation_id, joinedAt, maxCatchupMessages]
                 );
-            const messages = hasCursor ? messagesResult.rows : messagesResult.rows.reverse();
+            const messages = messagesResult.rows;
             return {
                 conversation,
                 cursorAt,
@@ -1486,7 +1494,7 @@ const catchUpConversation = async (req, res) => {
     let summary;
     try {
         summary = (await generateChatSummary(formattedMessages)).trim();
-        if (!summary || summary.length > 4900) {
+        if (!summary || summary.length > 18000) {
             throw new Error('The AI service returned an invalid Catch Me Up summary.');
         }
     } catch (error) {
