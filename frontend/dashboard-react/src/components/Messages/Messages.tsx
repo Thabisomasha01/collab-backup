@@ -322,12 +322,16 @@ export const Messages: React.FC = () => {
     createConversation,
     clearConversation,
     deleteConversation,
+    deleteChannel,
     summarizeConversation,
     startCall,
     joinOngoingCall
   } = useMessagesCall();
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
+  const isActiveChannel = String(activeConversation?.type || '').toLowerCase() === 'channel';
+  const canDeleteActiveChannel =
+    isActiveChannel && activeConversation?.createdByFirebaseUid === currentUid;
 
   // Composer & context state
   const [composerText, setComposerText] = useState('');
@@ -395,7 +399,9 @@ export const Messages: React.FC = () => {
   const [forwardSelectedConvIds, setForwardSelectedConvIds] = useState<string[]>([]);
   const [forwarding, setForwarding] = useState(false);
 
-  const [clearOrDeleteModal, setClearOrDeleteModal] = useState<'clear' | 'delete' | null>(null);
+  const [clearOrDeleteModal, setClearOrDeleteModal] = useState<
+    'clear' | 'delete' | 'delete-channel' | null
+  >(null);
   const [briefingModal, setBriefingModal] = useState<{
     title: string;
     summary: string;
@@ -1452,16 +1458,31 @@ export const Messages: React.FC = () => {
                     >
                       Clear messages and calls
                     </button>
-                    <button
-                      type="button"
-                      className={cx('message-action-option', 'destructive')}
-                      onClick={() => {
-                        setThreadActionsOpen(false);
-                        setClearOrDeleteModal('delete');
-                      }}
-                    >
-                      Delete chat
-                    </button>
+                    {isActiveChannel ? (
+                      canDeleteActiveChannel && (
+                        <button
+                          type="button"
+                          className={cx('message-action-option', 'destructive')}
+                          onClick={() => {
+                            setThreadActionsOpen(false);
+                            setClearOrDeleteModal('delete-channel');
+                          }}
+                        >
+                          Delete channel
+                        </button>
+                      )
+                    ) : (
+                      <button
+                        type="button"
+                        className={cx('message-action-option', 'destructive')}
+                        onClick={() => {
+                          setThreadActionsOpen(false);
+                          setClearOrDeleteModal('delete');
+                        }}
+                      >
+                        Delete chat
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2839,12 +2860,16 @@ export const Messages: React.FC = () => {
                 <h2>
                   {clearOrDeleteModal === 'clear'
                     ? 'Clear messages and calls?'
-                    : 'Delete chat for you?'}
+                    : clearOrDeleteModal === 'delete-channel'
+                      ? 'Delete this channel for everyone?'
+                      : 'Delete chat for you?'}
                 </h2>
                 <p className="modal-copy">
                   {clearOrDeleteModal === 'clear'
                     ? 'This removes your messages and call history in this chat for you only.'
-                    : 'This removes the conversation from your sidebar.'}
+                    : clearOrDeleteModal === 'delete-channel'
+                      ? 'This permanently deletes the channel, its messages, reactions, and call history for all members.'
+                      : 'This removes the conversation from your sidebar.'}
                 </p>
               </div>
               <button
@@ -2868,19 +2893,25 @@ export const Messages: React.FC = () => {
               </button>
               <button
                 type="button"
-                className={`primary-button messages-clear-confirm ${clearOrDeleteModal === 'delete' ? 'messages-clear-delete-confirm' : 'messages-clear-history-confirm'}`}
+                className={`primary-button messages-clear-confirm ${clearOrDeleteModal !== 'clear' ? 'messages-clear-delete-confirm' : 'messages-clear-history-confirm'}`}
                 onClick={async () => {
                   const id = activeConversation.id;
                   const mode = clearOrDeleteModal;
                   setClearOrDeleteModal(null);
                   if (mode === 'clear') {
                     await clearConversation(id);
+                  } else if (mode === 'delete-channel') {
+                    await deleteChannel(id);
                   } else {
                     await deleteConversation(id);
                   }
                 }}
               >
-                {clearOrDeleteModal === 'clear' ? 'Clear History' : 'Delete Chat'}
+                {clearOrDeleteModal === 'clear'
+                  ? 'Clear History'
+                  : clearOrDeleteModal === 'delete-channel'
+                    ? 'Delete Channel'
+                    : 'Delete Chat'}
               </button>
             </div>
           </div>

@@ -560,6 +560,47 @@ const deleteConversationForMe = async (req, res) => {
     }
 };
 
+const deleteChannel = async (req, res) => {
+    try {
+        const conversation = await getConversation(req.params.conversationId, req.firebaseUid);
+        if (!conversation) return res.status(404).json({
+            success: false, code: 'CONVERSATION_NOT_FOUND', message: 'Channel not found.'
+        });
+        if (conversation.conversation_type !== 'channel') return res.status(400).json({
+            success: false, code: 'NOT_A_CHANNEL', message: 'Only channels can be deleted here.'
+        });
+        if (conversation.created_by_firebase_uid !== req.firebaseUid) return res.status(403).json({
+            success: false, code: 'CHANNEL_DELETE_FORBIDDEN', message: 'Only the channel creator can delete it.'
+        });
+
+        const deletedConversationId = await withTransaction(async client => {
+            const result = await client.query(
+                `DELETE FROM message_conversations
+                 WHERE conversation_id = $1::uuid
+                   AND conversation_type = 'channel'
+                   AND created_by_firebase_uid = $2
+                 RETURNING conversation_id::text AS conversation_id`,
+                [conversation.conversation_id, req.firebaseUid]
+            );
+            return result.rows[0]?.conversation_id || null;
+        });
+
+        if (!deletedConversationId) return res.status(404).json({
+            success: false, code: 'CONVERSATION_NOT_FOUND', message: 'Channel not found.'
+        });
+        emitToConversation(deletedConversationId, 'conversation:deleted', {
+            conversation_id: deletedConversationId
+        });
+        return res.json({ success: true });
+    } catch (error) {
+        console.error('Delete PostgreSQL message channel failed:', error.message);
+        return res.status(500).json({
+            success: false, code: 'CHANNEL_DELETE_FAILED',
+            message: 'The channel could not be deleted.'
+        });
+    }
+};
+
 const updateOwnPresence = async (req, res) => {
     if (typeof req.body?.isOnline !== 'boolean') {
         return res.status(400).json({
@@ -1097,6 +1138,7 @@ module.exports = {
     getConversations,
     createConversation,
     deleteConversationForMe,
+    deleteChannel,
     updateOwnPresence,
     getConversation,
     getMessages,

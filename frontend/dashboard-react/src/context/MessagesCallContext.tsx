@@ -120,6 +120,7 @@ interface MessagesCallContextValue {
   }) => Promise<Conversation | null>;
   clearConversation: (conversationId: string) => Promise<void>;
   deleteConversation: (conversationId: string) => Promise<void>;
+  deleteChannel: (conversationId: string) => Promise<void>;
   summarizeConversation: (conversationId: string) => Promise<string>;
   linkTaskToMessage: (messageId: string, taskId: string, taskTitle?: string) => void;
   // Calls
@@ -325,6 +326,7 @@ export function normalizeConversation(raw: any): Conversation {
     id,
     conversationId: id,
     type,
+    createdByFirebaseUid: String(raw?.created_by_firebase_uid || raw?.createdByFirebaseUid || ''),
     name: String(raw?.name || raw?.title || 'Conversation'),
     title: String(raw?.title || raw?.name || 'Conversation'),
     projectId: raw?.project_id || raw?.projectId || null,
@@ -1216,6 +1218,23 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         showDashboardToast('Conversation deleted.', 'success');
       } catch (err: any) {
         showDashboardToast(err?.message || 'Unable to delete conversation.', 'error');
+      }
+    },
+    [selectConversation, showDashboardToast]
+  );
+
+  const deleteChannel = useCallback(
+    async (conversationId: string) => {
+      try {
+        await api.delete(`/messages/conversations/${encodeURIComponent(conversationId)}/channel`);
+        const remaining = conversationsRef.current.filter((conversation) => conversation.id !== conversationId);
+        setConversations(remaining);
+        if (activeConversationIdRef.current === conversationId) {
+          selectConversation(remaining[0]?.id || null);
+        }
+        showDashboardToast('Channel deleted.', 'success');
+      } catch (err: any) {
+        showDashboardToast(err?.message || 'Unable to delete channel.', 'error');
       }
     },
     [selectConversation, showDashboardToast]
@@ -2228,6 +2247,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     createConversation,
     clearConversation,
     deleteConversation,
+    deleteChannel,
     summarizeConversation,
     linkTaskToMessage,
     activeCall,

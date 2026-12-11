@@ -2489,6 +2489,43 @@ button.message-reaction-person:hover {
 
 }
 
+.message-row.is-channel-thread .message-bubble {
+
+    order: 1;
+
+}
+
+.message-row.is-channel-thread .message-reactions {
+
+    position: absolute;
+    right: auto;
+    bottom: -19px;
+    left: 0;
+    order: 2;
+    width: max-content;
+    max-width: min(520px, calc(100vw - 96px));
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    justify-content: flex-start;
+    margin: 0;
+    scrollbar-width: none;
+
+}
+
+.message-row.is-channel-thread .message-reactions > .message-reaction {
+
+    flex: 0 0 auto;
+
+}
+
+.message-row.is-channel-thread.own .message-reactions {
+
+    right: 0;
+    left: auto;
+    justify-content: flex-end;
+
+}
+
 .message-reaction, .message-add-reaction, .messages-emoji-toggle {
 
     display: inline-flex;
@@ -2574,17 +2611,18 @@ button.message-reaction-person:hover {
 .message-row.is-channel-thread .message-action-toolbar .message-add-reaction-wrap {
 
     position: absolute;
-    top: -40px;
-    right: 0;
+    top: 50%;
+    right: auto;
     bottom: auto;
-    left: auto;
+    left: calc(100% + 5px);
+    transform: translateY(-50%);
 
 }
 
 .message-row.is-channel-thread.own .message-action-toolbar .message-add-reaction-wrap {
 
-    right: auto;
-    left: 0;
+    right: calc(100% + 5px);
+    left: auto;
 
 }
 
@@ -5016,8 +5054,8 @@ form.messages-forward-modal .messages-forward-recipient {
 .call-log-row.own .call-log-card {
 
     border-radius: 12px 12px 3px 12px;
-    background: #74C4E8;
-    color: #FFFFFF;
+    background: #E4E7EB;
+    color: #27272A;
 
 }
 
@@ -5025,7 +5063,7 @@ form.messages-forward-modal .messages-forward-recipient {
 .call-log-row.own .call-log-participant,
 .call-log-row.own .call-log-time {
 
-    color: #FFFFFF;
+    color: #27272A;
 
 }
 
@@ -5079,6 +5117,25 @@ form.messages-forward-modal .messages-forward-recipient {
     border-color: #3A4540;
     background: #222A26;
     color: #F3F5F4;
+
+}
+
+:global(body.dark-mode) .call-log-row.own .call-log-card,
+:global([data-theme="dark"]) .call-log-row.own .call-log-card {
+
+    background: #34343B;
+    color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) .call-log-row.own .call-log-label,
+:global(body.dark-mode) .call-log-row.own .call-log-participant,
+:global(body.dark-mode) .call-log-row.own .call-log-time,
+:global([data-theme="dark"]) .call-log-row.own .call-log-label,
+:global([data-theme="dark"]) .call-log-row.own .call-log-participant,
+:global([data-theme="dark"]) .call-log-row.own .call-log-time {
+
+    color: #E4E4E7;
 
 }
 
