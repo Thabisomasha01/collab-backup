@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Search } from 'lucide-react';
+import { ArrowRight, Search, SmilePlus, X } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import {
   type TeammateRecord,
@@ -351,6 +351,9 @@ export const Messages: React.FC = () => {
   const [openMessageEmojiId, setOpenMessageEmojiId] = useState<string | null>(null);
   const [openMessageEmojiRightId, setOpenMessageEmojiRightId] = useState<string | null>(null);
   const [openMessageEmojiMaxWidth, setOpenMessageEmojiMaxWidth] = useState<number | null>(null);
+  const [reactionDetails, setReactionDetails] = useState<{ messageId: string; emoji: string } | null>(null);
+  const [reactionDetailsAddOpen, setReactionDetailsAddOpen] = useState(false);
+  const [reactionDetailsOpensUp, setReactionDetailsOpensUp] = useState(false);
   const [threadActionsOpen, setThreadActionsOpen] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
 
@@ -430,6 +433,9 @@ export const Messages: React.FC = () => {
       setOpenMessageEmojiId(null);
       setOpenMessageEmojiRightId(null);
       setOpenMessageEmojiMaxWidth(null);
+      setReactionDetails(null);
+      setReactionDetailsAddOpen(false);
+      setReactionDetailsOpensUp(false);
       setThreadActionsOpen(false);
       setComposerEmojiOpen(false);
     };
@@ -1613,6 +1619,10 @@ export const Messages: React.FC = () => {
                 const reactionEntries = Object.entries(msg.reactions || {}).filter(
                   ([, uids]) => uids.length > 0
                 );
+                const reactionDetailsOpen = reactionDetails?.messageId === msg.id;
+                const selectedReactionEmoji = reactionDetailsOpen ? reactionDetails.emoji : '';
+                const selectedReactionUsers =
+                  reactionEntries.find(([emoji]) => emoji === selectedReactionEmoji)?.[1] || [];
                 const isReadByOther =
                   isOwn &&
                   (Boolean(msg.readAt) ||
@@ -1622,7 +1632,10 @@ export const Messages: React.FC = () => {
                 const messageContent = (
                   <>
                     {reactionEntries.length > 0 && (
-                      <div className={cx('message-reactions')}>
+                      <div
+                        className={cx('message-reactions')}
+                        onClick={(event) => event.stopPropagation()}
+                      >
                         {reactionEntries.map(([emoji, uids]) => {
                           const reacted = Boolean(currentUid) && uids.includes(currentUid);
                           return (
@@ -1630,13 +1643,146 @@ export const Messages: React.FC = () => {
                               key={emoji}
                               type="button"
                               className={cx('message-reaction', reacted && 'active')}
-                              onClick={() => toggleReaction(msg.id, emoji)}
+                              aria-expanded={reactionDetailsOpen && selectedReactionEmoji === emoji}
+                              onClick={(event) => {
+                                const isAlreadyOpen =
+                                  reactionDetails?.messageId === msg.id && reactionDetails.emoji === emoji;
+                                if (isAlreadyOpen) {
+                                  setReactionDetails(null);
+                                  return;
+                                }
+
+                                const feedBounds = feedRef.current?.getBoundingClientRect();
+                                const triggerBounds = event.currentTarget.getBoundingClientRect();
+                                const spaceAbove = feedBounds
+                                  ? triggerBounds.top - feedBounds.top
+                                  : triggerBounds.top;
+                                const spaceBelow = feedBounds
+                                  ? feedBounds.bottom - triggerBounds.bottom
+                                  : window.innerHeight - triggerBounds.bottom;
+                                const panelHeight = 340;
+                                setReactionDetailsOpensUp(
+                                  spaceAbove >= panelHeight ||
+                                    (spaceBelow < panelHeight && spaceAbove > spaceBelow)
+                                );
+                                setReactionDetails({ messageId: msg.id, emoji });
+                                setReactionDetailsAddOpen(false);
+                              }}
                             >
                               <span>{emoji}</span>
                               <span>{uids.length}</span>
                             </button>
                           );
                         })}
+                        {reactionDetailsOpen && (
+                          <section
+                            className={cx(
+                              'message-reaction-details',
+                              reactionDetailsOpensUp && 'opens-up'
+                            )}
+                            role="dialog"
+                            aria-label={`${selectedReactionUsers.length} ${selectedReactionUsers.length === 1 ? 'reaction' : 'reactions'}`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            <header className={cx('message-reaction-details-header')}>
+                              <strong>
+                                {selectedReactionUsers.length} {selectedReactionUsers.length === 1 ? 'Reaction' : 'Reactions'}
+                              </strong>
+                              <button
+                                type="button"
+                                aria-label="Close reaction details"
+                                onClick={() => setReactionDetails(null)}
+                              >
+                                <X size={15} aria-hidden="true" />
+                              </button>
+                            </header>
+                            <div className={cx('message-reaction-tabs')} role="tablist" aria-label="Reactions">
+                              {reactionEntries.map(([emoji, uids]) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  role="tab"
+                                  aria-selected={selectedReactionEmoji === emoji}
+                                  className={cx(
+                                    'message-reaction-tab',
+                                    selectedReactionEmoji === emoji && 'active'
+                                  )}
+                                  onClick={() => setReactionDetails({ messageId: msg.id, emoji })}
+                                >
+                                  <span>{emoji}</span>
+                                  <span>{uids.length}</span>
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                className={cx('message-reaction-add')}
+                                aria-label="Add a reaction"
+                                aria-expanded={reactionDetailsAddOpen}
+                                onClick={() => setReactionDetailsAddOpen((open) => !open)}
+                              >
+                                <SmilePlus size={17} aria-hidden="true" />
+                              </button>
+                            </div>
+                            {reactionDetailsAddOpen && (
+                              <div className={cx('message-reaction-quick-list')}>
+                                {QUICK_EMOJIS.map((emoji) => (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    aria-label={`React with ${emoji}`}
+                                    onClick={() => {
+                                      toggleReaction(msg.id, emoji);
+                                      setReactionDetailsAddOpen(false);
+                                    }}
+                                  >
+                                    {emoji}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            <div className={cx('message-reaction-people')}>
+                              {selectedReactionUsers.map((uid) => {
+                                const isYou = uid === currentUid;
+                                const participant = activeConversation?.participants?.find(
+                                  (person) =>
+                                    (person.firebaseUid || person.firebase_uid || person.uid) === uid
+                                );
+                                const teammate = teammates.find((person) => person.firebaseUid === uid);
+                                const name = isYou
+                                  ? 'You'
+                                  : participant?.name || teammate?.name || msg.senderName || 'Teammate';
+                                const avatar = isYou
+                                  ? getAvatarSource(currentUser)
+                                  : participant
+                                    ? getAvatarSource(participant)
+                                    : teammate
+                                      ? getAvatarSource({ profileImage: teammate.profileImage })
+                                      : '';
+                                const personContent = (
+                                  <>
+                                    <span className={cx('message-reaction-person-avatar')}>
+                                      {avatar ? <img src={avatar} alt="" /> : getUserInitials(name)}
+                                    </span>
+                                    <span className={cx('message-reaction-person-copy')}>
+                                      <strong>{name}</strong>
+                                    </span>
+                                    <span className={cx('message-reaction-person-emoji')}>
+                                      {selectedReactionEmoji}
+                                    </span>
+                                  </>
+                                );
+                                return (
+                                  <div key={uid} className={cx('message-reaction-person')}>
+                                    {personContent}
+                                  </div>
+                                );
+                              })}
+                              {!selectedReactionUsers.length && (
+                                <p className={cx('message-reaction-empty')}>No reactions yet.</p>
+                              )}
+                            </div>
+                          </section>
+                        )}
                       </div>
                     )}
                     <div

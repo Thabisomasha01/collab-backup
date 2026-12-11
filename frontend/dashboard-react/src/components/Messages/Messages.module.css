@@ -2238,6 +2238,233 @@
 
 }
 
+.message-reaction-details {
+
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 8px);
+    left: 0;
+    width: 320px;
+    max-width: min(360px, calc(100vw - 24px));
+    overflow: hidden;
+    border: 1px solid #D4D4D8;
+    border-radius: 12px;
+    background: #FFFFFF;
+    color: #27272A;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .22);
+    text-align: left;
+
+}
+
+.message-reaction-details.opens-up {
+
+    top: auto;
+    bottom: calc(100% + 8px);
+
+}
+
+.message-row.own .message-reaction-details {
+
+    right: 0;
+    left: auto;
+
+}
+
+.message-reaction-details-header {
+
+    display: flex;
+    min-height: 36px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    border-bottom: 1px solid #E4E4E7;
+    font-size: 13px;
+
+}
+
+.message-reaction-details-header button,
+.message-reaction-add {
+
+    display: grid;
+    width: 32px;
+    height: 32px;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+
+}
+
+.message-reaction-details-header button:hover,
+.message-reaction-add:hover {
+
+    background: #F4F4F5;
+
+}
+
+.message-reaction-tabs,
+.message-reaction-quick-list {
+
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+
+}
+
+.message-reaction-tab,
+.message-reaction-quick-list button {
+
+    display: inline-flex;
+    min-width: 42px;
+    height: 34px;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0 10px;
+    border: 1px solid #E4E4E7;
+    border-radius: 18px;
+    background: #F4F4F5;
+    color: #52525B;
+    cursor: pointer;
+
+}
+
+.message-reaction-tab.active {
+
+    border-color: #287B6E;
+    background: #E8F2EF;
+    color: #165B51;
+
+}
+
+.message-reaction-add {
+
+    flex: 0 0 34px;
+    border: 1px solid #E4E4E7;
+
+}
+
+.message-reaction-quick-list {
+
+    flex-wrap: wrap;
+    padding-top: 0;
+
+}
+
+.message-reaction-quick-list button {
+
+    min-width: 32px;
+    width: 32px;
+    padding: 0;
+    background: transparent;
+    font-size: 17px;
+
+}
+
+.message-reaction-people {
+
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 2px 8px 8px;
+
+}
+
+.message-reaction-person {
+
+    display: flex;
+    width: 100%;
+    min-height: 48px;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+
+}
+
+button.message-reaction-person {
+
+    cursor: pointer;
+
+}
+
+button.message-reaction-person:hover {
+
+    background: #F4F4F5;
+
+}
+
+.message-reaction-person-avatar {
+
+    display: grid;
+    width: 32px;
+    height: 32px;
+    flex: 0 0 32px;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 50%;
+    background: #E4E4E7;
+    color: #3F3F46;
+    font-size: 11px;
+
+}
+
+.message-reaction-person-avatar img {
+
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+
+}
+
+.message-reaction-person-copy {
+
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+
+}
+
+.message-reaction-person-copy strong {
+
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+}
+
+.message-reaction-person-copy small,
+.message-reaction-empty {
+
+    color: #71717A;
+    font-size: 11px;
+
+}
+
+.message-reaction-person-emoji {
+
+    flex: 0 0 auto;
+    font-size: 18px;
+
+}
+
+.message-reaction-empty {
+
+    margin: 0;
+    padding: 14px 8px;
+
+}
+
 .message-row:not(.own) .message-reactions {
 
     right: auto;
@@ -4271,6 +4498,61 @@ form.messages-forward-modal .messages-forward-recipient {
     background: #12352F;
     border-color: #287B6E;
     color: #A7F3D0;
+
+}
+
+:global(body.dark-mode) .message-reaction-details,
+:global([data-theme="dark"]) .message-reaction-details {
+
+    border-color: #383844;
+    background: #202028;
+    color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) .message-reaction-details-header,
+:global([data-theme="dark"]) .message-reaction-details-header {
+
+    border-bottom-color: #383844;
+
+}
+
+:global(body.dark-mode) .message-reaction-tab,
+:global(body.dark-mode) .message-reaction-quick-list button,
+:global([data-theme="dark"]) .message-reaction-tab,
+:global([data-theme="dark"]) .message-reaction-quick-list button {
+
+    border-color: #383844;
+    background: #292932;
+    color: #D4D4D8;
+
+}
+
+:global(body.dark-mode) .message-reaction-tab.active,
+:global([data-theme="dark"]) .message-reaction-tab.active {
+
+    border-color: #287B6E;
+    background: #12352F;
+    color: #A7F3D0;
+
+}
+
+:global(body.dark-mode) .message-reaction-person-avatar,
+:global([data-theme="dark"]) .message-reaction-person-avatar {
+
+    background: #383844;
+    color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) button.message-reaction-person:hover,
+:global(body.dark-mode) .message-reaction-details-header button:hover,
+:global(body.dark-mode) .message-reaction-add:hover,
+:global([data-theme="dark"]) button.message-reaction-person:hover,
+:global([data-theme="dark"]) .message-reaction-details-header button:hover,
+:global([data-theme="dark"]) .message-reaction-add:hover {
+
+    background: #30303A;
 
 }
 
