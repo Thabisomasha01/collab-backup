@@ -27,14 +27,28 @@
 
     min-height: 34px;
     padding: 7px 10px;
-    border: 1px solid rgba(40, 123, 103, .24);
-    border-radius: 8px;
-    background: rgba(40, 123, 103, .08);
-    color: #216b5a;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #77777f;
     font: inherit;
     font-size: 11px;
     font-weight: 750;
     cursor: pointer;
+    transition: color 160ms ease, transform 160ms ease;
+
+}
+
+.catch-up-ai-btn:hover {
+
+    color: #5f5f66;
+    transform: scale(1.06);
+
+}
+
+.catch-up-ai-btn:active {
+
+    transform: scale(1.02);
 
 }
 
@@ -63,11 +77,15 @@
     height: 34px;
     align-items: center;
     justify-content: center;
-    border-radius: 50%;
-    background: #287b67;
-    color: #fff;
-    font-size: 10px;
-    font-weight: 800;
+    background: transparent;
+
+}
+
+.catch-up-private-avatar img {
+
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 
 }
 
@@ -120,6 +138,68 @@
 
 }
 
+.catch-up-share-button {
+
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #77777f;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 750;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color 160ms ease, transform 160ms ease;
+
+}
+
+.catch-up-share-button:hover {
+
+    color: #5f5f66;
+    transform: scale(1.06);
+
+}
+
+.catch-up-share-button:active {
+
+    transform: scale(1.02);
+
+}
+
+.catch-up-share-button svg {
+
+    flex: 0 0 auto;
+    width: 1.25em;
+    height: 1.25em;
+
+}
+
+.catch-up-share-button:disabled {
+
+    cursor: wait;
+    opacity: .6;
+
+}
+
+:global(body.dark-mode) .catch-up-share-button,
+:global([data-theme="dark"]) .catch-up-share-button {
+
+    color: #a8a8af;
+
+}
+
+:global(body.dark-mode) .catch-up-share-button:hover,
+:global([data-theme="dark"]) .catch-up-share-button:hover {
+
+    color: #c2c2c7;
+
+}
+
 :global(body.dark-mode) .catch-up-private-bubble,
 :global([data-theme="dark"]) .catch-up-private-bubble {
 
@@ -148,9 +228,15 @@
 
 :global(body.dark-mode) .catch-up-ai-btn {
 
-    border-color: rgba(115, 190, 168, .32);
-    background: rgba(115, 190, 168, .12);
-    color: #a5e1cc;
+    border: 0;
+    background: transparent;
+    color: #a8a8af;
+
+}
+
+:global(body.dark-mode) .catch-up-ai-btn:hover {
+
+    color: #c2c2c7;
 
 }
 
@@ -1024,10 +1110,11 @@
 
 }
 
-.messages-conversation:global(.active) {
+.messages-conversation:global(.active),
+.messages-conversation-active {
 
     border: 1px solid #E4E7EC;
-    background: #FFFFFF;
+    background: #FFFFFF !important;
     color: #27272A;
     box-shadow: 0 2px 8px rgba(24, 34, 48, .08);
 
@@ -1543,6 +1630,23 @@
     background: #E5E7EB;
     color: #46505A;
     font-size: 13px;
+
+}
+
+.channel-message-header .message-row-avatar-bot {
+
+    width: 34px;
+    height: 34px;
+    flex-basis: 34px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+
+}
+
+.channel-message-header .message-row-avatar-bot img {
+
+    object-fit: contain;
 
 }
 
@@ -4402,7 +4506,8 @@ form.messages-forward-modal .messages-forward-recipient {
 
 }
 
-:global(body.dark-mode) .messages-conversation:global(.active) {
+:global(body.dark-mode) .messages-conversation:global(.active),
+:global(body.dark-mode) .messages-conversation-active {
 
     border-color: #34343F;
     background: #202028;

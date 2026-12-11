@@ -718,7 +718,7 @@ export const Messages: React.FC = () => {
         setCatchUpDraft({
           conversationId: activeConversationId,
           summaryId: draft.summaryId,
-          title: activeConversation.name || activeConvDisplay?.displayName || 'Channel',
+          title: activeConversation?.name || activeConvDisplay?.displayName || 'Channel',
           summary: draft.summary,
           destination: 'channel'
         });
@@ -1255,7 +1255,7 @@ export const Messages: React.FC = () => {
       <button
         key={conv.id}
         type="button"
-        className={cx('messages-conversation', isActive && 'active', unread > 0 && 'has-unread')}
+        className={cx('messages-conversation', isActive && 'active', isActive && 'messages-conversation-active', unread > 0 && 'has-unread')}
         onClick={() => selectConversation(conv.id)}
       >
         <span
@@ -1544,14 +1544,17 @@ export const Messages: React.FC = () => {
                 )}
 
                 {String(activeConversation?.type).toLowerCase() === 'channel' && (
-                  <button
-                    type="button"
-                    className={cx('catch-up-ai-btn')}
-                    disabled={isCatchingUp}
-                    onClick={handleCatchMeUp}
-                  >
-                    {isCatchingUp ? 'Preparing...' : '⚡ Catch Me Up'}
-                  </button>
+                  <>
+                    <span className={cx('catch-up-header-divider')} aria-hidden="true" />
+                    <button
+                      type="button"
+                      className={cx('catch-up-ai-btn')}
+                      disabled={isCatchingUp}
+                      onClick={handleCatchMeUp}
+                    >
+                      {isCatchingUp ? 'Preparing...' : 'Catch Me Up'}
+                    </button>
+                  </>
                 )}
 
                 <div
@@ -1752,6 +1755,8 @@ export const Messages: React.FC = () => {
 
                 const msg = entry.message;
                 if (msg.deletedForEveryone) return null;
+
+                const isCollabBot = msg.senderType === 'bot' || msg.senderFirebaseUid === 'collab-bot';
 
                 const isOwn =
                   msg.senderType !== 'bot' &&
@@ -2341,6 +2346,7 @@ export const Messages: React.FC = () => {
                       senderInitials={senderInitials}
                       senderName={channelSenderName}
                       senderRole={channelSenderRole}
+                      isBot={isCollabBot}
                       timestamp={formatMessageTime(msg.createdAt, { hour12: false })}
                     >
                       {messageContent}
@@ -2370,7 +2376,9 @@ export const Messages: React.FC = () => {
 
               {catchUpDraft && (
                 <div className={cx('catch-up-private-row')}>
-                  <div className={cx('catch-up-private-avatar')}>CB</div>
+                  <div className={cx('catch-up-private-avatar')}>
+                    <img src="/images/favicon.png" alt="Collab Bot" />
+                  </div>
                   <div className={cx('catch-up-private-bubble')}>
                     <div className={cx('catch-up-private-meta')}>
                       <strong>Collab Bot</strong>
@@ -2388,11 +2396,14 @@ export const Messages: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        className="primary-button"
+                        className={cx('catch-up-share-button')}
                         disabled={sharingCatchUp}
                         onClick={handleShareCatchUp}
                       >
-                        {sharingCatchUp ? 'Sharing...' : 'Share to channel'}
+                        <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" aria-hidden="true">
+                          <path fill="currentColor" d="M14 5v4C7 10 4 15 3 20c2.5-3.5 6-5.1 11-5.1V19l7-7zm2 4.83L18.17 12L16 14.17V12.9h-2c-2.07 0-3.93.38-5.66.95c1.4-1.39 3.2-2.48 5.94-2.85l1.72-.27z" />
+                        </svg>
+                        <span>{sharingCatchUp ? 'Sharing...' : 'Share to channel'}</span>
                       </button>
                     </div>
                   </div>

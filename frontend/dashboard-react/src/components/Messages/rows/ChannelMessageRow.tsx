@@ -10,6 +10,7 @@ interface ChannelMessageRowProps extends MessageRowProps {
   senderInitials: string;
   senderName: string;
   senderRole: string;
+  isBot?: boolean;
   timestamp: string;
 }
 
@@ -22,6 +23,7 @@ export const ChannelMessageRow: React.FC<ChannelMessageRowProps> = ({
   senderInitials,
   senderName,
   senderRole,
+  isBot,
   timestamp,
   children
 }) => (
@@ -37,7 +39,7 @@ export const ChannelMessageRow: React.FC<ChannelMessageRowProps> = ({
     )}
   >
     <div className={cx('channel-message-header')}>
-      <span className={cx('message-row-avatar', 'received')}>
+      <span className={cx('message-row-avatar', 'received', isBot && 'message-row-avatar-bot')}>
         {senderAvatar ? <img src={senderAvatar} alt="" /> : senderInitials}
       </span>
       <div className={cx('channel-message-identity')}>

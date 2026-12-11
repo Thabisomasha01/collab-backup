@@ -264,9 +264,12 @@ export function normalizeChatMessage(raw: any): ChatMessage {
     senderType: raw?.sender_type || raw?.senderType || 'user',
     senderName: raw?.sender_name || raw?.senderName || raw?.senderEmail || 'Teammate',
     senderEmail: raw?.sender_email || raw?.senderEmail || '',
-    senderAvatar: raw?.sender_profile_image || raw?.senderProfileImage || raw?.senderAvatar || '',
+    senderAvatar:
+      raw?.sender_profile_image || raw?.senderProfileImage || raw?.senderAvatar ||
+      ((raw?.sender_type || raw?.senderType) === 'bot' ? '/images/favicon.png' : ''),
     senderProfileImage:
-      raw?.sender_profile_image || raw?.senderProfileImage || raw?.senderAvatar || '',
+      raw?.sender_profile_image || raw?.senderProfileImage || raw?.senderAvatar ||
+      ((raw?.sender_type || raw?.senderType) === 'bot' ? '/images/favicon.png' : ''),
     body: String(raw?.body ?? raw?.text ?? ''),
     attachments: normalizeAttachments(raw?.attachments),
     replyToMessageId: replyToId ? String(replyToId) : null,
