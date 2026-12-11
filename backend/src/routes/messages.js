@@ -2,8 +2,11 @@ const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const {
     getConversations,
+    searchJoinableConversations,
+    joinConversation,
     createConversation,
     deleteConversationForMe,
+    addChannelMembers,
     deleteChannel,
     updateOwnPresence,
     getMessages,
@@ -40,8 +43,11 @@ const callStartRateLimit = rateLimit({
 router.use(requireFirebaseAuth);
 
 router.get('/conversations', getConversations);
+router.get('/conversations/discover', searchJoinableConversations);
 router.post('/conversations', createConversation);
 router.post('/presence', updateOwnPresence);
+router.post('/conversations/:conversationId/join', joinConversation);
+router.post('/conversations/:conversationId/members', addChannelMembers);
 router.delete('/conversations/:conversationId/channel', deleteChannel);
 router.delete('/conversations/:conversationId', deleteConversationForMe);
 router.get('/conversations/:conversationId/messages', getMessages);

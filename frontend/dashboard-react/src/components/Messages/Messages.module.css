@@ -1309,6 +1309,19 @@
 
 }
 
+.messages-thread-actions .messages-thread-actions-menu.channel-menu {
+
+    width: max-content;
+
+}
+
+.messages-thread-actions .messages-thread-actions-menu.channel-menu .message-action-option {
+
+    width: auto;
+    white-space: nowrap;
+
+}
+
 .messages-error {
 
     margin: 12px 18px 0;

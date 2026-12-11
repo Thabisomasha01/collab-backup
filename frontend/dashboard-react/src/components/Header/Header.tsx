@@ -1,14 +1,48 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  ArrowUpRight,
+  CheckSquare,
+  Folder,
+  Hash,
+  MessageCircle,
+  Search,
+  Users,
+  X,
+  type LucideIcon
+} from 'lucide-react';
 import { getAvatarSource, useDashboard } from '../../context/DashboardContext';
+import { normalizeConversation, useMessagesCall } from '../../context/MessagesCallContext';
 import { api } from '../../services/api';
-import type { Project, ProjectMember, TaskItem, TaskPriority } from '../../types/dashboard';
+import type { Conversation, Project, ProjectMember, TaskItem, TaskPriority } from '../../types/dashboard';
 import { createCx } from '../../utils/cx';
 import { toLocalDateKey } from '../../utils/dateUtils';
 import styles from './Header.module.css';
 
 const cx = createCx(styles);
 
+type SearchCategory = 'all' | 'tasks' | 'projects' | 'people' | 'channels' | 'groups';
+
+interface SearchResultItem {
+  key: string;
+  title: string;
+  detail: string;
+  icon: LucideIcon;
+  onSelect: () => void;
+  actionLabel?: string;
+  actionDisabled?: boolean;
+  onAction?: () => void;
+}
+
+interface SearchResultSection {
+  id: Exclude<SearchCategory, 'all'>;
+  label: string;
+  icon: LucideIcon;
+  results: SearchResultItem[];
+}
+
 export const Header: React.FC = () => {
+  const { conversations, selectConversation, joinConversation } = useMessagesCall();
   const {
     activeView,
     switchView,
@@ -31,23 +65,23 @@ export const Header: React.FC = () => {
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [searchCategory, setSearchCategory] = useState<SearchCategory>('all');
   const [aiParsing, setAiParsing] = useState(false);
+  const [joinableConversations, setJoinableConversations] = useState<Conversation[]>([]);
+  const [searchingJoinableConversations, setSearchingJoinableConversations] = useState(false);
+  const [joiningConversationId, setJoiningConversationId] = useState<string | null>(null);
 
-  const searchWrapRef = useRef<HTMLDivElement>(null);
   const profileWrapRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchModalInputRef = useRef<HTMLInputElement>(null);
 
   const avatarSrc = getAvatarSource(currentUser);
   const breadcrumbLabel = activeView === 'Workspace' ? 'All Collaboration Tasks' : activeView;
 
   useEffect(() => {
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (profileWrapRef.current && !profileWrapRef.current.contains(target)) {
         setDropdownOpen(false);
-      }
-      if (searchWrapRef.current && !searchWrapRef.current.contains(target)) {
-        setSearchFocused(false);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -56,13 +90,18 @@ export const Header: React.FC = () => {
         setSearchFocused(false);
       }
     };
-    document.addEventListener('click', handlePointerDown);
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('click', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  useEffect(() => {
+    if (!searchFocused) return;
+    searchModalInputRef.current?.focus();
+  }, [searchFocused]);
 
   const searchResults = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -90,13 +129,62 @@ export const Header: React.FC = () => {
           .some((field) => String(field).toLowerCase().includes(query))
       )
       .slice(0, 5);
+    const matchedChannels = conversations
+      .filter((conversation) => String(conversation.type).toLowerCase() === 'channel')
+      .filter((conversation) => {
+        const projectName = projects.find((project) => project.projectId === conversation.projectId)?.name;
+        return [conversation.name, conversation.lastMessageText, projectName]
+          .filter(Boolean)
+          .some((field) => String(field).toLowerCase().includes(query));
+      })
+      .slice(0, 5);
+    const matchedGroups = conversations
+      .filter((conversation) => String(conversation.type).toLowerCase() === 'group')
+      .filter((conversation) => {
+        const projectName = projects.find((project) => project.projectId === conversation.projectId)?.name;
+        return [conversation.name, conversation.lastMessageText, projectName]
+          .filter(Boolean)
+          .some((field) => String(field).toLowerCase().includes(query));
+      })
+      .slice(0, 5);
 
-    return { matchedTasks, matchedProjects, matchedMembers };
-  }, [searchQuery, accessibleTasks, projects, accessibleMembers]);
+    return { matchedTasks, matchedProjects, matchedMembers, matchedChannels, matchedGroups };
+  }, [searchQuery, accessibleTasks, projects, accessibleMembers, conversations]);
 
-  const showSearchResults = Boolean(
-    searchFocused && searchQuery.trim() && !/^create task\b/i.test(searchQuery.trim())
-  );
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (!searchFocused || query.length < 2 || /^create task\b/i.test(query)) {
+      setJoinableConversations([]);
+      setSearchingJoinableConversations(false);
+      return;
+    }
+
+    let cancelled = false;
+    setJoinableConversations([]);
+    setSearchingJoinableConversations(true);
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        const response = await api.get(
+          `/messages/conversations/discover?q=${encodeURIComponent(query)}`
+        );
+        const rawConversations = response?.data?.conversations;
+        if (!cancelled) {
+          setJoinableConversations(
+            Array.isArray(rawConversations) ? rawConversations.map(normalizeConversation) : []
+          );
+        }
+      } catch {
+        if (!cancelled) setJoinableConversations([]);
+      } finally {
+        if (!cancelled) setSearchingJoinableConversations(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [searchFocused, searchQuery]);
 
   const handleSelectTaskResult = (task: TaskItem) => {
     setSearchFocused(false);
@@ -124,6 +212,147 @@ export const Header: React.FC = () => {
     setSearchFocused(false);
     switchView('Admin Console');
   };
+
+  const handleSelectConversationResult = (conversation: Conversation) => {
+    setSearchFocused(false);
+    switchView('Messages');
+    selectConversation(conversation.id);
+  };
+
+  const handleJoinConversationResult = async (conversation: Conversation) => {
+    if (joiningConversationId) return;
+    setJoiningConversationId(conversation.id);
+    const joined = await joinConversation(conversation.id);
+    setJoiningConversationId(null);
+    if (joined) {
+      setSearchFocused(false);
+      setSearchQuery('');
+      switchView('Messages');
+    }
+  };
+
+  const knownConversationIds = new Set(conversations.map((conversation) => conversation.id));
+  const joinableChannels = joinableConversations.filter(
+    (conversation) => conversation.type === 'channel' && !knownConversationIds.has(conversation.id)
+  );
+  const joinableGroups = joinableConversations.filter(
+    (conversation) => conversation.type === 'group' && !knownConversationIds.has(conversation.id)
+  );
+
+  const searchSections: SearchResultSection[] = searchResults
+    ? [
+        {
+          id: 'tasks',
+          label: 'Tasks',
+          icon: CheckSquare,
+          results: searchResults.matchedTasks.map((task) => ({
+            key: `task-${task.id}`,
+            title: task.title || 'Untitled task',
+            detail: `${task.project || 'Workspace'} · ${task.status || 'To do'}`,
+            icon: CheckSquare,
+            onSelect: () => handleSelectTaskResult(task)
+          }))
+        },
+        {
+          id: 'projects',
+          label: 'Projects',
+          icon: Folder,
+          results: searchResults.matchedProjects.map((project) => ({
+            key: `project-${project.projectId}`,
+            title: project.name,
+            detail: project.projectType || 'Project',
+            icon: Folder,
+            onSelect: () => handleSelectProjectResult(project)
+          }))
+        },
+        {
+          id: 'people',
+          label: 'People',
+          icon: Users,
+          results: searchResults.matchedMembers.map((member) => ({
+            key: `member-${member.email || member.uid || member.name}`,
+            title: member.name || member.email || 'Member',
+            detail: member.role || 'Collaborator',
+            icon: Users,
+            onSelect: () => handleSelectMemberResult(member)
+          }))
+        },
+        {
+          id: 'channels',
+          label: 'Channels',
+          icon: Hash,
+          results: [
+            ...searchResults.matchedChannels.map((conversation) => {
+            const projectName = projects.find(
+              (project) => project.projectId === conversation.projectId
+            )?.name;
+            return {
+              key: `channel-${conversation.id}`,
+              title: conversation.name || 'Untitled channel',
+              detail: `${projectName || 'Workspace'} · Channel${conversation.lastMessageText ? ` · ${conversation.lastMessageText}` : ''}`,
+              icon: Hash,
+              onSelect: () => handleSelectConversationResult(conversation)
+            };
+            }),
+            ...joinableChannels.map((conversation) => ({
+              key: `join-channel-${conversation.id}`,
+              title: conversation.name || 'Untitled channel',
+              detail: `${conversation.projectName || projects.find((project) => project.projectId === conversation.projectId)?.name || 'Workspace'} · ${conversation.memberCount || 0} members · Channel`,
+              icon: Hash,
+              actionLabel: joiningConversationId === conversation.id ? 'Joining...' : 'Join',
+              actionDisabled: joiningConversationId !== null,
+              onSelect: () => { void handleJoinConversationResult(conversation); },
+              onAction: () => { void handleJoinConversationResult(conversation); }
+            }))
+          ]
+        },
+        {
+          id: 'groups',
+          label: 'Groups',
+          icon: MessageCircle,
+          results: [
+            ...searchResults.matchedGroups.map((conversation) => {
+            const projectName = projects.find(
+              (project) => project.projectId === conversation.projectId
+            )?.name;
+            return {
+              key: `group-${conversation.id}`,
+              title: conversation.name || 'Group chat',
+              detail: `${projectName || 'Workspace'} · Group chat${conversation.lastMessageText ? ` · ${conversation.lastMessageText}` : ''}`,
+              icon: MessageCircle,
+              onSelect: () => handleSelectConversationResult(conversation)
+            };
+            }),
+            ...joinableGroups.map((conversation) => ({
+              key: `join-group-${conversation.id}`,
+              title: conversation.name || 'Group chat',
+              detail: `${conversation.projectName || projects.find((project) => project.projectId === conversation.projectId)?.name || 'Workspace'} · ${conversation.memberCount || 0} members · Group chat`,
+              icon: MessageCircle,
+              actionLabel: joiningConversationId === conversation.id ? 'Joining...' : 'Join',
+              actionDisabled: joiningConversationId !== null,
+              onSelect: () => { void handleJoinConversationResult(conversation); },
+              onAction: () => { void handleJoinConversationResult(conversation); }
+            }))
+          ]
+        }
+      ]
+    : [];
+  const totalSearchResults = searchSections.reduce((total, section) => total + section.results.length, 0);
+  const categoryItems: Array<{ id: SearchCategory; label: string; icon: LucideIcon; count: number }> = [
+    { id: 'all', label: 'All results', icon: Search, count: totalSearchResults },
+    ...searchSections.map((section) => ({
+      id: section.id,
+      label: section.label,
+      icon: section.icon,
+      count: section.results.length
+    }))
+  ];
+  const visibleSearchSections = searchSections.filter(
+    (section) => searchCategory === 'all' || section.id === searchCategory
+  );
+  const emptyCategoryLabel = searchCategory === 'all'
+    ? 'No matching results'
+    : `No ${categoryItems.find((item) => item.id === searchCategory)?.label.toLowerCase() || 'category'} matches`;
 
   const handleSearchKeyDown = async (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter') return;
@@ -182,6 +411,7 @@ export const Header: React.FC = () => {
   };
 
   return (
+    <>
     <header className={cx('topbar')}>
       <button
         type="button"
@@ -207,96 +437,42 @@ export const Header: React.FC = () => {
         <strong id="breadcrumb-title">{breadcrumbLabel}</strong>
       </div>
 
-      <div className={cx('topbar-center')} ref={searchWrapRef}>
+      <button
+        type="button"
+        className={cx('mobile-search-trigger')}
+        aria-label="Search workspace"
+        onClick={() => {
+          setSearchCategory('all');
+          setSearchFocused(true);
+        }}
+      >
+        <Search size={18} aria-hidden="true" />
+      </button>
+
+      <div className={cx('topbar-center')}>
         <label className={cx('search')}>
-          <span className={cx('search-icon')}>⌕</span>
+          <Search className={cx('search-icon')} size={16} aria-hidden="true" />
           <input
-            ref={searchInputRef}
             id="search"
             type="search"
             placeholder='Search or type "create task: [request]"'
             autoComplete="off"
             disabled={aiParsing}
             value={aiParsing ? '🤖 Parsing AI task...' : searchQuery}
-            onFocus={() => setSearchFocused(true)}
+            aria-haspopup="dialog"
+            aria-expanded={searchFocused}
+            onFocus={() => {
+              setSearchCategory('all');
+              setSearchFocused(true);
+            }}
             onChange={(e) => {
               setSearchQuery(e.target.value);
+              setSearchCategory('all');
               setSearchFocused(true);
             }}
             onKeyDown={handleSearchKeyDown}
           />
         </label>
-
-        <div
-          id="dashboard-search-results"
-          className={cx('dashboard-search-results')}
-          hidden={!showSearchResults}
-        >
-          {showSearchResults && searchResults && (
-            <>
-              {searchResults.matchedTasks.length === 0 &&
-              searchResults.matchedProjects.length === 0 &&
-              searchResults.matchedMembers.length === 0 ? (
-                <p className={cx('dashboard-search-empty')}>
-                  No tasks, projects, or collaborators match &ldquo;{searchQuery.trim()}&rdquo;.
-                </p>
-              ) : (
-                <>
-                  {searchResults.matchedTasks.length > 0 && (
-                    <>
-                      <div className={cx('dashboard-search-group-title')}>Tasks</div>
-                      {searchResults.matchedTasks.map((task) => (
-                        <button
-                          key={`task-${task.id}`}
-                          type="button"
-                          className={cx('dashboard-search-result')}
-                          onClick={() => handleSelectTaskResult(task)}
-                        >
-                          <strong>{task.title || 'Untitled task'}</strong>
-                          <span>
-                            {task.project || 'Workspace'} · {task.status || 'To do'}
-                          </span>
-                        </button>
-                      ))}
-                    </>
-                  )}
-                  {searchResults.matchedProjects.length > 0 && (
-                    <>
-                      <div className={cx('dashboard-search-group-title')}>Projects</div>
-                      {searchResults.matchedProjects.map((project) => (
-                        <button
-                          key={`project-${project.projectId}`}
-                          type="button"
-                          className={cx('dashboard-search-result')}
-                          onClick={() => handleSelectProjectResult(project)}
-                        >
-                          <strong>{project.name}</strong>
-                          <span>{project.projectType || 'Project'}</span>
-                        </button>
-                      ))}
-                    </>
-                  )}
-                  {searchResults.matchedMembers.length > 0 && (
-                    <>
-                      <div className={cx('dashboard-search-group-title')}>Collaborators</div>
-                      {searchResults.matchedMembers.map((member) => (
-                        <button
-                          key={`member-${member.email || member.uid || member.name}`}
-                          type="button"
-                          className={cx('dashboard-search-result')}
-                          onClick={() => handleSelectMemberResult(member)}
-                        >
-                          <strong>{member.name || member.email || 'Member'}</strong>
-                          <span>{member.role || 'Collaborator'}</span>
-                        </button>
-                      ))}
-                    </>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </div>
       </div>
 
       <div className={cx('top-actions')}>
@@ -484,5 +660,162 @@ export const Header: React.FC = () => {
         </div>
       </div>
     </header>
+      {searchFocused && createPortal(
+        <div className={cx('search-dialog-backdrop')} onClick={() => setSearchFocused(false)}>
+          <section
+            className={cx('search-dialog')}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="workspace-search-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className={cx('search-dialog-header')}>
+              <div className={cx('search-dialog-title')}>
+                <span className={cx('search-dialog-eyebrow')}>WORKSPACE</span>
+                <h2 id="workspace-search-title">{searchQuery.trim() ? 'Search results' : 'Search workspace'}</h2>
+              </div>
+              <button
+                type="button"
+                className={cx('search-dialog-close')}
+                aria-label="Close search"
+                onClick={() => setSearchFocused(false)}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </header>
+
+            <label className={cx('search-dialog-field')}>
+              <Search size={19} aria-hidden="true" />
+              <input
+                ref={searchModalInputRef}
+                type="search"
+                aria-label="Search workspace"
+                placeholder="Search tasks, projects, people, channels, groups..."
+                autoComplete="off"
+                value={searchQuery}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                  setSearchCategory('all');
+                }}
+                onKeyDown={handleSearchKeyDown}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className={cx('search-dialog-clear')}
+                  aria-label="Clear search"
+                  onClick={() => setSearchQuery('')}
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              )}
+            </label>
+
+            <div className={cx('search-dialog-body')}>
+              <nav className={cx('search-category-list')} aria-label="Search categories">
+                {categoryItems.map((category) => {
+                  const Icon = category.icon;
+                  return (
+                    <button
+                      key={category.id}
+                      type="button"
+                      className={cx('search-category', searchCategory === category.id && 'active')}
+                      aria-pressed={searchCategory === category.id}
+                      onClick={() => setSearchCategory(category.id)}
+                    >
+                      <Icon size={16} aria-hidden="true" />
+                      <span>{category.label}</span>
+                      <small>{category.count}</small>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className={cx('search-dialog-results')} aria-live="polite">
+                {searchQuery.trim() && searchResults && totalSearchResults === 0 && !searchingJoinableConversations ? (
+                  <div className={cx('search-dialog-empty')}>
+                    <Search size={23} aria-hidden="true" />
+                    <strong>No matching results</strong>
+                    <span>Try a different name or keyword.</span>
+                  </div>
+                ) : !searchQuery.trim() ? (
+                  <div className={cx('search-dialog-empty')}>
+                    <Search size={23} aria-hidden="true" />
+                    <strong>Search workspace</strong>
+                    <span>Enter a name or keyword to see matching results.</span>
+                  </div>
+                ) : searchingJoinableConversations && totalSearchResults === 0 ? (
+                  <div className={cx('search-dialog-empty')} role="status">
+                    <Search size={23} aria-hidden="true" />
+                    <strong>Searching channels and groups</strong>
+                    <span>Looking across your project spaces.</span>
+                  </div>
+                ) : /^create task\b/i.test(searchQuery.trim()) ? (
+                  <div className={cx('search-dialog-empty')}>
+                    <CheckSquare size={23} aria-hidden="true" />
+                    <strong>Task request ready</strong>
+                    <span>Press Enter to continue.</span>
+                  </div>
+                ) : visibleSearchSections.every((section) => section.results.length === 0) ? (
+                  <div className={cx('search-dialog-empty')}>
+                    <Search size={23} aria-hidden="true" />
+                    <strong>{emptyCategoryLabel}</strong>
+                    <span>Try another category or keyword.</span>
+                  </div>
+                ) : (
+                  visibleSearchSections.map((section) => section.results.length > 0 && (
+                    <div key={section.id} className={cx('search-result-section')}>
+                      <div className={cx('search-result-heading')}>
+                        <span>{section.label}</span>
+                        <small>{section.results.length} found</small>
+                      </div>
+                      {section.results.map((result) => {
+                        const Icon = result.icon;
+                        return (
+                          <div
+                            key={result.key}
+                            className={cx('search-result-row')}
+                          >
+                            <button
+                              type="button"
+                              className={cx('search-result-main')}
+                              onClick={result.onSelect}
+                            >
+                              <span className={cx('search-result-icon')}>
+                                <Icon size={17} aria-hidden="true" />
+                              </span>
+                              <span className={cx('search-result-copy')}>
+                                <strong>{result.title}</strong>
+                                <small>{result.detail}</small>
+                              </span>
+                              {!result.actionLabel && <ArrowUpRight size={16} aria-hidden="true" />}
+                            </button>
+                            {result.actionLabel && (
+                              <button
+                                type="button"
+                                className={cx('search-result-action')}
+                                disabled={result.actionDisabled}
+                                onClick={result.onAction}
+                              >
+                                {result.actionLabel}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+            <footer className={cx('search-dialog-footer')}>
+              <span>{searchQuery.trim() && !/^create task\b/i.test(searchQuery.trim()) ? `${totalSearchResults} results` : 'Workspace search'}</span>
+              <span>{searchCategory === 'all' ? 'All categories' : categoryItems.find((item) => item.id === searchCategory)?.label}</span>
+            </footer>
+          </section>
+        </div>,
+        document.body
+      )}
+    </>
   );
 };

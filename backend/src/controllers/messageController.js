@@ -354,6 +354,160 @@ const getConversations = async (req, res) => {
     }
 };
 
+const searchJoinableConversations = async (req, res) => {
+    const search = typeof req.query?.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+    if (search.length < 2) return res.json({ success: true, data: { conversations: [] } });
+    try {
+        const result = await query(
+            `SELECT mc.conversation_id::text AS conversation_id,
+                    mc.project_id,
+                    mc.conversation_type,
+                    mc.name,
+                    mc.created_by_firebase_uid,
+                    mc.updated_at,
+                    p.name AS project_name,
+                    (SELECT COUNT(*)::int FROM message_conversation_members members
+                     WHERE members.conversation_id = mc.conversation_id) AS member_count
+             FROM message_conversations mc
+             JOIN projects p ON p.project_id = mc.project_id
+             WHERE mc.conversation_type IN ('channel', 'group')
+               AND (p.creator_firebase_uid = $1 OR EXISTS (
+                   SELECT 1 FROM project_invitations pi
+                   WHERE pi.project_id = p.project_id
+                     AND pi.invited_firebase_uid = $1
+                     AND pi.status = 'accepted'
+               ))
+               AND NOT EXISTS (
+                   SELECT 1 FROM message_conversation_members own
+                   WHERE own.conversation_id = mc.conversation_id
+                     AND own.firebase_uid = $1
+               )
+               AND (mc.name ILIKE $2 OR p.name ILIKE $2)
+             ORDER BY mc.updated_at DESC, mc.name
+             LIMIT 25`,
+            [req.firebaseUid, `%${search}%`]
+        );
+        return res.json({ success: true, data: { conversations: result.rows } });
+    } catch (error) {
+        console.error('Search joinable PostgreSQL conversations failed:', error.message);
+        return res.status(500).json({
+            success: false, code: 'JOINABLE_CONVERSATIONS_SEARCH_FAILED',
+            message: 'Search results could not be loaded.'
+        });
+    }
+};
+
+const joinConversation = async (req, res) => {
+    if (!uuidPattern.test(req.params.conversationId || '')) return res.status(404).json({
+        success: false, code: 'CONVERSATION_NOT_FOUND', message: 'Conversation not found.'
+    });
+    try {
+        const result = await withTransaction(async client => {
+            const found = await client.query(
+                `SELECT mc.conversation_id::text AS conversation_id,
+                        mc.project_id,
+                        mc.conversation_type,
+                        mc.name,
+                        mc.created_by_firebase_uid
+                 FROM message_conversations mc
+                 JOIN projects p ON p.project_id = mc.project_id
+                 WHERE mc.conversation_id = $1::uuid
+                   AND mc.conversation_type IN ('channel', 'group')
+                   AND (p.creator_firebase_uid = $2 OR EXISTS (
+                       SELECT 1 FROM project_invitations pi
+                       WHERE pi.project_id = p.project_id
+                         AND pi.invited_firebase_uid = $2
+                         AND pi.status = 'accepted'
+                   ))
+                 FOR UPDATE OF mc`,
+                [req.params.conversationId, req.firebaseUid]
+            );
+            const conversation = found.rows[0];
+            if (!conversation) return { error: 'CONVERSATION_NOT_FOUND' };
+
+            const member = await getCurrentMember(conversation.project_id, req.firebaseUid, client);
+            if (!member) return { error: 'PROJECT_MEMBER_ACCESS_DENIED' };
+
+            const existing = await client.query(
+                `SELECT 1 FROM message_conversation_members
+                 WHERE conversation_id = $1::uuid AND firebase_uid = $2`,
+                [conversation.conversation_id, req.firebaseUid]
+            );
+            const wasMember = existing.rowCount > 0;
+            if (!wasMember) {
+                await client.query(
+                    `INSERT INTO message_conversation_members (
+                        conversation_id, firebase_uid, email, display_name
+                     ) VALUES ($1::uuid, $2, $3, $4)`,
+                    [conversation.conversation_id, req.firebaseUid, member.email, member.name]
+                );
+            }
+            await client.query(
+                `INSERT INTO message_conversation_user_state (
+                    conversation_id, firebase_uid, hidden_at
+                 ) VALUES ($1::uuid, $2, NULL)
+                 ON CONFLICT (conversation_id, firebase_uid)
+                 DO UPDATE SET hidden_at = NULL`,
+                [conversation.conversation_id, req.firebaseUid]
+            );
+
+            const members = await client.query(
+                `SELECT member.firebase_uid, member.email, member.display_name,
+                        COALESCE(profile.profile_image, '') AS profile_image,
+                        COALESCE(profile.role, '') AS role,
+                        COALESCE(profile.industry, '') AS industry
+                 FROM message_conversation_members member
+                 LEFT JOIN user_profiles profile ON profile.firebase_uid = member.firebase_uid
+                 WHERE member.conversation_id = $1::uuid
+                 ORDER BY member.display_name`,
+                [conversation.conversation_id]
+            );
+            const memberUids = members.rows.map(row => row.firebase_uid);
+            return {
+                wasMember,
+                memberUids,
+                conversation: {
+                    ...conversation,
+                    member_uids: memberUids,
+                    members: members.rows.map(row => ({
+                        firebaseUid: row.firebase_uid,
+                        email: row.email,
+                        name: row.display_name,
+                        profileImage: row.profile_image,
+                        role: row.role,
+                        industry: row.industry
+                    }))
+                }
+            };
+        });
+
+        if (result.error === 'CONVERSATION_NOT_FOUND') return res.status(404).json({
+            success: false, code: result.error, message: 'Conversation not found.'
+        });
+        if (result.error === 'PROJECT_MEMBER_ACCESS_DENIED') return res.status(403).json({
+            success: false, code: result.error,
+            message: 'Only accepted project members can join this conversation.'
+        });
+
+        if (!result.wasMember) {
+            result.memberUids.forEach(uid => {
+                emitToUser(
+                    uid,
+                    uid === req.firebaseUid ? 'conversation:created' : 'conversation:updated',
+                    { conversation: result.conversation }
+                );
+            });
+        }
+        return res.json({ success: true, data: { conversation: result.conversation } });
+    } catch (error) {
+        console.error('Join PostgreSQL message conversation failed:', error.message);
+        return res.status(500).json({
+            success: false, code: 'CONVERSATION_JOIN_FAILED',
+            message: 'The conversation could not be joined.'
+        });
+    }
+};
+
 const createConversation = async (req, res) => {
     const projectId = typeof req.body?.projectId === 'string' ? req.body.projectId.trim() : '';
     const linkedTaskId = typeof req.body?.linkedTaskId === 'string' ? req.body.linkedTaskId.trim() : '';
@@ -556,6 +710,119 @@ const deleteConversationForMe = async (req, res) => {
         return res.status(500).json({
             success: false, code: 'CONVERSATION_DELETE_FAILED',
             message: 'The conversation could not be removed.'
+        });
+    }
+};
+
+const addChannelMembers = async (req, res) => {
+    const rawUids = req.body?.memberFirebaseUids;
+    const requestedUids = Array.isArray(rawUids)
+        ? [...new Set(rawUids.filter(uid => typeof uid === 'string' && uid.trim()).map(uid => uid.trim()))]
+        : [];
+    if (!requestedUids.length || requestedUids.length > 50 ||
+        requestedUids.some(uid => uid.length > 128 || uid === req.firebaseUid)) {
+        return res.status(400).json({
+            success: false, code: 'INVALID_CHANNEL_MEMBERS',
+            message: 'Choose between 1 and 50 valid project members.'
+        });
+    }
+
+    try {
+        const result = await withTransaction(async client => {
+            const conversation = await getConversation(
+                req.params.conversationId,
+                req.firebaseUid,
+                client
+            );
+            if (!conversation) return { error: 'CONVERSATION_NOT_FOUND' };
+            if (conversation.conversation_type !== 'channel') return { error: 'NOT_A_CHANNEL' };
+            if (conversation.created_by_firebase_uid !== req.firebaseUid) return { error: 'FORBIDDEN' };
+
+            const directory = await projectMembers(
+                conversation.project_id,
+                requestedUids,
+                req.firebaseUid,
+                client
+            );
+            if (!directory || requestedUids.some(uid => !directory.members.has(uid))) {
+                return { error: 'PROJECT_MEMBER_ACCESS_DENIED' };
+            }
+
+            const currentUids = new Set(conversation.member_uids || []);
+            const addedUids = requestedUids.filter(uid => !currentUids.has(uid));
+            for (const uid of addedUids) {
+                const member = directory.members.get(uid);
+                await client.query(
+                    `INSERT INTO message_conversation_members (
+                        conversation_id, firebase_uid, email, display_name
+                     ) VALUES ($1::uuid, $2, $3, $4)
+                     ON CONFLICT (conversation_id, firebase_uid) DO NOTHING`,
+                    [conversation.conversation_id, uid, member.email, member.name]
+                );
+            }
+
+            const members = await client.query(
+                `SELECT member.firebase_uid, member.email, member.display_name,
+                        COALESCE(profile.profile_image, '') AS profile_image,
+                        COALESCE(profile.role, '') AS role,
+                        COALESCE(profile.industry, '') AS industry
+                 FROM message_conversation_members member
+                 LEFT JOIN user_profiles profile ON profile.firebase_uid = member.firebase_uid
+                 WHERE member.conversation_id = $1::uuid
+                 ORDER BY member.display_name`,
+                [conversation.conversation_id]
+            );
+            const memberUids = members.rows.map(member => member.firebase_uid);
+            return {
+                addedUids,
+                memberUids,
+                conversation: {
+                    conversation_id: conversation.conversation_id,
+                    project_id: conversation.project_id,
+                    conversation_type: conversation.conversation_type,
+                    name: conversation.name,
+                    created_by_firebase_uid: conversation.created_by_firebase_uid,
+                    member_uids: memberUids,
+                    members: members.rows.map(member => ({
+                        firebaseUid: member.firebase_uid,
+                        email: member.email,
+                        name: member.display_name,
+                        profileImage: member.profile_image,
+                        role: member.role,
+                        industry: member.industry
+                    }))
+                }
+            };
+        });
+
+        if (result.error === 'CONVERSATION_NOT_FOUND') return res.status(404).json({
+            success: false, code: result.error, message: 'Channel not found.'
+        });
+        if (result.error === 'NOT_A_CHANNEL') return res.status(400).json({
+            success: false, code: result.error, message: 'Members can only be added to a channel.'
+        });
+        if (result.error === 'FORBIDDEN') return res.status(403).json({
+            success: false, code: 'CHANNEL_MEMBER_ADD_FORBIDDEN',
+            message: 'Only the channel creator can add members.'
+        });
+        if (result.error === 'PROJECT_MEMBER_ACCESS_DENIED') return res.status(403).json({
+            success: false, code: result.error,
+            message: 'Every added member must be an accepted member of the channel project.'
+        });
+
+        result.memberUids.forEach(uid => {
+            emitToUser(
+                uid,
+                result.addedUids.includes(uid) ? 'conversation:created' : 'conversation:updated',
+                { conversation: result.conversation }
+            );
+        });
+        return res.json({ success: true, data: { conversation: result.conversation } });
+    } catch (error) {
+        console.error('Add members to PostgreSQL message channel failed:', error.message);
+        return res.status(500).json({
+            success: false, code: 'CHANNEL_MEMBERS_ADD_FAILED',
+            message: 'Members could not be added to the channel.'
         });
     }
 };
@@ -1136,8 +1403,11 @@ const markConversationRead = async (req, res) => {
 
 module.exports = {
     getConversations,
+    searchJoinableConversations,
+    joinConversation,
     createConversation,
     deleteConversationForMe,
+    addChannelMembers,
     deleteChannel,
     updateOwnPresence,
     getConversation,

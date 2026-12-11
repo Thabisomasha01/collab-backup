@@ -502,6 +502,8 @@ export interface Conversation {
   title?: string;
   description?: string;
   createdByFirebaseUid?: string;
+  projectName?: string;
+  memberCount?: number;
   projectId?: string | null;
   project_id?: string | null;
   linkedTaskId?: string | null;

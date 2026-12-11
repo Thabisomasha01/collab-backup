@@ -121,6 +121,8 @@ interface MessagesCallContextValue {
   clearConversation: (conversationId: string) => Promise<void>;
   deleteConversation: (conversationId: string) => Promise<void>;
   deleteChannel: (conversationId: string) => Promise<void>;
+  addConversationMembers: (conversationId: string, memberFirebaseUids: string[]) => Promise<boolean>;
+  joinConversation: (conversationId: string) => Promise<boolean>;
   summarizeConversation: (conversationId: string) => Promise<string>;
   linkTaskToMessage: (messageId: string, taskId: string, taskTitle?: string) => void;
   // Calls
@@ -329,6 +331,8 @@ export function normalizeConversation(raw: any): Conversation {
     createdByFirebaseUid: String(raw?.created_by_firebase_uid || raw?.createdByFirebaseUid || ''),
     name: String(raw?.name || raw?.title || 'Conversation'),
     title: String(raw?.title || raw?.name || 'Conversation'),
+    projectName: String(raw?.project_name || raw?.projectName || ''),
+    memberCount: Number(raw?.member_count ?? raw?.memberCount ?? 0),
     projectId: raw?.project_id || raw?.projectId || null,
     linkedTaskId: raw?.linked_task_id || raw?.linkedTaskId || null,
     participants,
@@ -1235,6 +1239,57 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         showDashboardToast('Channel deleted.', 'success');
       } catch (err: any) {
         showDashboardToast(err?.message || 'Unable to delete channel.', 'error');
+      }
+    },
+    [selectConversation, showDashboardToast]
+  );
+
+  const addConversationMembers = useCallback(
+    async (conversationId: string, memberFirebaseUids: string[]) => {
+      try {
+        const res = await api.post(
+          `/messages/conversations/${encodeURIComponent(conversationId)}/members`,
+          { memberFirebaseUids }
+        );
+        const rawConversation = res?.data?.conversation;
+        if (rawConversation) {
+          const updated = normalizeConversation(rawConversation);
+          setConversations((previous) => previous.map((conversation) =>
+            conversation.id === conversationId ? updated : conversation
+          ));
+        }
+        showDashboardToast('Members added to channel.', 'success');
+        return true;
+      } catch (err: any) {
+        showDashboardToast(err?.message || 'Unable to add channel members.', 'error');
+        return false;
+      }
+    },
+    [showDashboardToast]
+  );
+
+  const joinConversation = useCallback(
+    async (conversationId: string) => {
+      try {
+        const res = await api.post(
+          `/messages/conversations/${encodeURIComponent(conversationId)}/join`,
+          {}
+        );
+        const rawConversation = res?.data?.conversation;
+        if (!rawConversation) return false;
+        const joinedConversation = normalizeConversation(rawConversation);
+        setConversations((previous) => {
+          const exists = previous.some((conversation) => conversation.id === conversationId);
+          return exists
+            ? previous.map((conversation) => conversation.id === conversationId ? joinedConversation : conversation)
+            : [joinedConversation, ...previous];
+        });
+        selectConversation(conversationId);
+        showDashboardToast('Joined conversation.', 'success');
+        return true;
+      } catch (err: any) {
+        showDashboardToast(err?.message || 'Unable to join conversation.', 'error');
+        return false;
       }
     },
     [selectConversation, showDashboardToast]
@@ -2248,6 +2303,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     clearConversation,
     deleteConversation,
     deleteChannel,
+    addConversationMembers,
+    joinConversation,
     summarizeConversation,
     linkTaskToMessage,
     activeCall,

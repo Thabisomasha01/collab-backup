@@ -323,6 +323,7 @@ export const Messages: React.FC = () => {
     clearConversation,
     deleteConversation,
     deleteChannel,
+    addConversationMembers,
     summarizeConversation,
     startCall,
     joinOngoingCall
@@ -369,6 +370,10 @@ export const Messages: React.FC = () => {
   const [createSelectedUids, setCreateSelectedUids] = useState<string[]>([]);
   const [createMemberSearch, setCreateMemberSearch] = useState('');
   const [creatingConv, setCreatingConv] = useState(false);
+  const [addChannelMembersOpen, setAddChannelMembersOpen] = useState(false);
+  const [channelMemberSearch, setChannelMemberSearch] = useState('');
+  const [selectedChannelMemberUids, setSelectedChannelMemberUids] = useState<string[]>([]);
+  const [addingChannelMembers, setAddingChannelMembers] = useState(false);
 
   const groupProject = useMemo(
     () => projects.find((project) => project.projectId === createProjectId),
@@ -1076,6 +1081,27 @@ export const Messages: React.FC = () => {
     );
   }, [teammates, projects, createMemberSearch, createModalType, currentUid, groupProjectMemberUids]);
 
+  const channelProject = projects.find(
+    (project) => project.projectId === activeConversation?.projectId
+  );
+  const channelProjectMemberUids = new Set([
+    channelProject?.creatorFirebaseUid,
+    ...(channelProject?.acceptedMembers || []).map(
+      (member) => member.firebaseUid || member.firebase_uid || member.uid
+    )
+  ].filter((uid): uid is string => Boolean(uid)));
+  const currentChannelMemberUids = new Set(
+    (activeConversation?.participants || [])
+      .map((participant) => participant.firebaseUid || participant.firebase_uid || participant.uid)
+      .filter((uid): uid is string => Boolean(uid))
+  );
+  const filteredAddableChannelMembers = teammates.filter((teammate) => {
+    const query = channelMemberSearch.trim().toLowerCase();
+    return channelProjectMemberUids.has(teammate.firebaseUid) &&
+      !currentChannelMemberUids.has(teammate.firebaseUid) &&
+      (!query || teammate.name.toLowerCase().includes(query) || teammate.email.toLowerCase().includes(query));
+  });
+
   const visibleCreateMemberUids = filteredCreateTeammates.map((teammate) => teammate.firebaseUid);
   const allVisibleCreateMembersSelected =
     visibleCreateMemberUids.length > 0 &&
@@ -1433,6 +1459,7 @@ export const Messages: React.FC = () => {
                 <div
                   className={cx('message-actions', threadActionsOpen && 'open')}
                   style={{ position: 'relative', right: 'auto', left: 'auto', visibility: 'visible', opacity: 1 }}
+                  hidden={isActiveChannel && !canDeleteActiveChannel}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <button
@@ -1445,31 +1472,51 @@ export const Messages: React.FC = () => {
                     ⋮
                   </button>
                   <div
-                    className={cx('message-actions-menu', 'messages-thread-actions-menu')}
+                    className={cx(
+                      'message-actions-menu',
+                      'messages-thread-actions-menu',
+                      isActiveChannel && 'channel-menu'
+                    )}
                     hidden={!threadActionsOpen}
                   >
-                    <button
-                      type="button"
-                      className={cx('message-action-option')}
-                      onClick={() => {
-                        setThreadActionsOpen(false);
-                        setClearOrDeleteModal('clear');
-                      }}
-                    >
-                      Clear messages and calls
-                    </button>
+                    {!isActiveChannel && (
+                      <button
+                        type="button"
+                        className={cx('message-action-option')}
+                        onClick={() => {
+                          setThreadActionsOpen(false);
+                          setClearOrDeleteModal('clear');
+                        }}
+                      >
+                        Clear messages and calls
+                      </button>
+                    )}
                     {isActiveChannel ? (
                       canDeleteActiveChannel && (
-                        <button
-                          type="button"
-                          className={cx('message-action-option', 'destructive')}
-                          onClick={() => {
-                            setThreadActionsOpen(false);
-                            setClearOrDeleteModal('delete-channel');
-                          }}
-                        >
-                          Delete channel
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className={cx('message-action-option')}
+                            onClick={() => {
+                              setThreadActionsOpen(false);
+                              setChannelMemberSearch('');
+                              setSelectedChannelMemberUids([]);
+                              setAddChannelMembersOpen(true);
+                            }}
+                          >
+                            Add members
+                          </button>
+                          <button
+                            type="button"
+                            className={cx('message-action-option', 'destructive')}
+                            onClick={() => {
+                              setThreadActionsOpen(false);
+                              setClearOrDeleteModal('delete-channel');
+                            }}
+                          >
+                            Delete channel
+                          </button>
+                        </>
                       )
                     ) : (
                       <button
@@ -2915,6 +2962,138 @@ export const Messages: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {addChannelMembersOpen && isActiveChannel && activeConversation && canDeleteActiveChannel && (
+        <div className="modal-backdrop" onClick={() => setAddChannelMembersOpen(false)}>
+          <form
+            className={`modal messages-create-modal messages-channel-create-modal messages-chat-create-modal ${cx('messages-add-members-modal')}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="messages-add-channel-members-title"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!selectedChannelMemberUids.length || addingChannelMembers) return;
+              setAddingChannelMembers(true);
+              const success = await addConversationMembers(
+                activeConversation.id,
+                selectedChannelMemberUids
+              );
+              setAddingChannelMembers(false);
+              if (success) {
+                setAddChannelMembersOpen(false);
+                setSelectedChannelMemberUids([]);
+              }
+            }}
+          >
+            <div className="messages-create-header">
+              <div>
+                <span className="messages-create-eyebrow">Channel Members</span>
+                <h2 id="messages-add-channel-members-title">Add members</h2>
+                <p className="modal-copy">
+                  Select accepted members of this channel&apos;s project to add.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="close-modal"
+                aria-label="Close add members dialog"
+                onClick={() => setAddChannelMembersOpen(false)}
+              >
+                ×
+              </button>
+            </div>
+
+            <section className={cx('messages-create-member-picker')} aria-label="Choose channel members">
+              <div className={cx('messages-create-member-heading')}>
+                <div className={cx('messages-create-member-heading-copy')}>
+                  <strong>Project members</strong>
+                  <span>Select accepted members to add</span>
+                </div>
+                <span className={cx('messages-create-member-count')}>
+                  {selectedChannelMemberUids.length} selected
+                </span>
+              </div>
+
+              <label className={cx('messages-create-member-search')}>
+                <Search size={16} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Search project members"
+                  placeholder="Search project members"
+                  value={channelMemberSearch}
+                  onChange={(event) => setChannelMemberSearch(event.target.value)}
+                />
+              </label>
+
+              <div className={cx('messages-member-list')}>
+                {filteredAddableChannelMembers.length ? (
+                  filteredAddableChannelMembers.map((member) => {
+                    const selected = selectedChannelMemberUids.includes(member.firebaseUid);
+                    return (
+                      <label
+                        key={member.firebaseUid}
+                        className={`messages-member-option ${selected ? 'selected' : ''}`}
+                      >
+                        <PersonAvatar
+                          person={{
+                            name: member.name,
+                            initials: member.initials,
+                            tone: member.tone,
+                            firebaseUid: member.firebaseUid,
+                            email: member.email,
+                            profileImage: member.profileImage
+                          } as Partial<import('../../types/dashboard').ProjectMember>}
+                          className="messages-create-avatar"
+                          size={30}
+                        />
+                        <span className={cx('messages-member-name')}>{member.name}</span>
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          onChange={() => setSelectedChannelMemberUids((previous) =>
+                            selected
+                              ? previous.filter((uid) => uid !== member.firebaseUid)
+                              : [...previous, member.firebaseUid]
+                          )}
+                        />
+                      </label>
+                    );
+                  })
+                ) : (
+                  <p className={cx('messages-list-empty')}>
+                    {channelMemberSearch.trim()
+                      ? 'No matching project members.'
+                      : 'Everyone in this project is already in the channel.'}
+                  </p>
+                )}
+              </div>
+            </section>
+
+            <div className={cx('messages-clear-actions')}>
+              <button
+                type="button"
+                className="outline-button messages-clear-cancel"
+                style={{ width: 'auto', color: 'inherit' }}
+                onClick={() => setAddChannelMembersOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="primary-button messages-chat-create-submit"
+                disabled={!selectedChannelMemberUids.length || addingChannelMembers}
+              >
+                {addingChannelMembers
+                  ? 'Adding...'
+                  : selectedChannelMemberUids.length
+                    ? `Add ${selectedChannelMemberUids.length} ${selectedChannelMemberUids.length === 1 ? 'member' : 'members'}`
+                    : 'Add members'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
