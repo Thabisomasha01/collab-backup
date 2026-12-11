@@ -1769,20 +1769,20 @@
     margin-left: auto;
     border: 0;
     border-radius: 12px 12px 3px 12px;
-    background: #74C4E8;
-    color: #FFFFFF;
+    background: #E4E7EB;
+    color: #27272A;
 }
 
 .message-row.is-direct-thread.own .message-text-sent,
 .message-row.is-direct-thread.own .message-time,
 .message-row.is-direct-thread.own .message-status {
 
-    color: #FFFFFF;
+    color: #27272A;
 }
 
 .message-row.is-direct-thread.own .message-status.read {
 
-    color: #FFFFFF;
+    color: #52525B;
 }
 
 .message-bubble-sent {
@@ -4420,6 +4420,27 @@ form.messages-forward-modal .messages-forward-recipient {
 
     background: #1B5B49;
     border-color: #39856B;
+
+}
+
+:global(body.dark-mode) .message-row.is-direct-thread.own .message-bubble {
+
+    background: #34343B;
+    color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) .message-row.is-direct-thread.own .message-text-sent,
+:global(body.dark-mode) .message-row.is-direct-thread.own .message-time,
+:global(body.dark-mode) .message-row.is-direct-thread.own .message-status {
+
+    color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) .message-row.is-direct-thread.own .message-status.read {
+
+    color: #A1A1AA;
 
 }
 
