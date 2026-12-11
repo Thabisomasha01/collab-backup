@@ -7,10 +7,14 @@ const {
     setPresence
 } = require('../realtime/messageSocket');
 const { sendPushNotification } = require('../services/pushNotificationService');
+const { generateChatSummary, fail: failAiRequest } = require('./aiController');
 
 const allowedReactions = new Set(['👍', '❤️', '😂', '😮', '🎉', '🙏', '🔥', '👏', '✅', '👀', '🙌', '🤔', '😄']);
 const maxAttachments = 10;
 const maxAttachmentBytes = 200 * 1024 * 1024;
+const collabBotUid = 'collab-bot';
+const maxCatchupMessages = 100;
+const maxCatchupCharacters = 18000;
 const attachmentDataUrlPattern = /^data:[^;,]+(?:;codecs=[^;,]+)?;base64,[a-zA-Z0-9+/=]+$/i;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const timestamp = value => value ? new Date(value).toISOString() : null;
@@ -910,7 +914,7 @@ const getMessages = async (req, res) => {
         const result = await query(
             `SELECT msg.message_id::text AS message_id,
                     msg.conversation_id::text AS conversation_id,
-                    msg.sender_firebase_uid, msg.sender_email, msg.sender_name,
+                    msg.sender_firebase_uid, msg.sender_type, msg.sender_email, msg.sender_name,
                     COALESCE(profile.profile_image, '') AS sender_profile_image,
                     msg.body, msg.reply_to_message_id::text AS reply_to_message_id,
                     msg.reply_to_body, msg.reply_to_sender_name,
@@ -1215,7 +1219,7 @@ const mutateMessage = async (req, res) => {
             }
             const updated = await client.query(
                 `SELECT msg.message_id::text AS message_id, msg.conversation_id::text AS conversation_id,
-                        msg.sender_firebase_uid, msg.sender_email, msg.sender_name, msg.body,
+                        msg.sender_firebase_uid, msg.sender_type, msg.sender_email, msg.sender_name, msg.body,
                         msg.reply_to_message_id::text AS reply_to_message_id, msg.reply_to_body,
                         msg.reply_to_sender_name, msg.attachments, msg.forwarded_from,
                         msg.is_pinned, msg.is_decision, msg.edited_at, msg.created_at, msg.deleted_at,
@@ -1361,6 +1365,225 @@ const clearConversationMessages = async (req, res) => {
     }
 };
 
+const catchUpConversation = async (req, res) => {
+    let snapshot;
+    try {
+        snapshot = await withTransaction(async client => {
+            const conversation = await getConversation(
+                req.params.conversationId,
+                req.firebaseUid,
+                client
+            );
+            if (!conversation) return { error: 'CONVERSATION_NOT_FOUND' };
+            if (!['channel', 'group'].includes(conversation.conversation_type)) {
+                return { error: 'CATCHUP_UNSUPPORTED_CONVERSATION' };
+            }
+
+            await client.query(
+                `INSERT INTO message_catchup_state (conversation_id)
+                 VALUES ($1::uuid) ON CONFLICT DO NOTHING`,
+                [conversation.conversation_id]
+            );
+            const stateResult = await client.query(
+                `SELECT last_summarized_at, last_summarized_message_id::text AS last_summarized_message_id
+                 FROM message_catchup_state
+                 WHERE conversation_id = $1::uuid FOR UPDATE`,
+                [conversation.conversation_id]
+            );
+            const state = stateResult.rows[0];
+            const cursorAt = state.last_summarized_at
+                ? new Date(state.last_summarized_at).toISOString()
+                : null;
+            const cursorMessageId = state.last_summarized_message_id || null;
+            const hasCursor = Boolean(cursorAt && cursorMessageId);
+            const messagesResult = hasCursor
+                ? await client.query(
+                    `SELECT message_id::text AS message_id, sender_name, body, created_at
+                     FROM messages
+                     WHERE conversation_id = $1::uuid
+                       AND sender_type <> 'bot'
+                       AND deleted_at IS NULL
+                       AND char_length(BTRIM(body)) > 0
+                       AND (created_at, message_id) > ($2::timestamptz, $3::uuid)
+                     ORDER BY created_at, message_id
+                     LIMIT $4`,
+                    [conversation.conversation_id, cursorAt, cursorMessageId, maxCatchupMessages]
+                )
+                : await client.query(
+                    `SELECT message_id::text AS message_id, sender_name, body, created_at
+                     FROM messages
+                     WHERE conversation_id = $1::uuid
+                       AND sender_type <> 'bot'
+                       AND deleted_at IS NULL
+                       AND char_length(BTRIM(body)) > 0
+                     ORDER BY created_at DESC, message_id DESC
+                     LIMIT $2`,
+                    [conversation.conversation_id, maxCatchupMessages]
+                );
+            const messages = hasCursor ? messagesResult.rows : messagesResult.rows.reverse();
+            return {
+                conversation,
+                cursorAt,
+                cursorMessageId,
+                messages
+            };
+        });
+    } catch (error) {
+        console.error('Load Catch Me Up source messages failed:', {
+            conversationId: req.params.conversationId,
+            firebaseUid: req.firebaseUid,
+            message: error.message
+        });
+        return res.status(500).json({
+            success: false,
+            code: 'CATCHUP_MESSAGES_LOAD_FAILED',
+            message: 'Recent channel messages could not be loaded.'
+        });
+    }
+
+    if (snapshot.error === 'CONVERSATION_NOT_FOUND') return res.status(404).json({
+        success: false,
+        code: snapshot.error,
+        message: 'Conversation not found.'
+    });
+    if (snapshot.error === 'CATCHUP_UNSUPPORTED_CONVERSATION') return res.status(400).json({
+        success: false,
+        code: snapshot.error,
+        message: 'Catch Me Up is available for channels and group chats.'
+    });
+    if (!snapshot.messages.length) return res.json({
+        success: true,
+        data: { posted: false, message: null }
+    });
+
+    const summarizedMessages = [];
+    const formattedMessages = [];
+    let totalCharacters = 0;
+    for (const message of snapshot.messages) {
+        const body = String(message.body || '').trim().slice(0, 2000);
+        const line = `${message.sender_name || 'Teammate'}: ${body}`;
+        if (totalCharacters + line.length > maxCatchupCharacters) break;
+        summarizedMessages.push(message);
+        formattedMessages.push(line);
+        totalCharacters += line.length + 1;
+    }
+    if (!formattedMessages.length) return res.json({
+        success: true,
+        data: { posted: false, message: null }
+    });
+
+    let summary;
+    try {
+        summary = (await generateChatSummary(formattedMessages)).trim();
+        if (!summary || summary.length > 4900) {
+            throw new Error('The AI service returned an invalid Catch Me Up summary.');
+        }
+    } catch (error) {
+        return failAiRequest(res, 'AI chat catch-up summary', error);
+    }
+
+    let persisted;
+    try {
+        persisted = await withTransaction(async client => {
+            const conversation = await getConversation(
+                req.params.conversationId,
+                req.firebaseUid,
+                client
+            );
+            if (!conversation) return { error: 'CONVERSATION_NOT_FOUND' };
+            if (!['channel', 'group'].includes(conversation.conversation_type)) {
+                return { error: 'CATCHUP_UNSUPPORTED_CONVERSATION' };
+            }
+
+            const stateResult = await client.query(
+                `SELECT last_summarized_at, last_summarized_message_id::text AS last_summarized_message_id
+                 FROM message_catchup_state
+                 WHERE conversation_id = $1::uuid FOR UPDATE`,
+                [conversation.conversation_id]
+            );
+            const state = stateResult.rows[0];
+            const currentCursorAt = state.last_summarized_at
+                ? new Date(state.last_summarized_at).toISOString()
+                : null;
+            const currentCursorMessageId = state.last_summarized_message_id || null;
+            if (currentCursorAt !== snapshot.cursorAt ||
+                currentCursorMessageId !== snapshot.cursorMessageId) {
+                return { error: 'CATCHUP_ALREADY_POSTED' };
+            }
+
+            const lastSummarizedMessage = summarizedMessages.at(-1);
+            const messageId = randomUUID();
+            const inserted = await client.query(
+                `INSERT INTO messages (
+                    message_id, conversation_id, sender_firebase_uid, sender_type,
+                    sender_email, sender_name, body
+                 ) VALUES ($1::uuid, $2::uuid, $3, 'bot', '', 'Collab Bot', $4)
+                 RETURNING *`,
+                [messageId, conversation.conversation_id, collabBotUid, summary]
+            );
+            await client.query(
+                `UPDATE message_catchup_state
+                 SET last_summarized_at = $2::timestamptz,
+                     last_summarized_message_id = $3::uuid,
+                     updated_at = NOW()
+                 WHERE conversation_id = $1::uuid`,
+                [
+                    conversation.conversation_id,
+                    lastSummarizedMessage.created_at,
+                    lastSummarizedMessage.message_id
+                ]
+            );
+            await client.query(
+                `UPDATE message_conversations
+                 SET updated_at = NOW()
+                 WHERE conversation_id = $1::uuid`,
+                [conversation.conversation_id]
+            );
+            return { conversation, message: inserted.rows[0] };
+        });
+    } catch (error) {
+        console.error('Persist Catch Me Up message failed:', {
+            conversationId: req.params.conversationId,
+            firebaseUid: req.firebaseUid,
+            message: error.message
+        });
+        return res.status(500).json({
+            success: false,
+            code: 'CATCHUP_MESSAGE_SAVE_FAILED',
+            message: 'The Catch Me Up message could not be saved.'
+        });
+    }
+
+    if (persisted.error === 'CONVERSATION_NOT_FOUND') return res.status(404).json({
+        success: false,
+        code: persisted.error,
+        message: 'Conversation not found.'
+    });
+    if (persisted.error === 'CATCHUP_UNSUPPORTED_CONVERSATION') return res.status(400).json({
+        success: false,
+        code: persisted.error,
+        message: 'Catch Me Up is available for channels and group chats.'
+    });
+    if (persisted.error === 'CATCHUP_ALREADY_POSTED') return res.status(409).json({
+        success: false,
+        code: persisted.error,
+        message: 'A Catch Me Up was just posted. Please try again for newer messages.'
+    });
+
+    const message = makeMessage(persisted.message);
+    emitToConversation(message.conversation_id, 'message:created', { message });
+    emitToConversationInbox(message.conversation_id, 'message:unread', {
+        conversation_id: message.conversation_id,
+        message_id: message.message_id,
+        client_message_id: null,
+        sender_firebase_uid: collabBotUid,
+        body: message.body,
+        created_at: message.created_at,
+        has_attachments: false
+    }, collabBotUid);
+    return res.json({ success: true, data: { posted: true, message } });
+};
+
 const markConversationRead = async (req, res) => {
     try {
         const conversation = await getConversation(req.params.conversationId, req.firebaseUid);
@@ -1416,5 +1639,6 @@ module.exports = {
     mutateMessage,
     deleteMessage,
     clearConversationMessages,
+    catchUpConversation,
     markConversationRead
 };

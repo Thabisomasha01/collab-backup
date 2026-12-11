@@ -546,6 +546,7 @@ export interface ChatMessage {
   senderId?: string;
   senderFirebaseUid?: string;
   sender_firebase_uid?: string;
+  senderType?: 'user' | 'bot' | string;
   senderName?: string;
   sender_name?: string;
   senderEmail?: string;

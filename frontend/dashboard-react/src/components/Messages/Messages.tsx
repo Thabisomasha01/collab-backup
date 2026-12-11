@@ -325,7 +325,7 @@ export const Messages: React.FC = () => {
     deleteConversation,
     deleteChannel,
     addConversationMembers,
-    summarizeConversation,
+    catchUpConversation,
     startCall,
     joinOngoingCall
   } = useMessagesCall();
@@ -414,12 +414,7 @@ export const Messages: React.FC = () => {
   const [clearOrDeleteModal, setClearOrDeleteModal] = useState<
     'clear' | 'delete' | 'delete-channel' | null
   >(null);
-  const [briefingModal, setBriefingModal] = useState<{
-    title: string;
-    summary: string;
-    loading: boolean;
-    error: string;
-  } | null>(null);
+  const [isCatchingUp, setIsCatchingUp] = useState(false);
   const [viewerAttachment, setViewerAttachment] = useState<ChatAttachment | null>(null);
 
   // Refs
@@ -993,28 +988,12 @@ export const Messages: React.FC = () => {
 
   // Catch Me Up AI Briefing
   const handleCatchMeUp = async () => {
-    if (!activeConversationId) return;
-    setBriefingModal({
-      title: `AI Briefing — ${activeConvDisplay?.displayName || 'Channel'}`,
-      summary: '',
-      loading: true,
-      error: ''
-    });
+    if (!activeConversationId || isCatchingUp) return;
+    setIsCatchingUp(true);
     try {
-      const summary = await summarizeConversation(activeConversationId);
-      setBriefingModal({
-        title: `AI Briefing — ${activeConvDisplay?.displayName || 'Channel'}`,
-        summary,
-        loading: false,
-        error: ''
-      });
-    } catch (err: any) {
-      setBriefingModal({
-        title: `AI Briefing — ${activeConvDisplay?.displayName || 'Channel'}`,
-        summary: '',
-        loading: false,
-        error: err?.message || 'Unable to generate chat briefing.'
-      });
+      await catchUpConversation(activeConversationId);
+    } finally {
+      setIsCatchingUp(false);
     }
   };
 
@@ -1506,10 +1485,10 @@ export const Messages: React.FC = () => {
                   <button
                     type="button"
                     className={cx('catch-up-ai-btn')}
-                    disabled={Boolean(briefingModal?.loading)}
+                    disabled={isCatchingUp}
                     onClick={handleCatchMeUp}
                   >
-                    ⚡ Catch Me Up
+                    {isCatchingUp ? 'Posting...' : '⚡ Catch Me Up'}
                   </button>
                 )}
 
@@ -1713,6 +1692,7 @@ export const Messages: React.FC = () => {
                 if (msg.deletedForEveryone) return null;
 
                 const isOwn =
+                  msg.senderType !== 'bot' &&
                   Boolean(currentUid) &&
                   (msg.senderFirebaseUid === currentUid || msg.senderId === currentUid);
                 const isDirectThread = ['direct', 'dm'].includes(String(activeConversation?.type || '').toLowerCase());
@@ -3152,58 +3132,6 @@ export const Messages: React.FC = () => {
               </button>
             </div>
           </form>
-        </div>
-      )}
-
-      {/* AI Briefing Modal */}
-      {briefingModal && (
-        <div className="modal-backdrop" onClick={() => setBriefingModal(null)}>
-          <div
-            className={`modal messages-create-modal ${cx('ai-briefing-modal')}`}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="messages-ai-briefing-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="messages-create-header">
-              <div>
-                <span className="messages-create-eyebrow">AI BRIEFING</span>
-                <h2 id="messages-ai-briefing-title">{briefingModal.title}</h2>
-                <p className="modal-copy">A concise overview of recent channel messages and activity.</p>
-              </div>
-              <button
-                type="button"
-                className="close-modal"
-                aria-label="Close AI briefing"
-                onClick={() => setBriefingModal(null)}
-              >
-                ×
-              </button>
-            </div>
-            {briefingModal.loading ? (
-              <div className={cx('ai-briefing-loading')} role="status">
-                <span className={cx('ai-briefing-spinner')} aria-hidden="true" />
-                <span>Summarizing recent channel messages...</span>
-              </div>
-            ) : briefingModal.error ? (
-              <div className={cx('ai-briefing-error')} role="alert">
-                <strong>Briefing unavailable</strong>
-                <p>{briefingModal.error}</p>
-              </div>
-            ) : (
-              <div className={cx('ai-briefing-copy')}>{briefingModal.summary}</div>
-            )}
-            <div className={cx('messages-clear-actions')}>
-              <button
-                type="button"
-                className="outline-button messages-clear-cancel"
-                style={{ width: 'auto', color: 'inherit' }}
-                onClick={() => setBriefingModal(null)}
-              >
-                Close
-              </button>
-            </div>
-          </div>
         </div>
       )}
 

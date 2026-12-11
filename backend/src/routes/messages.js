@@ -11,6 +11,7 @@ const {
     updateOwnPresence,
     getMessages,
     createMessage,
+    catchUpConversation,
     mutateMessage,
     deleteMessage,
     clearConversationMessages,
@@ -40,6 +41,17 @@ const callStartRateLimit = rateLimit({
         message: 'Too many calls were started. Please wait a few minutes and try again.'
     })
 });
+const catchUpRateLimit = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    limit: 5,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({
+        success: false,
+        code: 'CATCHUP_RATE_LIMITED',
+        message: 'Too many Catch Me Up requests. Please wait a few minutes and try again.'
+    })
+});
 router.use(requireFirebaseAuth);
 
 router.get('/conversations', getConversations);
@@ -51,6 +63,7 @@ router.post('/conversations/:conversationId/members', addChannelMembers);
 router.delete('/conversations/:conversationId/channel', deleteChannel);
 router.delete('/conversations/:conversationId', deleteConversationForMe);
 router.get('/conversations/:conversationId/messages', getMessages);
+router.post('/conversations/:conversationId/catch-up', catchUpRateLimit, catchUpConversation);
 router.post('/conversations/:conversationId/messages', createMessage);
 router.delete('/conversations/:conversationId/messages/:messageId', deleteMessage);
 router.delete('/conversations/:conversationId/messages', clearConversationMessages);

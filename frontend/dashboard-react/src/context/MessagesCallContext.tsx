@@ -123,7 +123,7 @@ interface MessagesCallContextValue {
   deleteChannel: (conversationId: string) => Promise<void>;
   addConversationMembers: (conversationId: string, memberFirebaseUids: string[]) => Promise<boolean>;
   joinConversation: (conversationId: string) => Promise<boolean>;
-  summarizeConversation: (conversationId: string) => Promise<string>;
+  catchUpConversation: (conversationId: string) => Promise<boolean>;
   linkTaskToMessage: (messageId: string, taskId: string, taskTitle?: string) => void;
   // Calls
   activeCall: ActiveCallSession | null;
@@ -259,6 +259,7 @@ export function normalizeChatMessage(raw: any): ChatMessage {
     clientMessageId: raw?.client_message_id || raw?.clientMessageId,
     senderId: senderUid,
     senderFirebaseUid: senderUid,
+    senderType: raw?.sender_type || raw?.senderType || 'user',
     senderName: raw?.sender_name || raw?.senderName || raw?.senderEmail || 'Teammate',
     senderEmail: raw?.sender_email || raw?.senderEmail || '',
     senderAvatar: raw?.sender_profile_image || raw?.senderProfileImage || raw?.senderAvatar || '',
@@ -1295,31 +1296,41 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [selectConversation, showDashboardToast]
   );
 
-  const summarizeConversation = useCallback(async (conversationId: string): Promise<string> => {
-    const targetMsgs =
-      conversationId === activeConversationIdRef.current
-        ? messages
-        : ((
-            await api.get(
-              `/messages/conversations/${encodeURIComponent(conversationId)}/messages?limit=100`
-            )
-          )?.data?.messages || []).map(normalizeChatMessage);
+  const catchUpConversation = useCallback(async (conversationId: string): Promise<boolean> => {
+    try {
+      const response = await api.post(
+        `/messages/conversations/${encodeURIComponent(conversationId)}/catch-up`,
+        {}
+      );
+      if (!response?.data?.posted || !response?.data?.message) {
+        showDashboardToast('There are no new messages to catch up on.', 'info');
+        return false;
+      }
 
-    const formatted: string[] = [];
-    let totalChars = 0;
-    for (const m of targetMsgs.slice(-100)) {
-      if (m.deletedForEveryone || !m.body?.trim()) continue;
-      const line = `${m.senderName || 'Teammate'}: ${m.body.trim()}`;
-      if (totalChars + line.length > 19500) break;
-      formatted.push(line);
-      totalChars += line.length;
+      const botMessage = normalizeChatMessage(response.data.message);
+      setMessages((previous) => {
+        if (previous.some((message) => message.id === botMessage.id)) return previous;
+        if (activeConversationIdRef.current !== conversationId) return previous;
+        return [...previous, botMessage].sort(
+          (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+        );
+      });
+      setConversations((previous) => previous.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              lastMessageText: botMessage.body,
+              lastMessageAt: botMessage.createdAt
+            }
+          : conversation
+      ));
+      showDashboardToast('Collab Bot posted a Catch Me Up.', 'success');
+      return true;
+    } catch (error: any) {
+      showDashboardToast(error?.message || 'Unable to catch up on this conversation.', 'error');
+      return false;
     }
-    if (!formatted.length) {
-      throw new Error('There are no recent text messages in this conversation to summarize.');
-    }
-    const res = await api.post('/ai/summarize-chat', { messages: formatted });
-    return String(res?.data?.summary || res?.summary || '');
-  }, [messages]);
+  }, [showDashboardToast]);
 
   const linkTaskToMessage = useCallback(
     (messageId: string, taskId: string, taskTitle?: string) => {
@@ -2305,7 +2316,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     deleteChannel,
     addConversationMembers,
     joinConversation,
-    summarizeConversation,
+    catchUpConversation,
     linkTaskToMessage,
     activeCall,
     incomingCall,
