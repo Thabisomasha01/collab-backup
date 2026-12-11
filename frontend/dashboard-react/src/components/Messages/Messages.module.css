@@ -45,12 +45,86 @@
 
 }
 
-.catch-up-preview-modal {
+.catch-up-private-row {
 
-    width: min(620px, calc(100vw - 32px));
-    max-width: 620px;
-    gap: 16px;
-    padding: 24px;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    width: min(620px, 82%);
+    margin: 6px 0 10px;
+
+}
+
+.catch-up-private-avatar {
+
+    display: inline-flex;
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #287b67;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 800;
+
+}
+
+.catch-up-private-bubble {
+
+    min-width: 0;
+    flex: 1;
+    padding: 12px;
+    border: 1px solid rgba(40, 123, 103, .24);
+    border-radius: 8px;
+    background: #f7fbf9;
+
+}
+
+.catch-up-private-meta {
+
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+
+}
+
+.catch-up-private-meta strong {
+
+    font-size: 12px;
+
+}
+
+.catch-up-private-meta span {
+
+    color: #71717A;
+    font-size: 10px;
+
+}
+
+.catch-up-private-actions {
+
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 10px;
+
+}
+
+.catch-up-private-actions button {
+
+    min-height: 34px;
+
+}
+
+:global(body.dark-mode) .catch-up-private-bubble,
+:global([data-theme="dark"]) .catch-up-private-bubble {
+
+    border-color: rgba(115, 190, 168, .32);
+    background: #1b2824;
 
 }
 
