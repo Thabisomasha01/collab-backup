@@ -437,45 +437,21 @@ export const Header: React.FC = () => {
         <strong id="breadcrumb-title">{breadcrumbLabel}</strong>
       </div>
 
-      <button
-        type="button"
-        className={cx('mobile-search-trigger')}
-        aria-label="Search workspace"
-        onClick={() => {
-          setSearchCategory('all');
-          setSearchFocused(true);
-        }}
-      >
-        <Search size={18} aria-hidden="true" />
-      </button>
-
-      <div className={cx('topbar-center')}>
-        <label className={cx('search')}>
-          <Search className={cx('search-icon')} size={16} aria-hidden="true" />
-          <input
-            id="search"
-            type="search"
-            placeholder='Search or type "create task: [request]"'
-            autoComplete="off"
-            disabled={aiParsing}
-            value={aiParsing ? '🤖 Parsing AI task...' : searchQuery}
-            aria-haspopup="dialog"
-            aria-expanded={searchFocused}
-            onFocus={() => {
-              setSearchCategory('all');
-              setSearchFocused(true);
-            }}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setSearchCategory('all');
-              setSearchFocused(true);
-            }}
-            onKeyDown={handleSearchKeyDown}
-          />
-        </label>
-      </div>
-
       <div className={cx('top-actions')}>
+        <button
+          type="button"
+          className={cx('topbar-search-btn')}
+          aria-label="Search workspace"
+          title="Search workspace"
+          aria-haspopup="dialog"
+          aria-expanded={searchFocused}
+          onClick={() => {
+            setSearchCategory('all');
+            setSearchFocused(true);
+          }}
+        >
+          <Search size={18} aria-hidden="true" />
+        </button>
         <button
           id="topbar-notification-btn"
           className={`notification-btn ${cx('topbar-notification-btn')}${

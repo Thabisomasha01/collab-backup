@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowRight, Search, SmilePlus, X } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import {
@@ -358,7 +359,13 @@ export const Messages: React.FC = () => {
   const [openMessageEmojiMaxWidth, setOpenMessageEmojiMaxWidth] = useState<number | null>(null);
   const [reactionDetails, setReactionDetails] = useState<{ messageId: string; emoji: string } | null>(null);
   const [reactionDetailsAddOpen, setReactionDetailsAddOpen] = useState(false);
-  const [reactionDetailsOpensUp, setReactionDetailsOpensUp] = useState(false);
+  const [reactionDetailsPosition, setReactionDetailsPosition] = useState<{ top: number; left: number } | null>(null);
+  const [reactionDetailsAnchor, setReactionDetailsAnchor] = useState<{
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+  } | null>(null);
   const [threadActionsOpen, setThreadActionsOpen] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
 
@@ -417,6 +424,7 @@ export const Messages: React.FC = () => {
 
   // Refs
   const feedRef = useRef<HTMLDivElement | null>(null);
+  const reactionDetailsPanelRef = useRef<HTMLElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const prevThreadLenRef = useRef(0);
@@ -437,6 +445,50 @@ export const Messages: React.FC = () => {
   const isPausedRecordingRef = useRef(false);
   isPausedRecordingRef.current = isPausedRecording;
 
+  useLayoutEffect(() => {
+    const panel = reactionDetailsPanelRef.current;
+    const anchor = reactionDetailsAnchor;
+    if (!reactionDetails || !anchor || !panel) return;
+
+    const updatePosition = () => {
+      const panelBounds = panel.getBoundingClientRect();
+      const feedBounds = feedRef.current?.getBoundingClientRect();
+      const viewportTop = Math.max(8, feedBounds?.top ?? 8);
+      const viewportBottom = Math.min(window.innerHeight - 8, feedBounds?.bottom ?? window.innerHeight - 8);
+      const gap = 8;
+      const spaceAbove = anchor.top - viewportTop;
+      const spaceBelow = viewportBottom - anchor.bottom;
+      const opensUp = spaceBelow < panelBounds.height + gap && spaceAbove > spaceBelow;
+      const preferredTop = opensUp
+        ? anchor.top - panelBounds.height - gap
+        : anchor.bottom + gap;
+      const top = Math.max(
+        viewportTop,
+        Math.min(preferredTop, Math.max(viewportTop, viewportBottom - panelBounds.height))
+      );
+      const viewportLeft = Math.max(8, feedBounds?.left ?? 8);
+      const viewportRight = Math.min(window.innerWidth - 8, feedBounds?.right ?? window.innerWidth - 8);
+      const preferredLeft = anchor.left;
+      const left = Math.max(
+        viewportLeft,
+        Math.min(preferredLeft, Math.max(viewportLeft, viewportRight - panelBounds.width))
+      );
+
+      setReactionDetailsPosition((current) =>
+        current?.top === top && current.left === left ? current : { top, left }
+      );
+    };
+
+    updatePosition();
+    const resizeObserver = new ResizeObserver(updatePosition);
+    resizeObserver.observe(panel);
+    window.addEventListener('resize', updatePosition);
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', updatePosition);
+    };
+  }, [reactionDetails, reactionDetailsAddOpen, reactionDetailsAnchor]);
+
   // Close menus on outside click
   useEffect(() => {
     const handleClickOutside = () => {
@@ -446,7 +498,8 @@ export const Messages: React.FC = () => {
       setOpenMessageEmojiMaxWidth(null);
       setReactionDetails(null);
       setReactionDetailsAddOpen(false);
-      setReactionDetailsOpensUp(false);
+      setReactionDetailsPosition(null);
+      setReactionDetailsAnchor(null);
       setThreadActionsOpen(false);
       setComposerEmojiOpen(false);
     };
@@ -1420,30 +1473,34 @@ export const Messages: React.FC = () => {
               </div>
 
               <div className={cx('messages-thread-actions')}>
-                <button
-                  type="button"
-                  className={cx('messages-header-call-button')}
-                  title="Start voice call"
-                  aria-label="Start voice call"
-                  onClick={() => startCall('audio', activeConversation)}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
-                  </svg>
-                </button>
+                {!isActiveChannel && (
+                  <>
+                    <button
+                      type="button"
+                      className={cx('messages-header-call-button')}
+                      title="Start voice call"
+                      aria-label="Start voice call"
+                      onClick={() => startCall('audio', activeConversation)}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+                      </svg>
+                    </button>
 
-                <button
-                  type="button"
-                  className={cx('messages-header-call-button')}
-                  title="Start video call"
-                  aria-label="Start video call"
-                  onClick={() => startCall('video', activeConversation)}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <polygon points="23 7 16 12 23 17 23 7" />
-                    <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-                  </svg>
-                </button>
+                    <button
+                      type="button"
+                      className={cx('messages-header-call-button')}
+                      title="Start video call"
+                      aria-label="Start video call"
+                      onClick={() => startCall('video', activeConversation)}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <polygon points="23 7 16 12 23 17 23 7" />
+                        <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                      </svg>
+                    </button>
+                  </>
+                )}
 
                 {!activeConvDisplay.isDirect && (
                   <button
@@ -1717,22 +1774,19 @@ export const Messages: React.FC = () => {
                                   reactionDetails?.messageId === msg.id && reactionDetails.emoji === emoji;
                                 if (isAlreadyOpen) {
                                   setReactionDetails(null);
+                                  setReactionDetailsPosition(null);
+                                  setReactionDetailsAnchor(null);
                                   return;
                                 }
 
-                                const feedBounds = feedRef.current?.getBoundingClientRect();
                                 const triggerBounds = event.currentTarget.getBoundingClientRect();
-                                const spaceAbove = feedBounds
-                                  ? triggerBounds.top - feedBounds.top
-                                  : triggerBounds.top;
-                                const spaceBelow = feedBounds
-                                  ? feedBounds.bottom - triggerBounds.bottom
-                                  : window.innerHeight - triggerBounds.bottom;
-                                const panelHeight = 340;
-                                setReactionDetailsOpensUp(
-                                  spaceAbove >= panelHeight ||
-                                    (spaceBelow < panelHeight && spaceAbove > spaceBelow)
-                                );
+                                setReactionDetailsPosition(null);
+                                setReactionDetailsAnchor({
+                                  top: triggerBounds.top,
+                                  right: triggerBounds.right,
+                                  bottom: triggerBounds.bottom,
+                                  left: triggerBounds.left
+                                });
                                 setReactionDetails({ messageId: msg.id, emoji });
                                 setReactionDetailsAddOpen(false);
                               }}
@@ -1742,12 +1796,15 @@ export const Messages: React.FC = () => {
                             </button>
                           );
                         })}
-                        {reactionDetailsOpen && (
+                        {reactionDetailsOpen && createPortal(
                           <section
-                            className={cx(
-                              'message-reaction-details',
-                              reactionDetailsOpensUp && 'opens-up'
-                            )}
+                            className={cx('message-reaction-details')}
+                            ref={reactionDetailsPanelRef}
+                            style={{
+                              top: `${reactionDetailsPosition?.top ?? 0}px`,
+                              left: `${reactionDetailsPosition?.left ?? 0}px`,
+                              visibility: reactionDetailsPosition ? 'visible' : 'hidden'
+                            }}
                             role="dialog"
                             aria-label={`${selectedReactionUsers.length} ${selectedReactionUsers.length === 1 ? 'reaction' : 'reactions'}`}
                             onClick={(event) => event.stopPropagation()}
@@ -1849,7 +1906,8 @@ export const Messages: React.FC = () => {
                                 <p className={cx('message-reaction-empty')}>No reactions yet.</p>
                               )}
                             </div>
-                          </section>
+                          </section>,
+                          document.body
                         )}
                       </div>
                     )}
