@@ -12,6 +12,7 @@ const {
     getMessages,
     createMessage,
     catchUpConversation,
+    getPendingCatchUpSummary,
     shareCatchUpSummary,
     mutateMessage,
     deleteMessage,
@@ -65,6 +66,7 @@ router.delete('/conversations/:conversationId/channel', deleteChannel);
 router.delete('/conversations/:conversationId', deleteConversationForMe);
 router.get('/conversations/:conversationId/messages', getMessages);
 router.post('/conversations/:conversationId/catch-up', catchUpRateLimit, catchUpConversation);
+router.get('/conversations/:conversationId/catch-up/pending', getPendingCatchUpSummary);
 router.post('/conversations/:conversationId/catch-up/share', catchUpRateLimit, shareCatchUpSummary);
 router.post('/conversations/:conversationId/messages', createMessage);
 router.delete('/conversations/:conversationId/messages/:messageId', deleteMessage);

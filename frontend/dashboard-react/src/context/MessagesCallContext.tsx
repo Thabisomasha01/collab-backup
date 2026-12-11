@@ -124,6 +124,7 @@ interface MessagesCallContextValue {
   addConversationMembers: (conversationId: string, memberFirebaseUids: string[]) => Promise<boolean>;
   joinConversation: (conversationId: string) => Promise<boolean>;
   catchUpConversation: (conversationId: string) => Promise<{ summaryId: string; summary: string } | null>;
+  restorePendingCatchUpSummary: (conversationId: string) => Promise<{ summaryId: string; summary: string } | null>;
   shareCatchUpSummary: (conversationId: string, summaryId: string) => Promise<boolean>;
   linkTaskToMessage: (messageId: string, taskId: string, taskTitle?: string) => void;
   // Calls
@@ -1317,6 +1318,23 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
   }, [showDashboardToast]);
 
+  const restorePendingCatchUpSummary = useCallback(async (conversationId: string) => {
+    try {
+      const response = await api.get(
+        `/messages/conversations/${encodeURIComponent(conversationId)}/catch-up/pending`
+      );
+      if (!response?.data?.hasSummary || !response?.data?.summaryId || !response?.data?.summary) {
+        return null;
+      }
+      return {
+        summaryId: String(response.data.summaryId),
+        summary: String(response.data.summary)
+      };
+    } catch {
+      return null;
+    }
+  }, []);
+
   const shareCatchUpSummary = useCallback(async (conversationId: string, summaryId: string) => {
     try {
       const response = await api.post(
@@ -2331,6 +2349,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     addConversationMembers,
     joinConversation,
     catchUpConversation,
+    restorePendingCatchUpSummary,
     shareCatchUpSummary,
     linkTaskToMessage,
     activeCall,

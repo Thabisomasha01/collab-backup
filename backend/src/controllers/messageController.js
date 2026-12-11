@@ -1594,6 +1594,48 @@ const catchUpConversation = async (req, res) => {
     });
 };
 
+const getPendingCatchUpSummary = async (req, res) => {
+    try {
+        const conversation = await getConversation(req.params.conversationId, req.firebaseUid);
+        if (!conversation) return res.status(404).json({
+            success: false,
+            code: 'CONVERSATION_NOT_FOUND',
+            message: 'Conversation not found.'
+        });
+        if (conversation.conversation_type !== 'channel') return res.status(400).json({
+            success: false,
+            code: 'CATCHUP_UNSUPPORTED_CONVERSATION',
+            message: 'Catch Me Up is available for channels only.'
+        });
+
+        const result = await query(
+            `SELECT pending_summary_id::text AS pending_summary_id, pending_summary
+             FROM message_catchup_user_state
+             WHERE conversation_id = $1::uuid AND firebase_uid = $2`,
+            [conversation.conversation_id, req.firebaseUid]
+        );
+        const state = result.rows[0];
+        if (!state?.pending_summary_id || !state.pending_summary) {
+            return res.json({ success: true, data: { hasSummary: false } });
+        }
+        return res.json({
+            success: true,
+            data: {
+                hasSummary: true,
+                summaryId: state.pending_summary_id,
+                summary: state.pending_summary
+            }
+        });
+    } catch (error) {
+        console.error('Load pending Catch Me Up summary failed:', error.message);
+        return res.status(500).json({
+            success: false,
+            code: 'CATCHUP_PENDING_LOAD_FAILED',
+            message: 'The private Catch Me Up summary could not be restored.'
+        });
+    }
+};
+
 const shareCatchUpSummary = async (req, res) => {
     const summaryId = String(req.body?.summaryId || '');
     if (!uuidPattern.test(summaryId)) return res.status(400).json({
@@ -1745,6 +1787,7 @@ module.exports = {
     deleteMessage,
     clearConversationMessages,
     catchUpConversation,
+    getPendingCatchUpSummary,
     shareCatchUpSummary,
     markConversationRead
 };

@@ -326,6 +326,7 @@ export const Messages: React.FC = () => {
     deleteChannel,
     addConversationMembers,
     catchUpConversation,
+    restorePendingCatchUpSummary,
     startCall,
     shareCatchUpSummary,
     joinOngoingCall
@@ -560,6 +561,38 @@ export const Messages: React.FC = () => {
     prevConvIdRef.current = activeConversationId;
     prevThreadLenRef.current = messages.length;
   }, [activeConversationId, messages.length]);
+
+  // Restore a private Catch Me Up draft after refresh or channel switching.
+  useEffect(() => {
+    if (!activeConversationId) {
+      setCatchUpDraft(null);
+      return;
+    }
+    if (String(activeConversation?.type).toLowerCase() !== 'channel') {
+      setCatchUpDraft(null);
+      return;
+    }
+
+    let cancelled = false;
+    restorePendingCatchUpSummary(activeConversationId).then((draft) => {
+      if (cancelled) return;
+      if (draft) {
+        setCatchUpDraft({
+          conversationId: activeConversationId,
+          summaryId: draft.summaryId,
+          title: activeConversation.name || activeConvDisplay?.displayName || 'Channel',
+          summary: draft.summary,
+          destination: 'channel'
+        });
+      } else {
+        setCatchUpDraft(null);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeConversationId, activeConversation, activeConvDisplay?.displayName, restorePendingCatchUpSummary]);
 
   // Cleanup recorder on unmount
   const stopRecordingHardware = useCallback(() => {
