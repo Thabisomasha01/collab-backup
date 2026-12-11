@@ -1,6 +1,6 @@
 const { GoogleGenAI } = require('@google/genai');
 
-const model = 'gemini-2.5-flash';
+const model = 'gemini-3.5-flash-lite';
 const taskPriorities = new Set(['low', 'medium', 'high']);
 let aiClient;
 

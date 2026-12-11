@@ -112,7 +112,7 @@ notification. Payload data values are strings as required by FCM.
 Set `GEMINI_API_KEY` in the backend environment to enable the authenticated
 `POST /api/ai/parse-task`, `POST /api/ai/summarize-meeting`, and
 `POST /api/ai/summarize-chat` endpoints. These use Google's `@google/genai`
-SDK with `gemini-2.5-flash`; the key must remain server-side and is never sent
+SDK with `gemini-3.5-flash-lite`; the key must remain server-side and is never sent
 to the browser. AI endpoints validate request sizes and apply a rate limit.
 Migration `025_project_task_priority.sql` adds persisted low/medium/high task
 priority for AI-parsed tasks and manually edited project tasks.
