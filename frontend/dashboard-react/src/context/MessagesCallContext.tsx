@@ -123,7 +123,8 @@ interface MessagesCallContextValue {
   deleteChannel: (conversationId: string) => Promise<void>;
   addConversationMembers: (conversationId: string, memberFirebaseUids: string[]) => Promise<boolean>;
   joinConversation: (conversationId: string) => Promise<boolean>;
-  catchUpConversation: (conversationId: string) => Promise<boolean>;
+  catchUpConversation: (conversationId: string) => Promise<{ summaryId: string; summary: string } | null>;
+  shareCatchUpSummary: (conversationId: string, summaryId: string) => Promise<boolean>;
   linkTaskToMessage: (messageId: string, taskId: string, taskTitle?: string) => void;
   // Calls
   activeCall: ActiveCallSession | null;
@@ -1296,18 +1297,35 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [selectConversation, showDashboardToast]
   );
 
-  const catchUpConversation = useCallback(async (conversationId: string): Promise<boolean> => {
+  const catchUpConversation = useCallback(async (conversationId: string) => {
     try {
       const response = await api.post(
         `/messages/conversations/${encodeURIComponent(conversationId)}/catch-up`,
         {}
       );
-      if (!response?.data?.posted || !response?.data?.message) {
+      if (!response?.data?.hasSummary || !response?.data?.summaryId || !response?.data?.summary) {
         showDashboardToast('There are no new messages to catch up on.', 'info');
-        return false;
+        return null;
       }
+      return {
+        summaryId: String(response.data.summaryId),
+        summary: String(response.data.summary)
+      };
+    } catch (error: any) {
+      showDashboardToast(error?.message || 'Unable to catch up on this conversation.', 'error');
+      return null;
+    }
+  }, [showDashboardToast]);
 
-      const botMessage = normalizeChatMessage(response.data.message);
+  const shareCatchUpSummary = useCallback(async (conversationId: string, summaryId: string) => {
+    try {
+      const response = await api.post(
+        `/messages/conversations/${encodeURIComponent(conversationId)}/catch-up/share`,
+        { summaryId }
+      );
+      const rawMessage = response?.data?.message;
+      if (!rawMessage) throw new Error('The shared summary was not returned by the server.');
+      const botMessage = normalizeChatMessage(rawMessage);
       setMessages((previous) => {
         if (previous.some((message) => message.id === botMessage.id)) return previous;
         if (activeConversationIdRef.current !== conversationId) return previous;
@@ -1317,17 +1335,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       });
       setConversations((previous) => previous.map((conversation) =>
         conversation.id === conversationId
-          ? {
-              ...conversation,
-              lastMessageText: botMessage.body,
-              lastMessageAt: botMessage.createdAt
-            }
+          ? { ...conversation, lastMessageText: botMessage.body, lastMessageAt: botMessage.createdAt }
           : conversation
       ));
-      showDashboardToast('Collab Bot posted a Catch Me Up.', 'success');
+      showDashboardToast('Catch Me Up summary shared to the conversation.', 'success');
       return true;
     } catch (error: any) {
-      showDashboardToast(error?.message || 'Unable to catch up on this conversation.', 'error');
+      showDashboardToast(error?.message || 'Unable to share the Catch Me Up summary.', 'error');
       return false;
     }
   }, [showDashboardToast]);
@@ -2317,6 +2331,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     addConversationMembers,
     joinConversation,
     catchUpConversation,
+    shareCatchUpSummary,
     linkTaskToMessage,
     activeCall,
     incomingCall,

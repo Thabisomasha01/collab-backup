@@ -1380,15 +1380,19 @@ const catchUpConversation = async (req, res) => {
             }
 
             await client.query(
-                `INSERT INTO message_catchup_state (conversation_id)
-                 VALUES ($1::uuid) ON CONFLICT DO NOTHING`,
-                [conversation.conversation_id]
+                `INSERT INTO message_catchup_user_state (conversation_id, firebase_uid)
+                 VALUES ($1::uuid, $2) ON CONFLICT DO NOTHING`,
+                [conversation.conversation_id, req.firebaseUid]
             );
             const stateResult = await client.query(
-                `SELECT last_summarized_at, last_summarized_message_id::text AS last_summarized_message_id
-                 FROM message_catchup_state
-                 WHERE conversation_id = $1::uuid FOR UPDATE`,
-                [conversation.conversation_id]
+                `SELECT last_summarized_at,
+                        last_summarized_message_id::text AS last_summarized_message_id,
+                        pending_summary_id::text AS pending_summary_id,
+                        pending_summary
+                 FROM message_catchup_user_state
+                 WHERE conversation_id = $1::uuid AND firebase_uid = $2
+                 FOR UPDATE`,
+                [conversation.conversation_id, req.firebaseUid]
             );
             const state = stateResult.rows[0];
             const cursorAt = state.last_summarized_at
@@ -1425,7 +1429,9 @@ const catchUpConversation = async (req, res) => {
                 conversation,
                 cursorAt,
                 cursorMessageId,
-                messages
+                messages,
+                pendingSummaryId: state.pending_summary_id,
+                pendingSummary: state.pending_summary
             };
         });
     } catch (error) {
@@ -1451,10 +1457,18 @@ const catchUpConversation = async (req, res) => {
         code: snapshot.error,
         message: 'Catch Me Up is available for channels and group chats.'
     });
-    if (!snapshot.messages.length) return res.json({
-        success: true,
-        data: { posted: false, message: null }
-    });
+    if (!snapshot.messages.length) {
+        if (snapshot.pendingSummaryId && snapshot.pendingSummary) return res.json({
+            success: true,
+            data: {
+                hasSummary: true,
+                summaryId: snapshot.pendingSummaryId,
+                summary: snapshot.pendingSummary,
+                reused: true
+            }
+        });
+        return res.json({ success: true, data: { hasSummary: false } });
+    }
 
     const summarizedMessages = [];
     const formattedMessages = [];
@@ -1467,10 +1481,7 @@ const catchUpConversation = async (req, res) => {
         formattedMessages.push(line);
         totalCharacters += line.length + 1;
     }
-    if (!formattedMessages.length) return res.json({
-        success: true,
-        data: { posted: false, message: null }
-    });
+    if (!formattedMessages.length) return res.json({ success: true, data: { hasSummary: false } });
 
     let summary;
     try {
@@ -1495,11 +1506,18 @@ const catchUpConversation = async (req, res) => {
                 return { error: 'CATCHUP_UNSUPPORTED_CONVERSATION' };
             }
 
+            await client.query(
+                `INSERT INTO message_catchup_user_state (conversation_id, firebase_uid)
+                 VALUES ($1::uuid, $2) ON CONFLICT DO NOTHING`,
+                [conversation.conversation_id, req.firebaseUid]
+            );
             const stateResult = await client.query(
-                `SELECT last_summarized_at, last_summarized_message_id::text AS last_summarized_message_id
-                 FROM message_catchup_state
-                 WHERE conversation_id = $1::uuid FOR UPDATE`,
-                [conversation.conversation_id]
+                `SELECT last_summarized_at,
+                        last_summarized_message_id::text AS last_summarized_message_id
+                 FROM message_catchup_user_state
+                 WHERE conversation_id = $1::uuid AND firebase_uid = $2
+                 FOR UPDATE`,
+                [conversation.conversation_id, req.firebaseUid]
             );
             const state = stateResult.rows[0];
             const currentCursorAt = state.last_summarized_at
@@ -1508,49 +1526,41 @@ const catchUpConversation = async (req, res) => {
             const currentCursorMessageId = state.last_summarized_message_id || null;
             if (currentCursorAt !== snapshot.cursorAt ||
                 currentCursorMessageId !== snapshot.cursorMessageId) {
-                return { error: 'CATCHUP_ALREADY_POSTED' };
+                return { error: 'CATCHUP_ALREADY_GENERATED' };
             }
 
             const lastSummarizedMessage = summarizedMessages.at(-1);
-            const messageId = randomUUID();
-            const inserted = await client.query(
-                `INSERT INTO messages (
-                    message_id, conversation_id, sender_firebase_uid, sender_type,
-                    sender_email, sender_name, body
-                 ) VALUES ($1::uuid, $2::uuid, $3, 'bot', '', 'Collab Bot', $4)
-                 RETURNING *`,
-                [messageId, conversation.conversation_id, collabBotUid, summary]
-            );
+            const summaryId = randomUUID();
             await client.query(
-                `UPDATE message_catchup_state
-                 SET last_summarized_at = $2::timestamptz,
-                     last_summarized_message_id = $3::uuid,
+                `UPDATE message_catchup_user_state
+                 SET last_summarized_at = $3::timestamptz,
+                     last_summarized_message_id = $4::uuid,
+                     pending_summary_id = $2::uuid,
+                     pending_summary = $5,
+                     pending_summary_created_at = NOW(),
                      updated_at = NOW()
-                 WHERE conversation_id = $1::uuid`,
+                 WHERE conversation_id = $1::uuid AND firebase_uid = $6`,
                 [
                     conversation.conversation_id,
+                    summaryId,
                     lastSummarizedMessage.created_at,
-                    lastSummarizedMessage.message_id
+                    lastSummarizedMessage.message_id,
+                    summary,
+                    req.firebaseUid
                 ]
             );
-            await client.query(
-                `UPDATE message_conversations
-                 SET updated_at = NOW()
-                 WHERE conversation_id = $1::uuid`,
-                [conversation.conversation_id]
-            );
-            return { conversation, message: inserted.rows[0] };
+            return { summaryId, summary };
         });
     } catch (error) {
-        console.error('Persist Catch Me Up message failed:', {
+        console.error('Persist private Catch Me Up summary failed:', {
             conversationId: req.params.conversationId,
             firebaseUid: req.firebaseUid,
             message: error.message
         });
         return res.status(500).json({
             success: false,
-            code: 'CATCHUP_MESSAGE_SAVE_FAILED',
-            message: 'The Catch Me Up message could not be saved.'
+            code: 'CATCHUP_SUMMARY_SAVE_FAILED',
+            message: 'The private Catch Me Up summary could not be saved.'
         });
     }
 
@@ -1564,24 +1574,111 @@ const catchUpConversation = async (req, res) => {
         code: persisted.error,
         message: 'Catch Me Up is available for channels and group chats.'
     });
-    if (persisted.error === 'CATCHUP_ALREADY_POSTED') return res.status(409).json({
+    if (persisted.error === 'CATCHUP_ALREADY_GENERATED') return res.status(409).json({
         success: false,
         code: persisted.error,
-        message: 'A Catch Me Up was just posted. Please try again for newer messages.'
+        message: 'A newer Catch Me Up summary was just generated. Please try again.'
     });
 
-    const message = makeMessage(persisted.message);
-    emitToConversation(message.conversation_id, 'message:created', { message });
-    emitToConversationInbox(message.conversation_id, 'message:unread', {
-        conversation_id: message.conversation_id,
-        message_id: message.message_id,
-        client_message_id: null,
-        sender_firebase_uid: collabBotUid,
-        body: message.body,
-        created_at: message.created_at,
-        has_attachments: false
-    }, collabBotUid);
-    return res.json({ success: true, data: { posted: true, message } });
+    return res.json({
+        success: true,
+        data: { hasSummary: true, summaryId: persisted.summaryId, summary: persisted.summary }
+    });
+};
+
+const shareCatchUpSummary = async (req, res) => {
+    const summaryId = String(req.body?.summaryId || '');
+    if (!uuidPattern.test(summaryId)) return res.status(400).json({
+        success: false,
+        code: 'INVALID_CATCHUP_SUMMARY',
+        message: 'The private summary is invalid or has expired.'
+    });
+
+    try {
+        const result = await withTransaction(async client => {
+            const conversation = await getConversation(
+                req.params.conversationId,
+                req.firebaseUid,
+                client
+            );
+            if (!conversation) return { error: 'CONVERSATION_NOT_FOUND' };
+            if (!['channel', 'group'].includes(conversation.conversation_type)) {
+                return { error: 'CATCHUP_UNSUPPORTED_CONVERSATION' };
+            }
+
+            const stateResult = await client.query(
+                `SELECT pending_summary_id::text AS pending_summary_id, pending_summary
+                 FROM message_catchup_user_state
+                 WHERE conversation_id = $1::uuid AND firebase_uid = $2
+                 FOR UPDATE`,
+                [conversation.conversation_id, req.firebaseUid]
+            );
+            const state = stateResult.rows[0];
+            if (!state || state.pending_summary_id !== summaryId || !state.pending_summary) {
+                return { error: 'CATCHUP_SUMMARY_UNAVAILABLE' };
+            }
+
+            const inserted = await client.query(
+                `INSERT INTO messages (
+                    message_id, conversation_id, sender_firebase_uid, sender_type,
+                    sender_email, sender_name, body
+                 ) VALUES ($1::uuid, $2::uuid, $3, 'bot', '', 'Collab Bot', $4)
+                 RETURNING *`,
+                [randomUUID(), conversation.conversation_id, collabBotUid, state.pending_summary]
+            );
+            await client.query(
+                `UPDATE message_catchup_user_state
+                 SET pending_summary_id = NULL,
+                     pending_summary = NULL,
+                     pending_summary_created_at = NULL,
+                     updated_at = NOW()
+                 WHERE conversation_id = $1::uuid AND firebase_uid = $2`,
+                [conversation.conversation_id, req.firebaseUid]
+            );
+            await client.query(
+                `UPDATE message_conversations SET updated_at = NOW()
+                 WHERE conversation_id = $1::uuid`,
+                [conversation.conversation_id]
+            );
+            return { conversation, message: inserted.rows[0] };
+        });
+
+        if (result.error === 'CONVERSATION_NOT_FOUND') return res.status(404).json({
+            success: false, code: result.error, message: 'Conversation not found.'
+        });
+        if (result.error === 'CATCHUP_UNSUPPORTED_CONVERSATION') return res.status(400).json({
+            success: false, code: result.error,
+            message: 'Catch Me Up can only be shared to channels and groups.'
+        });
+        if (result.error === 'CATCHUP_SUMMARY_UNAVAILABLE') return res.status(409).json({
+            success: false, code: result.error,
+            message: 'This private summary has already been shared or replaced.'
+        });
+
+        const message = makeMessage(result.message);
+        emitToConversation(message.conversation_id, 'message:created', { message });
+        emitToConversationInbox(message.conversation_id, 'message:unread', {
+            conversation_id: message.conversation_id,
+            message_id: message.message_id,
+            client_message_id: null,
+            sender_firebase_uid: collabBotUid,
+            body: message.body,
+            created_at: message.created_at,
+            has_attachments: false
+        }, collabBotUid);
+        return res.json({ success: true, data: { message } });
+    } catch (error) {
+        console.error('Share Catch Me Up summary failed:', {
+            conversationId: req.params.conversationId,
+            firebaseUid: req.firebaseUid,
+            message: error.message
+        });
+        return res.status(500).json({
+            success: false,
+            code: 'CATCHUP_SHARE_FAILED',
+            message: 'The Catch Me Up summary could not be shared.'
+        });
+    }
 };
 
 const markConversationRead = async (req, res) => {
@@ -1640,5 +1737,6 @@ module.exports = {
     deleteMessage,
     clearConversationMessages,
     catchUpConversation,
+    shareCatchUpSummary,
     markConversationRead
 };

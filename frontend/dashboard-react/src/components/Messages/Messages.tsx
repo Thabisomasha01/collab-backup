@@ -327,6 +327,7 @@ export const Messages: React.FC = () => {
     addConversationMembers,
     catchUpConversation,
     startCall,
+    shareCatchUpSummary,
     joinOngoingCall
   } = useMessagesCall();
 
@@ -415,6 +416,14 @@ export const Messages: React.FC = () => {
     'clear' | 'delete' | 'delete-channel' | null
   >(null);
   const [isCatchingUp, setIsCatchingUp] = useState(false);
+  const [sharingCatchUp, setSharingCatchUp] = useState(false);
+  const [catchUpDraft, setCatchUpDraft] = useState<{
+    conversationId: string;
+    summaryId: string;
+    title: string;
+    summary: string;
+    destination: 'channel' | 'group';
+  } | null>(null);
   const [viewerAttachment, setViewerAttachment] = useState<ChatAttachment | null>(null);
 
   // Refs
@@ -989,12 +998,31 @@ export const Messages: React.FC = () => {
   // Catch Me Up AI Briefing
   const handleCatchMeUp = async () => {
     if (!activeConversationId || isCatchingUp) return;
+    const conversation = activeConversation;
+    if (!conversation || !['channel', 'group'].includes(String(conversation.type).toLowerCase())) return;
     setIsCatchingUp(true);
     try {
-      await catchUpConversation(activeConversationId);
+      const draft = await catchUpConversation(activeConversationId);
+      if (draft) {
+        setCatchUpDraft({
+          conversationId: activeConversationId,
+          summaryId: draft.summaryId,
+          title: conversation.name || activeConvDisplay?.displayName || 'Conversation',
+          summary: draft.summary,
+          destination: String(conversation.type).toLowerCase() === 'channel' ? 'channel' : 'group'
+        });
+      }
     } finally {
       setIsCatchingUp(false);
     }
+  };
+
+  const handleShareCatchUp = async () => {
+    if (!catchUpDraft || sharingCatchUp) return;
+    setSharingCatchUp(true);
+    const shared = await shareCatchUpSummary(catchUpDraft.conversationId, catchUpDraft.summaryId);
+    setSharingCatchUp(false);
+    if (shared) setCatchUpDraft(null);
   };
 
   // Convert message to task
@@ -3132,6 +3160,56 @@ export const Messages: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {catchUpDraft && (
+        <div className="modal-backdrop" onClick={() => setCatchUpDraft(null)}>
+          <div
+            className={`modal messages-create-modal ${cx('catch-up-preview-modal')}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="messages-catch-up-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="messages-create-header">
+              <div>
+                <span className="messages-create-eyebrow">PRIVATE AI BRIEFING</span>
+                <h2 id="messages-catch-up-title">Catch Me Up — {catchUpDraft.title}</h2>
+                <p className="modal-copy">Only you can see this summary until you share it.</p>
+              </div>
+              <button
+                type="button"
+                className="close-modal"
+                aria-label="Close private briefing"
+                onClick={() => setCatchUpDraft(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className={cx('catch-up-preview-summary')}>{catchUpDraft.summary}</div>
+            <div className={cx('messages-clear-actions')}>
+              <button
+                type="button"
+                className="outline-button messages-clear-cancel"
+                style={{ width: 'auto', color: 'inherit' }}
+                disabled={sharingCatchUp}
+                onClick={() => setCatchUpDraft(null)}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="primary-button messages-clear-confirm"
+                disabled={sharingCatchUp}
+                onClick={handleShareCatchUp}
+              >
+                {sharingCatchUp
+                  ? 'Sharing...'
+                  : `Share to ${catchUpDraft.destination}`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

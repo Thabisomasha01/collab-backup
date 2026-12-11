@@ -45,6 +45,33 @@
 
 }
 
+.catch-up-preview-modal {
+
+    width: min(620px, calc(100vw - 32px));
+    max-width: 620px;
+    gap: 16px;
+    padding: 24px;
+
+}
+
+.catch-up-preview-summary {
+
+    max-height: min(52vh, 480px);
+    overflow-y: auto;
+    color: #3F3F46;
+    font-size: 13px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+
+}
+
+:global(body.dark-mode) .catch-up-preview-summary,
+:global([data-theme="dark"]) .catch-up-preview-summary {
+
+    color: #D4D4D8;
+
+}
+
 :global(body.dark-mode) .catch-up-ai-btn {
 
     border-color: rgba(115, 190, 168, .32);
