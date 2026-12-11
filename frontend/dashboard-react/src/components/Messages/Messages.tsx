@@ -3159,27 +3159,50 @@ export const Messages: React.FC = () => {
       {briefingModal && (
         <div className="modal-backdrop" onClick={() => setBriefingModal(null)}>
           <div
-            className={`modal ${cx('ai-briefing-modal')}`}
+            className={`modal messages-create-modal ${cx('ai-briefing-modal')}`}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="messages-ai-briefing-title"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2>{briefingModal.title}</h2>
-            <button
-              type="button"
-              className="close-modal"
-              aria-label="Close AI briefing"
-              onClick={() => setBriefingModal(null)}
-            >
-              ×
-            </button>
+            <div className="messages-create-header">
+              <div>
+                <span className="messages-create-eyebrow">AI BRIEFING</span>
+                <h2 id="messages-ai-briefing-title">{briefingModal.title}</h2>
+                <p className="modal-copy">A concise overview of recent channel messages and activity.</p>
+              </div>
+              <button
+                type="button"
+                className="close-modal"
+                aria-label="Close AI briefing"
+                onClick={() => setBriefingModal(null)}
+              >
+                ×
+              </button>
+            </div>
             {briefingModal.loading ? (
-              <p className={cx('ai-briefing-copy')}>Summarizing recent channel messages...</p>
+              <div className={cx('ai-briefing-loading')} role="status">
+                <span className={cx('ai-briefing-spinner')} aria-hidden="true" />
+                <span>Summarizing recent channel messages...</span>
+              </div>
             ) : briefingModal.error ? (
-              <p className={cx('messages-error')} style={{ margin: 0 }}>
-                {briefingModal.error}
-              </p>
+              <div className={cx('ai-briefing-error')} role="alert">
+                <strong>Briefing unavailable</strong>
+                <p>{briefingModal.error}</p>
+              </div>
             ) : (
-              <p className={cx('ai-briefing-copy')}>{briefingModal.summary}</p>
+              <div className={cx('ai-briefing-copy')}>{briefingModal.summary}</div>
             )}
+            <div className={cx('messages-clear-actions')}>
+              <button
+                type="button"
+                className="outline-button messages-clear-cancel"
+                style={{ width: 'auto', color: 'inherit' }}
+                onClick={() => setBriefingModal(null)}
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

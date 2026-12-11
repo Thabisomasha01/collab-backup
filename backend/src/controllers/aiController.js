@@ -60,7 +60,41 @@ const fail = (res, operation, error) => {
             message: 'AI features are not configured on this server.'
         });
     }
-    console.error(`${operation} failed:`, error?.message || error);
+
+    const status = Number(error?.status || error?.statusCode || error?.response?.status);
+    const providerCode = String(error?.code || error?.error?.status || '');
+    const providerMessage = String(error?.message || error || '').slice(0, 500);
+    console.error(`${operation} failed:`, {
+        name: error?.name || 'Error',
+        status: Number.isFinite(status) ? status : null,
+        code: providerCode || null,
+        message: providerMessage
+    });
+
+    if (status === 429 || /RESOURCE_EXHAUSTED|RATE_LIMIT|QUOTA/i.test(providerCode)) {
+        return res.status(429).json({
+            success: false,
+            code: 'AI_PROVIDER_RATE_LIMITED',
+            message: 'The AI service is busy or its quota is exhausted. Please try again later.'
+        });
+    }
+
+    if ([401, 403].includes(status) || /API_KEY|PERMISSION_DENIED|UNAUTHENTICATED/i.test(providerCode)) {
+        return res.status(503).json({
+            success: false,
+            code: 'AI_PROVIDER_AUTH_FAILED',
+            message: 'The AI service credentials are invalid or lack access. Check the GEMINI_API_KEY deployment setting.'
+        });
+    }
+
+    if (status >= 500 && status <= 599) {
+        return res.status(503).json({
+            success: false,
+            code: 'AI_PROVIDER_UNAVAILABLE',
+            message: 'The AI service is temporarily unavailable. Please try again shortly.'
+        });
+    }
+
     return res.status(502).json({
         success: false,
         code: 'AI_REQUEST_FAILED',
