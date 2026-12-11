@@ -2932,22 +2932,30 @@ export const Messages: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleForwardSubmit}
           >
-            <div className={cx('messages-forward-header')}>
+            <div className="messages-create-header">
+              <div>
+                <span className="messages-create-eyebrow">Team Messaging</span>
+                <div className={cx('messages-forward-title-row')}>
+                  <h2>Forward Message</h2>
+                  <p className="modal-copy">
+                    {forwardSelectedConvIds.length} selected
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                className={cx('messages-forward-cancel')}
-                onClick={() => setForwardMsg(null)}
+                className="close-modal"
+                aria-label="Close forward message modal"
+                onClick={() => {
+                  if (!forwarding) setForwardMsg(null);
+                }}
               >
-                Cancel
+                ×
               </button>
-              <h2>Forward Message</h2>
-              <span className={cx('messages-forward-selection-count')}>
-                {forwardSelectedConvIds.length} selected
-              </span>
             </div>
 
             <label className={cx('messages-forward-search')}>
-              <span>🔍</span>
+              <Search size={18} aria-hidden="true" />
               <input
                 type="search"
                 placeholder="Search chats..."
@@ -2959,7 +2967,18 @@ export const Messages: React.FC = () => {
             <div className={cx('messages-forward-preview')}>
               <div className={cx('messages-forward-sender')}>
                 <span className={cx('messages-forward-avatar')}>
-                  {getUserInitials(forwardMsg.senderName || 'T')}
+                  {getAvatarSource({
+                    profileImage: forwardMsg.senderProfileImage || forwardMsg.senderAvatar
+                  }) ? (
+                    <img
+                      src={getAvatarSource({
+                        profileImage: forwardMsg.senderProfileImage || forwardMsg.senderAvatar
+                      })}
+                      alt=""
+                    />
+                  ) : (
+                    getUserInitials(forwardMsg.senderName || 'T')
+                  )}
                 </span>
                 <div className={cx('messages-forward-sender-details')}>
                   <strong>{forwardMsg.senderName || 'Teammate'}</strong>
@@ -2981,6 +3000,11 @@ export const Messages: React.FC = () => {
                   const selected = forwardSelectedConvIds.includes(conv.id);
                   const { displayName, subtitle } = getConversationDisplay(conv);
                   const toneClass = avatarTones[idx % avatarTones.length];
+                  const isDirect = ['direct', 'dm'].includes(String(conv.type).toLowerCase());
+                  const peer = (conv.participants || []).find((participant) =>
+                    participant.firebaseUid !== currentUid
+                  );
+                  const avatarSource = isDirect ? getAvatarSource(peer) : '';
                   return (
                     <label
                       key={conv.id}
@@ -2995,7 +3019,11 @@ export const Messages: React.FC = () => {
                           toneClass === 'pink' ? 'pink' : toneClass
                         )}
                       >
-                        {getUserInitials(displayName)}
+                        {avatarSource ? (
+                          <img src={avatarSource} alt="" />
+                        ) : (
+                          getUserInitials(displayName)
+                        )}
                       </span>
                       <div className={cx('messages-forward-recipient-details')}>
                         <strong>{displayName}</strong>
@@ -3029,7 +3057,14 @@ export const Messages: React.FC = () => {
                 className={`primary-button ${cx('messages-forward-submit')}`}
                 disabled={!forwardSelectedConvIds.length || forwarding}
               >
-                {forwarding ? 'Sending...' : 'Forward'}
+                {forwarding ? (
+                  'Sending...'
+                ) : (
+                  <>
+                    Forward
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </>
+                )}
               </button>
             </div>
           </form>
