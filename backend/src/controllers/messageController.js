@@ -1103,6 +1103,20 @@ const createMessage = async (req, res) => {
                  WHERE conversation_id = $1::uuid`,
                 [conversation.conversation_id]
             );
+            if (conversation.conversation_type === 'direct') {
+                await client.query(
+                    `INSERT INTO message_conversation_user_state (
+                        conversation_id, firebase_uid, hidden_at
+                     )
+                     SELECT $1::uuid, member.firebase_uid, NULL
+                     FROM message_conversation_members member
+                     WHERE member.conversation_id = $1::uuid
+                       AND member.firebase_uid <> $2
+                     ON CONFLICT (conversation_id, firebase_uid)
+                     DO UPDATE SET hidden_at = NULL`,
+                    [conversation.conversation_id, req.firebaseUid]
+                );
+            }
             return {
                 message: row,
                 conversation,
