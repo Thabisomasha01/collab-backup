@@ -448,7 +448,17 @@ const startCall = async (req, res) => {
                 `Incoming ${callType} call`
             );
         }
-        emitToCallParticipants(callWithParticipants, 'call:updated', { call: callWithParticipants });
+        if (isGroup) {
+            const participantUids = new Set([
+                req.firebaseUid,
+                ...callees.map(({ firebaseUid }) => firebaseUid)
+            ]);
+            participantUids.forEach(firebaseUid =>
+                emitToUser(firebaseUid, 'call:updated', { call: callWithParticipants })
+            );
+        } else {
+            emitToCallParticipants(callWithParticipants, 'call:updated', { call: callWithParticipants });
+        }
         res.set('Cache-Control', 'no-store');
         return res.status(201).json({
             success: true,

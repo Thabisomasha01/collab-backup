@@ -1875,10 +1875,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           if (activeConversationIdRef.current === conversationId) {
             setCallHistory(calls);
           }
-          if (incomingCallRef.current?.callId === callId &&
-            (!refreshedCall || !refreshedCall.participants.some(
-              (participant) => participant.status === 'ringing'
-            ))) {
+          const currentUserStillRinging = Boolean(
+            refreshedCall && (
+              refreshedCall.participantStatus === 'ringing' ||
+              refreshedCall.participants.some((participant) => participant.status === 'ringing')
+            )
+          );
+          if (incomingCallRef.current?.callId === callId && !currentUserStillRinging) {
             setIncomingCall(null);
           }
         })
