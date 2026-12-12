@@ -1734,7 +1734,7 @@ export const Messages: React.FC = () => {
                             {formatMessageTime(call.startedAt)}
                           </span>
                         </div>
-                        {ongoing && (
+                        {ongoing && call.participantStatus === 'accepted' && (
                           <button
                             type="button"
                             className="primary-button"

@@ -52,6 +52,7 @@ export interface NormalizedCallRecord {
   conversationName?: string;
   conversationType?: string;
   ringExpiresAt?: string | null;
+  participantStatus?: string | null;
   participants: NormalizedCallParticipant[];
   startedAt?: string | null;
   answeredAt?: string | null;
@@ -419,6 +420,7 @@ export function normalizeCallRecord(raw: any): NormalizedCallRecord {
     conversationName: raw?.conversation_name || raw?.conversationName || '',
     conversationType: raw?.conversation_type || raw?.conversationType || '',
     ringExpiresAt: raw?.ring_expires_at || raw?.ringExpiresAt || null,
+    participantStatus: String(raw?.participant_status || raw?.participantStatus || '').toLowerCase() || null,
     participants,
     startedAt,
     answeredAt: raw?.answered_at || raw?.answeredAt || null,
@@ -1561,11 +1563,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setIncomingCall(null);
       setStartingCall({ callType, conversationName: conv.name || 'Team call' });
       const isDirectCall = ['direct', 'dm'].includes(String(conv.type || '').toLowerCase());
-      if (!isDirectCall) startRingback();
+      startRingback(isDirectCall);
 
       try {
         await acquireLocalMedia(callType);
-        if (isDirectCall) startRingback(true);
         let targetConvId = conv.id;
         let res: any;
         try {
