@@ -446,6 +446,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     pendingMessageContext,
     clearPendingMessageContext,
     setMessagesUnreadCount,
+    loadNotificationsFromAPI,
     showDashboardToast,
     collabSettings
   } = useDashboard();
@@ -2145,6 +2146,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           const receivingParticipant = call.participants.find(
             (participant) => participant.firebaseUid === firebaseUser.uid
           );
+          if (
+            call.initiatorUid !== firebaseUser.uid &&
+            receivingParticipant?.status === 'missed'
+          ) {
+            loadNotificationsFromAPI().catch(() => {});
+          }
           if (activeConversationIdRef.current === call.conversationId) {
             setCallHistory((prev) => {
               const idx = prev.findIndex((c) => c.callId === call.callId);
@@ -2364,6 +2371,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     cleanupWebRtc,
     createPeerConnection,
     firebaseUser,
+    loadNotificationsFromAPI,
     markConversationRead,
     refreshConversations,
     selectConversation,

@@ -54,6 +54,27 @@ const queueCallNotification = (firebaseUid, call, title, body, type) => {
     });
 };
 
+const persistMissedCallNotification = async (firebaseUid, call) => {
+    const callLabel = call.call_type === 'video' ? 'video' : 'audio';
+    try {
+        await query(
+            `INSERT INTO notifications (recipient_firebase_uid, type, title, detail)
+             VALUES ($1, 'missed_call', $2, $3)`,
+            [
+                firebaseUid,
+                `Missed ${callLabel} call`,
+                `${call.caller_name || 'A teammate'} called you.`
+            ]
+        );
+    } catch (error) {
+        console.error('Missed call notification could not be saved.', {
+            firebaseUid,
+            callId: call.call_id,
+            message: error.message
+        });
+    }
+};
+
 const getCallParticipants = async callId => {
     const result = await query(
         `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
@@ -158,6 +179,7 @@ const markExpiredCallsMissed = async conversationId => {
                 `${call.caller_name} called you`,
                 'missed_call'
             );
+            await persistMissedCallNotification(participant.firebase_uid, call);
         }
         emitToCallParticipants(call, 'call:updated', { call });
         await emitCallParticipantsUpdate(call.call_id);
@@ -392,6 +414,7 @@ const startCall = async (req, res) => {
                     `${staleCall.caller_name} called you`,
                     'missed_call'
                 );
+                await persistMissedCallNotification(participant.firebase_uid, staleCall);
             }
             emitToCallParticipants(staleCall, 'call:updated', { call: staleCall });
             await emitCallParticipantsUpdate(staleCall.call_id);
@@ -862,6 +885,7 @@ const updateCall = async (req, res) => {
                         `${call.caller_name} called you`,
                         'missed_call'
                     );
+                    await persistMissedCallNotification(participant.firebase_uid, updatedCall);
                 }
                 emitToCallParticipants(updatedCall, 'call:updated', { call: updatedCall });
                 await emitCallParticipantsUpdate(callId);
@@ -921,6 +945,7 @@ const updateCall = async (req, res) => {
                         `${call.caller_name} called you`,
                         'missed_call'
                     );
+                    await persistMissedCallNotification(participant.firebase_uid, updatedCall);
                 }
                 emitToCallParticipants(updatedCall, 'call:updated', { call: updatedCall });
                 await emitCallParticipantsUpdate(callId);
