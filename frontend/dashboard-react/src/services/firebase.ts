@@ -27,7 +27,7 @@ const configuredApiBaseUrl =
 
 export const apiBaseUrl = (
   configuredApiBaseUrl ||
-  (import.meta.env.DEV ? '' : 'https://collab-backup-backend.onrender.com')
+  'https://collab-backup-backend.onrender.com'
 ).replace(/\/+$/, '');
 
 export async function markCurrentUserOffline(): Promise<void> {

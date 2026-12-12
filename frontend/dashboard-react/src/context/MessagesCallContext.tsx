@@ -1844,7 +1844,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       stopRingtone();
       api.get(`/messages/conversations/${encodeURIComponent(conversationId)}/calls?limit=100`)
         .then((response) => {
-          const calls = Array.isArray(response?.data?.calls)
+          const calls: NormalizedCallRecord[] = Array.isArray(response?.data?.calls)
             ? response.data.calls.map(normalizeCallRecord)
             : [];
           const refreshedCall = calls.find((call) => call.callId === callId);
@@ -2163,7 +2163,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               `/messages/conversations/${encodeURIComponent(call.conversationId)}/calls?limit=100`
             ).then((response) => {
               if (incomingCallRef.current?.callId !== call.callId) return;
-              const calls = Array.isArray(response?.data?.calls)
+              const calls: NormalizedCallRecord[] = Array.isArray(response?.data?.calls)
                 ? response.data.calls.map(normalizeCallRecord)
                 : [];
               const currentCall = calls.find((item) => item.callId === call.callId);
