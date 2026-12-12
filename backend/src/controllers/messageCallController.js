@@ -827,8 +827,11 @@ const leaveCall = async (req, res) => {
             success: false, code: 'INVALID_CALL_ID', message: 'The call identifier is not valid.'
         });
     }
+    let client;
     try {
-        const result = await query(
+        client = await pool.connect();
+        await client.query('BEGIN');
+        const result = await client.query(
             `UPDATE message_call_participants participant
              SET status = 'left', left_at = NOW()
              FROM message_calls call
@@ -841,15 +844,52 @@ const leaveCall = async (req, res) => {
             [callId, req.firebaseUid]
         );
         if (!result.rowCount) {
+            await client.query('ROLLBACK');
             return res.status(404).json({
                 success: false, code: 'CALL_PARTICIPANT_NOT_FOUND',
                 message: 'You are not an active participant in this call.'
             });
         }
+        const remaining = await client.query(
+            `SELECT COUNT(*)::integer AS count
+             FROM message_call_participants
+             WHERE call_id = $1::uuid AND status = 'accepted'`,
+            [callId]
+        );
+        let endedCall = null;
+        if (remaining.rows[0].count <= 1) {
+            const ended = await client.query(
+                `UPDATE message_calls
+                 SET status = 'ended', ended_at = NOW(), ended_by_uid = $2
+                 WHERE call_id = $1::uuid
+                 RETURNING call_id, conversation_id::text AS conversation_id,
+                           caller_uid, caller_name, callee_uid, callee_name,
+                           call_type, status, created_at, accepted_at, ended_at,
+                           ended_by_uid, ring_expires_at`,
+                [callId, req.firebaseUid]
+            );
+            endedCall = ended.rows[0] || null;
+            await client.query(
+                `UPDATE message_call_participants
+                 SET status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'left' END,
+                     left_at = NOW()
+                 WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
+                [callId]
+            );
+        }
+        await client.query('COMMIT');
+        if (endedCall) {
+            emitToCallParticipants(endedCall, 'call:updated', {
+                call: toPublicCall(endedCall)
+            });
+        }
         await emitCallParticipantsUpdate(callId);
         return res.json({ success: true });
     } catch (error) {
+        await client?.query('ROLLBACK').catch(() => {});
         return responseError(res, error, 'Leave call');
+    } finally {
+        client?.release();
     }
 };
 

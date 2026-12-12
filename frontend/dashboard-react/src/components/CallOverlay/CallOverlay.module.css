@@ -895,3 +895,180 @@
     
 }
 }
+
+.collab-call-dialog {
+
+    border-color: rgba(180, 190, 228, .2);
+    border-radius: 16px;
+    background: #191D2D;
+    box-shadow: 0 32px 90px rgba(4, 6, 16, .58), 0 0 0 1px rgba(255, 255, 255, .035);
+
+}
+
+.collab-call-active {
+
+    min-height: 460px;
+
+}
+
+.collab-call-header {
+
+    min-height: 82px;
+    padding: 14px 20px 12px;
+
+}
+
+.collab-call-name {
+
+    font-size: 16px;
+    font-weight: 700;
+
+}
+
+.collab-call-status {
+
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: #B5BDD2;
+
+}
+
+.collab-call-status::before {
+
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #A7F3D0;
+    box-shadow: 0 0 0 3px rgba(167, 243, 208, .1);
+    content: '';
+
+}
+
+.collab-call-duration {
+
+    padding: 3px 9px;
+    border: 1px solid rgba(180, 190, 228, .12);
+    border-radius: 999px;
+    background: rgba(53, 57, 79, .55);
+    color: #F4F7F5;
+    font-size: 12px;
+
+}
+
+.collab-call-stage:global(.is-audio) {
+
+    background: radial-gradient(ellipse at 50% 44%, #272D46 0%, #1D2235 52%, #191D2D 100%);
+
+}
+
+.collab-call-participants:global(.is-audio) {
+
+    gap: clamp(24px, 6vw, 56px);
+    padding: 20px 20px 108px;
+
+}
+
+.collab-call-audio-participant {
+
+    gap: 14px;
+
+}
+
+.collab-call-audio-avatar {
+
+    width: clamp(96px, 15vw, 124px);
+    border: 1px solid rgba(196, 204, 232, .18);
+    background: #35394F;
+    box-shadow: 0 0 0 8px rgba(196, 204, 232, .045), 0 16px 38px rgba(5, 7, 18, .28);
+
+}
+
+.collab-call-audio-participant .collab-call-participant-name {
+
+    color: #E8EAF2;
+    font-size: 13px;
+
+}
+
+.collab-call-stage .collab-call-controls {
+
+    gap: 10px;
+    padding: 10px 12px;
+    border-color: rgba(180, 190, 228, .16);
+    background: rgba(17, 21, 34, .88);
+    box-shadow: 0 14px 38px rgba(4, 6, 16, .42);
+
+}
+
+.collab-call-control {
+
+    border-color: rgba(196, 204, 232, .14);
+    background: #35394F;
+    transition: background-color .16s ease, transform .16s ease;
+
+}
+
+.collab-call-control:hover {
+
+    background: #454A63;
+    transform: translateY(-1px);
+
+}
+
+.collab-call-control:global(.is-active) {
+
+    background: #E7EAF2;
+    color: #202438;
+
+}
+
+.collab-call-hangup {
+
+    box-shadow: 0 5px 16px rgba(212, 63, 81, .26);
+    transition: background-color .16s ease, transform .16s ease;
+
+}
+
+.collab-call-hangup:hover {
+
+    transform: translateY(-1px);
+
+}
+
+.collab-call-participant-tile {
+
+    border-color: rgba(196, 204, 232, .16);
+    border-radius: 12px;
+    background: #191D2D;
+
+}
+
+.collab-call-video-placeholder {
+
+    background: radial-gradient(ellipse at 50% 44%, #272D46 0%, #191D2D 72%);
+
+}
+
+@media (max-width: 640px) {
+
+    .collab-call-active {
+        min-height: 0;
+        border-radius: 0;
+    }
+
+    .collab-call-stage .collab-call-controls {
+        gap: 8px;
+        padding: 8px 10px;
+    }
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    .collab-call-control,
+    .collab-call-hangup {
+        transition: none;
+    }
+
+}

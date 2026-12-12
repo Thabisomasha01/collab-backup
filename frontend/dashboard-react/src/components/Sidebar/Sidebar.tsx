@@ -17,7 +17,6 @@ export const Sidebar: React.FC = () => {
     projects,
     projectsLoaded,
     currentUser,
-    unreadNotificationCount,
     messagesUnreadCount,
     notifications,
     setActiveModal,
@@ -25,11 +24,12 @@ export const Sidebar: React.FC = () => {
     setMobileSidebarOpen
   } = useDashboard();
   const { incomingCall } = useMessagesCall();
-  const notificationBadgeCount = unreadNotificationCount + Number(Boolean(incomingCall));
-  const missedCallCount = notifications.filter(
-    (notification) => notification.unread && notification.type === 'missed_call'
+  const unreadNonCallNotificationCount = notifications.filter(
+    (notification) => notification.unread && notification.type !== 'missed_call'
   ).length;
-  const messagesBadgeCount = messagesUnreadCount + missedCallCount;
+  const notificationBadgeCount =
+    unreadNonCallNotificationCount + Number(Boolean(incomingCall));
+  const messagesBadgeCount = messagesUnreadCount;
 
   useEffect(() => {
     document.body.classList.toggle('sidebar-open', isMobileSidebarOpen);
