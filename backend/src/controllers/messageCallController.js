@@ -54,10 +54,10 @@ const queueCallNotification = (firebaseUid, call, title, body, type) => {
     });
 };
 
-const persistMissedCallNotification = async (firebaseUid, call) => {
+const persistMissedCallNotification = async (firebaseUid, call, db = { query }) => {
     const callLabel = call.call_type === 'video' ? 'video' : 'audio';
     try {
-        await query(
+        await db.query(
             `INSERT INTO notifications (recipient_firebase_uid, type, title, detail)
              VALUES ($1, 'missed_call', $2, $3)`,
             [
@@ -1052,20 +1052,25 @@ const updateCall = async (req, res) => {
              WHERE call_id = $1::uuid`,
             [callId, status, req.firebaseUid]
         );
-        await client.query(
+        const endedParticipants = await client.query(
             `UPDATE message_call_participants
              SET status = CASE
-                     WHEN $3 = 'missed' AND firebase_uid = $2 THEN 'accepted'
-                     WHEN $3 = 'missed' THEN 'missed'
+                     WHEN $3 = 'missed' AND firebase_uid = $4 THEN 'accepted'
+                     WHEN status = 'ringing' THEN 'missed'
                      ELSE 'left'
                  END,
                  left_at = CASE
-                     WHEN $3 = 'missed' AND firebase_uid = $2 THEN left_at
+                     WHEN $3 = 'missed' AND firebase_uid = $4 THEN left_at
                      ELSE NOW()
                  END
-             WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
-            [callId, req.firebaseUid, action === 'missed' ? 'missed' : 'ended']
+             WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')
+             RETURNING firebase_uid, display_name`,
+            [callId, req.firebaseUid, status, call.caller_uid]
         );
+        for (const participant of endedParticipants.rows) {
+            if (participant.status !== 'missed' || participant.firebase_uid === call.caller_uid) continue;
+            await persistMissedCallNotification(participant.firebase_uid, call, client);
+        }
         await client.query('COMMIT');
         const updatedCall = { ...call, status, ended_by_uid: req.firebaseUid };
         emitToCallParticipants(updatedCall, 'call:updated', { call: updatedCall });

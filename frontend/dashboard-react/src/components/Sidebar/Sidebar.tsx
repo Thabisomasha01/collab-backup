@@ -19,12 +19,17 @@ export const Sidebar: React.FC = () => {
     currentUser,
     unreadNotificationCount,
     messagesUnreadCount,
+    notifications,
     setActiveModal,
     isMobileSidebarOpen,
     setMobileSidebarOpen
   } = useDashboard();
   const { incomingCall } = useMessagesCall();
   const notificationBadgeCount = unreadNotificationCount + Number(Boolean(incomingCall));
+  const missedCallCount = notifications.filter(
+    (notification) => notification.unread && notification.type === 'missed_call'
+  ).length;
+  const messagesBadgeCount = messagesUnreadCount + missedCallCount;
 
   useEffect(() => {
     document.body.classList.toggle('sidebar-open', isMobileSidebarOpen);
@@ -116,12 +121,12 @@ export const Sidebar: React.FC = () => {
             </g>
           </svg>
           Messages{' '}
-          {messagesUnreadCount > 0 && (
+          {messagesBadgeCount > 0 && (
             <b
               id="messages-nav-badge"
               className={cx('messages-nav-badge')}
             >
-              {messagesUnreadCount}
+              {messagesBadgeCount}
             </b>
           )}
         </a>
