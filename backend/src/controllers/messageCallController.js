@@ -269,13 +269,6 @@ const startCall = async (req, res) => {
                 message: 'Calls are available for direct and group conversations.'
             });
         }
-        if (isGroup && memberUids.length > 4) {
-            await client.query('ROLLBACK');
-            return res.status(400).json({
-                success: false, code: 'CALL_PARTICIPANT_LIMIT',
-                message: 'Group calls can have up to four participants.'
-            });
-        }
         await client.query(
             'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
             [`call:${conversationId}`]
@@ -622,10 +615,13 @@ const joinInvitedCall = async (req, res) => {
         await client.query('BEGIN');
         const callResult = await client.query(
             `SELECT call.call_id, call.conversation_id::text AS conversation_id,
+                  conversation.conversation_type,
                     call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
                     call.call_type, call.status, call.ring_expires_at,
                     participant.display_name
              FROM message_calls call
+              JOIN message_conversations conversation
+             ON conversation.conversation_id = call.conversation_id
              JOIN message_call_participants participant
                ON participant.call_id = call.call_id
              WHERE call.call_id = $1::uuid

@@ -1727,7 +1727,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           `/messages/conversations/${encodeURIComponent(targetCall.conversationId)}/calls/${encodeURIComponent(targetCall.callId)}/join`,
           {}
         );
-        const call = normalizeCallRecord(res?.data?.call || targetCall);
+        const call = normalizeCallRecord({
+          ...targetCall,
+          ...(res?.data?.call || {}),
+          participants: res?.data?.participants || res?.data?.call?.participants || targetCall.participants
+        });
         setIncomingCall(null);
         setActiveCall({
           call,
