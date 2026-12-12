@@ -3845,6 +3845,12 @@ form:global(.modal).messages-forward-modal {
 
 }
 
+form:global(.modal).messages-forward-modal:not(.messages-call-invite-modal) {
+
+    border-radius: 16px;
+
+}
+
 form:global(.modal).messages-forward-modal.messages-call-invite-modal {
 
     border: 0;
@@ -3907,7 +3913,7 @@ form.messages-forward-modal > :global(.messages-create-header) {
     flex: 0 0 auto;
     margin: -24px -24px 2px;
     padding: 20px 60px 18px 24px;
-    border-radius: 14px 14px 0 0;
+    border-radius: 16px 16px 0 0;
     background: #000000;
 
 }
@@ -3931,7 +3937,7 @@ form.messages-forward-modal :global(.messages-create-header) h2 {
     justify-content: space-between;
     gap: 12px;
     margin-right: -42px;
-    padding-right: 28px;
+    padding-right: 0;
 
 }
 
@@ -4223,6 +4229,21 @@ form.messages-forward-modal .messages-forward-recipient {
 
 }
 
+.messages-forward-bot-avatar {
+
+    border-radius: 0;
+    background: transparent;
+
+}
+
+.messages-forward-bot-avatar img {
+
+    border-radius: 0;
+    background: transparent;
+    object-fit: contain;
+
+}
+
 .messages-forward-avatar:global(.purple) {
  background: #F0EAF7; color: #7043A5; 
 }
@@ -4322,6 +4343,22 @@ form.messages-forward-modal .messages-forward-recipient {
     gap: 8px;
     padding: 8px 15px;
     border-radius: 999px;
+
+}
+
+.messages-forward-modal .messages-forward-submit,
+.messages-forward-modal .messages-forward-submit:hover,
+.messages-forward-modal .messages-forward-submit:disabled {
+
+    background: #000000;
+    color: #FFFFFF;
+
+}
+
+.messages-forward-modal .messages-forward-submit:disabled {
+
+    opacity: 1;
+    cursor: not-allowed;
 
 }
 

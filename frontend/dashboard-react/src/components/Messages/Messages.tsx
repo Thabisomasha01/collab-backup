@@ -2966,7 +2966,12 @@ export const Messages: React.FC = () => {
 
             <div className={cx('messages-forward-preview')}>
               <div className={cx('messages-forward-sender')}>
-                <span className={cx('messages-forward-avatar')}>
+                <span
+                  className={cx(
+                    'messages-forward-avatar',
+                    forwardMsg.senderType === 'bot' && 'messages-forward-bot-avatar'
+                  )}
+                >
                   {getAvatarSource({
                     profileImage: forwardMsg.senderProfileImage || forwardMsg.senderAvatar
                   }) ? (

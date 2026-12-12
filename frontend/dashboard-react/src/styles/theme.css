@@ -5758,8 +5758,8 @@ body.dark-mode .messages-group-create-modal .messages-group-create-submit:disabl
 
 .messages-create-modal.messages-group-create-modal {
 
-    width: min(440px, 100%);
-    max-width: 440px;
+    width: min(360px, calc(100vw - 32px));
+    max-width: 360px;
     max-height: min(700px, calc(100vh - 40px));
     gap: 16px;
     padding: 24px;
@@ -5981,7 +5981,7 @@ body.dark-mode .messages-create-modal.messages-group-create-modal .messages-memb
 .messages-create-modal.messages-group-create-modal {
 
     width: calc(100vw - 32px);
-    max-width: 440px;
+    max-width: 360px;
     max-height: calc(100vh - 24px);
     gap: 14px;
     padding: 20px;
