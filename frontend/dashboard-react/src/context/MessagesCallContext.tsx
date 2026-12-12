@@ -1510,6 +1510,33 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [getIceServersForCall, stopRingtone, syncRemotePeersState]
   );
 
+  const connectDirectCallPeer = useCallback((call: NormalizedCallRecord, acceptedOnly: boolean) => {
+    const participant = call.participants.find((item) =>
+      item.firebaseUid !== currentUid && (!acceptedOnly || item.status === 'accepted')
+    );
+    if (participant?.firebaseUid) {
+      createPeerConnection(participant.firebaseUid, true).catch(() => {});
+    }
+  }, [createPeerConnection, currentUid]);
+
+  const connectGroupCallPeers = useCallback((call: NormalizedCallRecord, acceptedOnly: boolean) => {
+    call.participants
+      .filter((item) =>
+        item.firebaseUid !== currentUid && (!acceptedOnly || item.status === 'accepted')
+      )
+      .forEach((participant) => {
+        createPeerConnection(participant.firebaseUid, true).catch(() => {});
+      });
+  }, [createPeerConnection, currentUid]);
+
+  const connectCallPeers = useCallback((call: NormalizedCallRecord, acceptedOnly: boolean) => {
+    if (String(call.conversationType || '').toLowerCase() === 'group') {
+      connectGroupCallPeers(call, acceptedOnly);
+    } else {
+      connectDirectCallPeer(call, acceptedOnly);
+    }
+  }, [connectDirectCallPeer, connectGroupCallPeers]);
+
   const acquireLocalMedia = useCallback(async (callType: 'audio' | 'video'): Promise<MediaStream> => {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Your browser does not allow microphone or camera access here.');
@@ -1665,17 +1692,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         canInvite: call.participants.length < 4
       });
       await joinCallRoomSocket(call.callId);
-      for (const p of call.participants) {
-        if (p.firebaseUid && p.firebaseUid !== currentUid && p.status === 'accepted') {
-          createPeerConnection(p.firebaseUid, true).catch(() => {});
-        }
-      }
+      connectCallPeers(call, true);
     } catch (err: any) {
       cleanupWebRtc();
       setIncomingCall(null);
       setCallError(err?.message || 'Unable to answer the call.');
     }
-  }, [acquireLocalMedia, cleanupWebRtc, createPeerConnection, currentUid, joinCallRoomSocket, stopRingtone]);
+  }, [acquireLocalMedia, cleanupWebRtc, connectCallPeers, joinCallRoomSocket, stopRingtone]);
 
   const declineIncomingCall = useCallback(async () => {
     const incoming = incomingCallRef.current;
@@ -1717,17 +1740,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           canInvite: call.participants.length < 4
         });
         await joinCallRoomSocket(call.callId);
-        for (const p of call.participants) {
-          if (p.firebaseUid && p.firebaseUid !== currentUid) {
-            createPeerConnection(p.firebaseUid, true).catch(() => {});
-          }
-        }
+        connectCallPeers(call, false);
       } catch (err: any) {
         cleanupWebRtc();
         setCallError(err?.message || 'Unable to join the call.');
       }
     },
-    [acquireLocalMedia, cleanupWebRtc, createPeerConnection, currentUid, joinCallRoomSocket]
+    [acquireLocalMedia, cleanupWebRtc, connectCallPeers, joinCallRoomSocket]
   );
 
   const hangUpCall = useCallback(async () => {

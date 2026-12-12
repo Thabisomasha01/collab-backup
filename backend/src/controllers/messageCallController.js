@@ -182,8 +182,11 @@ const getCallHistory = async (req, res) => {
                                         calls.caller_uid AS initiator_uid, calls.caller_name AS initiator_name,
                                         calls.call_type, calls.status, calls.created_at, calls.accepted_at, calls.ended_at,
                                         calls.ended_by_uid, calls.ring_expires_at,
+                                        conversation.conversation_type,
                                         participant.status AS participant_status
                          FROM message_calls calls
+                         JOIN message_conversations conversation
+                             ON conversation.conversation_id = calls.conversation_id
                          LEFT JOIN message_call_participants participant
                              ON participant.call_id = calls.call_id
                             AND participant.firebase_uid = $2
