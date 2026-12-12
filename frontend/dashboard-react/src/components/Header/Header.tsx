@@ -42,7 +42,7 @@ interface SearchResultSection {
 }
 
 export const Header: React.FC = () => {
-  const { conversations, selectConversation, joinConversation } = useMessagesCall();
+  const { conversations, selectConversation, joinConversation, incomingCall } = useMessagesCall();
   const {
     activeView,
     switchView,
@@ -76,6 +76,7 @@ export const Header: React.FC = () => {
 
   const avatarSrc = getAvatarSource(currentUser);
   const breadcrumbLabel = activeView === 'Workspace' ? 'All Collaboration Tasks' : activeView;
+  const notificationBadgeCount = unreadNotificationCount + Number(Boolean(incomingCall));
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
@@ -458,7 +459,7 @@ export const Header: React.FC = () => {
             activeView === 'Notifications' ? ' active' : ''
           }`}
           type="button"
-          aria-label="Notifications"
+          aria-label={incomingCall ? 'Notifications, including an incoming call' : 'Notifications'}
           title="Notifications"
           onClick={() => switchView('Notifications')}
         >
@@ -477,9 +478,9 @@ export const Header: React.FC = () => {
           <span
             id="topbar-notification-badge"
             className="notification-badge"
-            hidden={unreadNotificationCount === 0}
+            hidden={notificationBadgeCount === 0}
           >
-            {unreadNotificationCount}
+            {notificationBadgeCount}
           </span>
         </button>
 

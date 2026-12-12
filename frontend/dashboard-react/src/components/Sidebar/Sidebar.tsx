@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getAvatarSource, useDashboard } from '../../context/DashboardContext';
+import { useMessagesCall } from '../../context/MessagesCallContext';
 import { createCx } from '../../utils/cx';
 import styles from './Sidebar.module.css';
 
@@ -22,6 +23,8 @@ export const Sidebar: React.FC = () => {
     isMobileSidebarOpen,
     setMobileSidebarOpen
   } = useDashboard();
+  const { incomingCall } = useMessagesCall();
+  const notificationBadgeCount = unreadNotificationCount + Number(Boolean(incomingCall));
 
   useEffect(() => {
     document.body.classList.toggle('sidebar-open', isMobileSidebarOpen);
@@ -305,7 +308,7 @@ export const Sidebar: React.FC = () => {
           id="notification-btn"
           className={`notification-btn${activeView === 'Notifications' ? ' active' : ''}`}
           type="button"
-          aria-label="Notifications"
+          aria-label={incomingCall ? 'Notifications, including an incoming call' : 'Notifications'}
           onClick={() => switchView('Notifications')}
         >
           <svg
@@ -325,9 +328,9 @@ export const Sidebar: React.FC = () => {
           <span
             id="notification-badge"
             className="notification-badge"
-            hidden={unreadNotificationCount === 0}
+            hidden={notificationBadgeCount === 0}
           >
-            {unreadNotificationCount}
+            {notificationBadgeCount}
           </span>
         </button>
 
