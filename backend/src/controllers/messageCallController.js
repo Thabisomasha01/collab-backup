@@ -58,10 +58,12 @@ const persistMissedCallNotification = async (firebaseUid, call, db = { query }) 
     const callLabel = call.call_type === 'video' ? 'video' : 'audio';
     try {
         await db.query(
-            `INSERT INTO notifications (recipient_firebase_uid, type, title, detail)
-             VALUES ($1, 'missed_call', $2, $3)`,
+            `INSERT INTO notifications (
+                recipient_firebase_uid, related_conversation_id, type, title, detail
+             ) VALUES ($1, $2::uuid, 'missed_call', $3, $4)`,
             [
                 firebaseUid,
+                call.conversation_id,
                 `Missed ${callLabel} call`,
                 `${call.caller_name || 'A teammate'} called you.`
             ]
@@ -224,6 +226,40 @@ const getCallHistory = async (req, res) => {
         return res.json({ success: true, data: { calls: result.rows } });
     } catch (error) {
         return responseError(res, error, 'Fetch call history');
+    }
+};
+
+const markCallNotificationsRead = async (req, res) => {
+    const conversationId = req.params.conversationId;
+    if (!callIdPattern.test(conversationId || '')) {
+        return res.status(400).json({
+            success: false, code: 'INVALID_CONVERSATION_ID',
+            message: 'The conversation identifier is not valid.'
+        });
+    }
+    try {
+        const conversation = await getConversation(conversationId, req.firebaseUid);
+        if (!conversation) {
+            return res.status(404).json({
+                success: false, code: 'CONVERSATION_NOT_FOUND',
+                message: 'Conversation not found.'
+            });
+        }
+        const result = await query(
+            `UPDATE notifications
+             SET is_read = TRUE
+             WHERE recipient_firebase_uid = $1
+               AND related_conversation_id = $2::uuid
+               AND type = 'missed_call'
+               AND is_read = FALSE`,
+            [req.firebaseUid, conversation.conversation_id]
+        );
+        return res.json({
+            success: true,
+            data: { updatedCount: result.rowCount }
+        });
+    } catch (error) {
+        return responseError(res, error, 'Mark conversation call notifications read');
     }
 };
 
@@ -809,8 +845,12 @@ const updateCall = async (req, res) => {
         client = await pool.connect();
         await client.query('BEGIN');
         const result = await client.query(
-            `SELECT * FROM message_calls
-             WHERE conversation_id = $1::uuid AND call_id = $2::uuid FOR UPDATE`,
+                        `SELECT call.*, conversation.conversation_type
+                         FROM message_calls call
+                         JOIN message_conversations conversation
+                             ON conversation.conversation_id = call.conversation_id
+                         WHERE call.conversation_id = $1::uuid AND call.call_id = $2::uuid
+                         FOR UPDATE OF call`,
             [conversationId, callId]
         );
         const call = result.rows[0];
@@ -980,6 +1020,17 @@ const updateCall = async (req, res) => {
             const updatedCall = { ...call, status: 'accepted' };
             emitToCallParticipants(updatedCall, 'call:updated', { call: updatedCall });
             await emitCallParticipantsUpdate(callId);
+            if (call.conversation_type === 'group') {
+                const participants = await getCallParticipants(callId);
+                participants.forEach(participant => {
+                    if (participant.firebase_uid !== req.firebaseUid && participant.status === 'accepted') {
+                        emitToUser(participant.firebase_uid, 'call:join', {
+                            callId,
+                            firebaseUid: req.firebaseUid
+                        });
+                    }
+                });
+            }
             res.set('Cache-Control', 'no-store');
             return res.json({
                 success: true,
@@ -1096,6 +1147,7 @@ const updateCall = async (req, res) => {
 
 module.exports = {
     getCallHistory,
+    markCallNotificationsRead,
     getUserCallHistory,
     startCall,
     updateCall,

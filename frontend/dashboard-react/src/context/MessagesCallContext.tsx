@@ -731,6 +731,17 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
         const rawCalls = callRes?.data?.calls || [];
         setCallHistory(Array.isArray(rawCalls) ? rawCalls.map(normalizeCallRecord) : []);
+        if (shouldLoadCallHistory && callRes) {
+          try {
+            await api.patch(
+              `/messages/conversations/${encodeURIComponent(conversationId)}/calls/read`,
+              {}
+            );
+            await loadNotificationsFromAPI();
+          } catch {
+            // Keep call-history loading independent from notification read state.
+          }
+        }
         markConversationRead(conversationId);
       } catch (err: any) {
         if (activeConversationIdRef.current === conversationId) {
@@ -742,7 +753,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         }
       }
     },
-    [markConversationRead]
+    [loadNotificationsFromAPI, markConversationRead]
   );
 
   const selectConversation = useCallback(
@@ -1526,7 +1537,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         item.firebaseUid !== currentUid && (!acceptedOnly || item.status === 'accepted')
       )
       .forEach((participant) => {
-        createPeerConnection(participant.firebaseUid, true).catch(() => {});
+        const shouldOffer = currentUid.localeCompare(participant.firebaseUid) < 0;
+        createPeerConnection(participant.firebaseUid, shouldOffer).catch(() => {});
       });
   }, [createPeerConnection, currentUid]);
 
@@ -2279,12 +2291,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         socket.on('call:join', (payload: any) => {
           const callId = String(payload?.callId || '');
           const joinerUid = String(payload?.firebaseUid || payload?.firebase_uid || '');
-          if (
-            activeCallRef.current?.call.callId === callId &&
-            joinerUid &&
-            joinerUid !== firebaseUser.uid
-          ) {
-            createPeerConnection(joinerUid, true).catch(() => {});
+          const currentCall = activeCallRef.current?.call;
+          if (currentCall?.callId === callId && joinerUid && joinerUid !== firebaseUser.uid) {
+            const isGroupCall = String(currentCall.conversationType || '').toLowerCase() === 'group';
+            const shouldOffer = !isGroupCall || firebaseUser.uid.localeCompare(joinerUid) < 0;
+            createPeerConnection(joinerUid, shouldOffer).catch(() => {});
           }
         });
 

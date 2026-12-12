@@ -439,6 +439,7 @@ function normalizeNotification(notification: any): NotificationRecord {
     detail: notification.detail || '',
     boardId: notification.brainstorm_board_id || null,
     relatedTaskId: notification.related_task_id || null,
+    relatedConversationId: notification.related_conversation_id || null,
     projectId: notification.project_id || null,
     avatar: notification.avatar || '•',
     toneClass: notification.tone_class || 'coral-bg',

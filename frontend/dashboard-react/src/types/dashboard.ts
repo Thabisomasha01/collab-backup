@@ -363,6 +363,7 @@ export interface NotificationRecord {
   detail: string;
   boardId?: string | null;
   relatedTaskId?: string | null;
+  relatedConversationId?: string | null;
   projectId?: string | null;
   avatar: string;
   toneClass: string;
