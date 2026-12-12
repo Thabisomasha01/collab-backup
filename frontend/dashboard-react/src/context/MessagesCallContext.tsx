@@ -2159,8 +2159,29 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               (call.status === 'accepted' && receivingParticipant &&
                 receivingParticipant.status !== 'ringing'))
           ) {
-            stopRingtone();
-            setIncomingCall(null);
+            api.get(
+              `/messages/conversations/${encodeURIComponent(call.conversationId)}/calls?limit=100`
+            ).then((response) => {
+              if (incomingCallRef.current?.callId !== call.callId) return;
+              const calls = Array.isArray(response?.data?.calls)
+                ? response.data.calls.map(normalizeCallRecord)
+                : [];
+              const currentCall = calls.find((item) => item.callId === call.callId);
+              const currentParticipant = currentCall?.participants.find(
+                (participant) => participant.firebaseUid === firebaseUser.uid
+              );
+              if (
+                currentCall &&
+                ['ringing', 'accepted'].includes(currentCall.status) &&
+                (!currentCall.participants.length || currentParticipant?.status === 'ringing')
+              ) {
+                setIncomingCall(currentCall);
+                startRingtone();
+                return;
+              }
+              stopRingtone();
+              setIncomingCall(null);
+            }).catch(() => {});
           }
 
           if (activeCallRef.current?.call.callId === call.callId) {
