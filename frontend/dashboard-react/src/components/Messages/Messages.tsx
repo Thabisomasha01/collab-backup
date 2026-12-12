@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Search, SmilePlus, X } from 'lucide-react';
+import { ArrowRight, Copy, Search, SmilePlus, X } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import {
   type TeammateRecord,
@@ -334,6 +334,7 @@ export const Messages: React.FC = () => {
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
   const isActiveChannel = String(activeConversation?.type || '').toLowerCase() === 'channel';
+  const isActiveGroup = String(activeConversation?.type || '').toLowerCase() === 'group';
   const canDeleteActiveChannel =
     isActiveChannel && activeConversation?.createdByFirebaseUid === currentUid;
 
@@ -1501,7 +1502,7 @@ export const Messages: React.FC = () => {
                   {activeConversation.linkedTaskId && (
                     <button
                       type="button"
-                      className={cx('messages-linked-task')}
+                      className={cx('messages-linked-task', isActiveGroup && 'messages-linked-task-group')}
                       disabled={!activeLinkedTask}
                       onClick={() => {
                         if (activeLinkedTask) openTaskDetails(activeLinkedTask.id);
@@ -1764,6 +1765,30 @@ export const Messages: React.FC = () => {
                   (msg.senderFirebaseUid === currentUid || msg.senderId === currentUid);
                 const isDirectThread = ['direct', 'dm'].includes(String(activeConversation?.type || '').toLowerCase());
                 const isChannelThread = String(activeConversation?.type || '').toLowerCase() === 'channel';
+                const isGroupThread = String(activeConversation?.type || '').toLowerCase() === 'group';
+                const groupSender = isGroupThread
+                  ? activeConversation?.participants?.find((participant) => {
+                      const participantUids = [
+                        participant.firebaseUid,
+                        participant.firebase_uid,
+                        participant.uid,
+                        participant.id
+                      ].filter(Boolean);
+                      return participantUids.some(
+                        (uid) => uid === msg.senderFirebaseUid || uid === msg.senderId
+                      );
+                    })
+                  : undefined;
+                const groupSenderName = isOwn
+                  ? currentUser.name || groupSender?.name || msg.senderName || 'You'
+                  : groupSender?.name || msg.senderName || 'Teammate';
+                const groupSenderAvatar = isOwn
+                  ? getAvatarSource(currentUser)
+                  : getAvatarSource(groupSender) ||
+                    String(msg.senderProfileImage || msg.senderAvatar || '');
+                const groupSenderRole = String(
+                  (isOwn ? currentUser.role : groupSender?.role || groupSender?.industry) || ''
+                ).trim();
                 const channelMember = isChannelThread
                   ? activeConversation?.participants?.find((participant) =>
                       (participant.firebaseUid || participant.firebase_uid || participant.uid) ===
@@ -1783,9 +1808,11 @@ export const Messages: React.FC = () => {
                   channelMember?.role || channelMember?.industry || (isOwn ? currentUser.role : '') || ''
                 ).trim();
                 const senderInitials = getUserInitials(
-                  isOwn
-                    ? (currentUser.name || 'You')
-                    : (isChannelThread ? channelSenderName : activePeer?.name || msg.senderName) || 'Teammate'
+                  isGroupThread
+                    ? groupSenderName
+                    : isOwn
+                      ? (currentUser.name || 'You')
+                      : (isChannelThread ? channelSenderName : activePeer?.name || msg.senderName) || 'Teammate'
                 );
                 const isDeleted = Boolean(msg.deletedForEveryone);
                 const reactionEntries = Object.entries(msg.reactions || {}).filter(
@@ -1965,12 +1992,6 @@ export const Messages: React.FC = () => {
                         isOwn && 'message-bubble-sent'
                       )}
                     >
-                        {!isDirectThread && !isChannelThread && !isOwn && (
-                          <div className={cx('message-meta')}>
-                            {msg.senderName || 'Teammate'}
-                          </div>
-                        )}
-
                         {msg.isPinned && (
                           <div className={cx('message-pinned-label')}>📌 Pinned</div>
                         )}
@@ -2195,7 +2216,7 @@ export const Messages: React.FC = () => {
                                     ? triggerBounds.top - feedBounds.top
                                     : triggerBounds.top;
                                   const requiredSpace = Math.min(300, window.innerHeight * 0.6);
-                                  const shouldOpenUp = isChannelThread || isDirectThread;
+                                  const shouldOpenUp = isChannelThread || isDirectThread || isGroupThread;
                                   setOpenMessageMenuUpId(
                                     shouldOpenUp && spaceBelow < requiredSpace && spaceAbove > spaceBelow
                                       ? msg.id
@@ -2213,6 +2234,22 @@ export const Messages: React.FC = () => {
                                 )}
                                 hidden={openMessageMenuId !== msg.id}
                               >
+                                <button
+                                  type="button"
+                                  className={cx('message-action-option', 'has-icon')}
+                                  onClick={async () => {
+                                    setOpenMessageMenuId(null);
+                                    try {
+                                      await navigator.clipboard.writeText(msg.body || '');
+                                      showDashboardToast('Message copied.', 'success');
+                                    } catch {
+                                      showDashboardToast('Unable to copy message.', 'error');
+                                    }
+                                  }}
+                                >
+                                  <Copy size={16} aria-hidden="true" />
+                                  <span>Copy</span>
+                                </button>
                                 <button
                                   type="button"
                                   className={cx('message-action-option', 'has-icon')}
@@ -2368,7 +2405,15 @@ export const Messages: React.FC = () => {
                 }
 
                 return (
-                  <GroupMessageRow key={entry.id} {...rowProps}>
+                  <GroupMessageRow
+                    key={entry.id}
+                    {...rowProps}
+                    senderAvatar={groupSenderAvatar}
+                    senderInitials={senderInitials}
+                    senderName={groupSenderName}
+                    senderRole={groupSenderRole}
+                    timestamp={formatMessageTime(msg.createdAt, { hour12: false })}
+                  >
                     {messageContent}
                   </GroupMessageRow>
                 );
@@ -2830,7 +2875,11 @@ export const Messages: React.FC = () => {
                       className={cx('messages-create-member-select-all')}
                       onClick={toggleVisibleCreateMembers}
                     >
-                      {allVisibleCreateMembersSelected ? 'Clear visible' : 'Select all'}
+                      {allVisibleCreateMembersSelected
+                        ? 'Clear visible'
+                        : createModalType === 'group'
+                          ? 'Select all users'
+                          : 'Select all'}
                     </button>
                   )}
                   <span className={cx('messages-create-member-count')}>

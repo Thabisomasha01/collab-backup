@@ -1183,6 +1183,26 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             return exists ? prev.map((c) => (c.id === conv.id ? conv : c)) : [conv, ...prev];
           });
           selectConversation(conv.id);
+
+          void api.get('/messages/conversations').then((conversationsRes) => {
+            const refreshedConversations = Array.isArray(conversationsRes?.data?.conversations)
+              ? conversationsRes.data.conversations.map(normalizeConversation)
+              : [];
+            const refreshedConversation = refreshedConversations.find(
+              (conversation: Conversation) => conversation.id === conv.id
+            );
+            if (!refreshedConversation) return;
+
+            setConversations((previous) =>
+              previous.map((conversation) =>
+                conversation.id === refreshedConversation.id
+                  ? refreshedConversation
+                  : conversation
+              )
+            );
+          }).catch(() => {
+            // Keep the created conversation if background hydration fails.
+          });
         }
         return conv;
       } catch (err: any) {

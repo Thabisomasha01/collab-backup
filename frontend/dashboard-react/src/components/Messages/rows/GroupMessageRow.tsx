@@ -5,11 +5,24 @@ import type { MessageRowProps } from './MessageRowProps';
 
 const cx = createClassNames(styles);
 
-export const GroupMessageRow: React.FC<MessageRowProps> = ({
+interface GroupMessageRowProps extends MessageRowProps {
+  senderAvatar: string;
+  senderInitials: string;
+  senderName: string;
+  senderRole: string;
+  timestamp: string;
+}
+
+export const GroupMessageRow: React.FC<GroupMessageRowProps> = ({
   id,
   isOwn,
   isHighlighted,
   hasReactions,
+  senderAvatar,
+  senderInitials,
+  senderName,
+  senderRole,
+  timestamp,
   children
 }) => (
   <div
@@ -23,6 +36,19 @@ export const GroupMessageRow: React.FC<MessageRowProps> = ({
       isHighlighted && 'is-context-target'
     )}
   >
+    <div className={cx('channel-message-header')}>
+      <span className={cx('message-row-avatar', 'received')}>
+        {senderAvatar ? <img src={senderAvatar} alt="" /> : senderInitials}
+      </span>
+      <div className={cx('channel-message-identity')}>
+        <strong className={cx('channel-message-name')}>{senderName}</strong>
+        <div className={cx('channel-message-details')}>
+          {senderRole && <span>{senderRole}</span>}
+          {senderRole && <span aria-hidden="true">·</span>}
+          <time>{timestamp}</time>
+        </div>
+      </div>
+    </div>
     <div className={cx('message-content', isOwn ? 'message-content-sent' : 'message-content-received')}>
       {children}
     </div>
