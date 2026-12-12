@@ -587,47 +587,15 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const audio = new Audio(CALL_RINGTONE_URL);
       audio.loop = true;
       audio.volume = 0.72;
+      audio.preload = 'auto';
       ringAudioRef.current = audio;
-      audio.play().catch(() => {
-        // Browser autoplay fallback synth chime
-        try {
-          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-          if (!AudioCtx) return;
-          const ctx = new AudioCtx();
-          let stopped = false;
-          const playPattern = () => {
-            if (stopped) return;
-            const now = ctx.currentTime;
-            [523.25, 659.25, 783.99].forEach((freq, i) => {
-              const osc = ctx.createOscillator();
-              const gain = ctx.createGain();
-              osc.type = 'sine';
-              osc.frequency.setValueAtTime(freq, now + i * 0.14);
-              gain.gain.setValueAtTime(0.08, now + i * 0.14);
-              gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.3);
-              osc.connect(gain);
-              gain.connect(ctx.destination);
-              osc.start(now + i * 0.14);
-              osc.stop(now + i * 0.14 + 0.32);
-            });
-          };
-          playPattern();
-          const timer = window.setInterval(playPattern, 2400);
-          ringSynthStopRef.current = () => {
-            stopped = true;
-            window.clearInterval(timer);
-            ctx.close().catch(() => {});
-          };
-        } catch {
-          // ignore
-        }
-      });
+      void audio.play().catch(() => {});
     } catch {
       // ignore
     }
   }, [collabSettings.soundNotifs, stopRingtone]);
 
-  const startRingback = useCallback(() => {
+  const startRingback = useCallback((resumeAudioContext = false) => {
     stopRingtone();
     if (!collabSettings.soundNotifs) return;
     try {
@@ -651,13 +619,21 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       lowTone.start();
       highTone.start();
 
-      const ring = () => {
+      const scheduleRing = () => {
         if (stopped) return;
         const now = context.currentTime;
         gain.gain.cancelScheduledValues(now);
         gain.gain.setValueAtTime(0.055, now);
         gain.gain.setValueAtTime(0.055, now + 1.8);
         gain.gain.setValueAtTime(0.0001, now + 1.85);
+      };
+      const ring = () => {
+        if (stopped) return;
+        if (resumeAudioContext && context.state !== 'running') {
+          void context.resume().then(scheduleRing).catch(() => {});
+          return;
+        }
+        scheduleRing();
       };
 
       ring();
@@ -1584,10 +1560,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setCallError('');
       setIncomingCall(null);
       setStartingCall({ callType, conversationName: conv.name || 'Team call' });
-      startRingback();
+      const isDirectCall = ['direct', 'dm'].includes(String(conv.type || '').toLowerCase());
+      if (!isDirectCall) startRingback();
 
       try {
         await acquireLocalMedia(callType);
+        if (isDirectCall) startRingback(true);
         let targetConvId = conv.id;
         let res: any;
         try {
