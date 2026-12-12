@@ -94,7 +94,9 @@ export const CallOverlay: React.FC = () => {
   // Filter invite candidates not yet in the call
   const existingUids = useMemo(() => {
     const set = new Set<string>([currentUid]);
-    (activeCall?.call.participants || []).forEach((p) => set.add(p.firebaseUid));
+    (activeCall?.call.participants || [])
+      .filter((participant) => ['ringing', 'accepted'].includes(String(participant.status || 'ringing')))
+      .forEach((participant) => set.add(participant.firebaseUid));
     remotePeers.forEach((p) => set.add(p.firebaseUid));
     return set;
   }, [activeCall, currentUid, remotePeers]);
@@ -139,16 +141,28 @@ export const CallOverlay: React.FC = () => {
   const hasVisibleOverlay = Boolean(activeCall || incomingCall || startingCall || callError);
   const callType = activeCall?.call.callType || 'audio';
   const isVideoCall = callType === 'video';
-  const isMultiPeer = remotePeers.length > 1 || (activeCall?.call.participants?.length || 0) > 2;
-  const activeRemotePeer = remotePeers.find((peer) => peer.firebaseUid !== currentUid) || remotePeers[0];
+  const isGroupCall = String(activeCall?.call.conversationType || '').toLowerCase() === 'group';
+  const acceptedGroupParticipants = activeCall?.call.participants.filter(
+    (participant) => participant.status === 'accepted'
+  ) || [];
+  const visibleRemotePeers = isGroupCall
+    ? remotePeers.filter((peer) => acceptedGroupParticipants.some(
+        (participant) => participant.firebaseUid === peer.firebaseUid
+      ))
+    : remotePeers;
+  const isMultiPeer = isGroupCall || remotePeers.length > 1 || (activeCall?.call.participants?.length || 0) > 2;
+  const activeRemotePeer = visibleRemotePeers.find((peer) => peer.firebaseUid !== currentUid) || visibleRemotePeers[0];
   const activeRemoteParticipant = activeCall?.call.participants.find(
-    (participant) => participant.firebaseUid && participant.firebaseUid !== currentUid
+    (participant) => participant.firebaseUid && participant.firebaseUid !== currentUid &&
+      (!isGroupCall || participant.status === 'accepted')
   );
-  const activeRemoteName = activeRemotePeer?.name || activeRemoteParticipant?.name || (
-    activeCall?.isOutgoing
-      ? activeCall.call.calleeName || activeCall.call.conversationName
-      : activeCall?.call.initiatorName || activeCall?.call.conversationName
-  ) || 'Connecting...';
+  const activeRemoteName = isGroupCall
+    ? activeRemotePeer?.name || activeRemoteParticipant?.name || activeCall?.call.conversationName || 'Group call'
+    : activeRemotePeer?.name || activeRemoteParticipant?.name || (
+        activeCall?.isOutgoing
+          ? activeCall.call.calleeName || activeCall.call.conversationName
+          : activeCall?.call.initiatorName || activeCall?.call.conversationName
+      ) || 'Connecting...';
   const activeRemoteAvatar = activeRemotePeer?.profileImage || activeRemoteParticipant?.profileImage || (
     activeCall?.isOutgoing ? activeCall.call.calleeAvatar : activeCall?.call.initiatorAvatar
   );
@@ -304,7 +318,7 @@ export const CallOverlay: React.FC = () => {
                         </span>
                       </div>
 
-                      {remotePeers.map((peer: RemotePeerMedia) => {
+                      {visibleRemotePeers.map((peer: RemotePeerMedia) => {
                         const hasVideo =
                           Boolean(peer.stream?.getVideoTracks().some((t) => t.enabled)) &&
                           !peer.isCameraOff;
@@ -331,13 +345,13 @@ export const CallOverlay: React.FC = () => {
                   ) : (
                     <>
                       <div className={cx('collab-call-remote')}>
-                        {remotePeers[0]?.stream &&
-                        remotePeers[0].stream.getVideoTracks().some((t) => t.enabled) &&
-                        !remotePeers[0].isCameraOff ? (
-                          <StreamVideo stream={remotePeers[0].stream} />
+                        {visibleRemotePeers[0]?.stream &&
+                          visibleRemotePeers[0].stream.getVideoTracks().some((t) => t.enabled) &&
+                          !visibleRemotePeers[0].isCameraOff ? (
+                            <StreamVideo stream={visibleRemotePeers[0].stream} />
                         ) : (
                           <>
-                            <StreamAudio stream={remotePeers[0]?.stream || null} />
+                              <StreamAudio stream={visibleRemotePeers[0]?.stream || null} />
                             <div className={cx('collab-call-video-placeholder')}>
                               <div className={cx('collab-call-video-avatar')}>
                                 {renderAvatar(
@@ -360,8 +374,8 @@ export const CallOverlay: React.FC = () => {
                   )
                 ) : (
                   <div className={cx('collab-call-participants', 'is-audio')}>
-                    {remotePeers.length > 0 ? (
-                      remotePeers.map((peer) => (
+                    {visibleRemotePeers.length > 0 ? (
+                      visibleRemotePeers.map((peer) => (
                         <div key={peer.firebaseUid} className={cx('collab-call-audio-participant')}>
                           <StreamAudio stream={peer.stream} />
                           <div className={cx('collab-call-audio-avatar')}>
@@ -370,7 +384,7 @@ export const CallOverlay: React.FC = () => {
                           <span className={cx('collab-call-participant-name')}>{peer.name}</span>
                         </div>
                       ))
-                    ) : (
+                    ) : isGroupCall ? null : (
                       <div
                         className={cx(
                           'collab-call-avatar',

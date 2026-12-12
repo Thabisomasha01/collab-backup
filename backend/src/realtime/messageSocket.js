@@ -195,34 +195,49 @@ const emitToUser = (uid, event, payload) => io?.to(userRoom(uid)).emit(event, pa
 
 const emitToCallParticipants = (call, event, payload) => {
     if (!call) return;
-    const emit = participants => {
+    const emit = (participants, conversationType = call.conversation_type) => {
         const participantUids = new Set([
             call.caller_uid,
             call.callee_uid,
             ...(Array.isArray(participants) ? participants.map(participant => participant.firebase_uid || participant.firebaseUid) : [])
         ].filter(Boolean));
         const eventPayload = payload?.call
-            ? { ...payload, call: { ...payload.call, participants } }
+            ? {
+                ...payload,
+                call: {
+                    ...payload.call,
+                    conversation_type: conversationType || payload.call.conversation_type,
+                    participants
+                }
+            }
             : payload;
         participantUids.forEach(uid => emitToUser(uid, event, eventPayload));
     };
     if (!call.call_id) {
-        emit(call.participants || []);
+        emit(call.participants || [], call.conversation_type);
         return;
     }
     query(
-        `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
-         FROM message_call_participants
-         WHERE call_id = $1::uuid
-         ORDER BY invited_at, display_name`,
+        `SELECT participant.firebase_uid, participant.display_name, participant.status,
+                participant.invited_at, participant.accepted_at, participant.left_at,
+                conversation.conversation_type
+         FROM message_call_participants participant
+         JOIN message_calls call ON call.call_id = participant.call_id
+         JOIN message_conversations conversation ON conversation.conversation_id = call.conversation_id
+         WHERE participant.call_id = $1::uuid
+         ORDER BY participant.invited_at, participant.display_name`,
         [call.call_id]
-    ).then(result => emit(result.rows)).catch(error => {
+    ).then(result => {
+        const conversationType = result.rows[0]?.conversation_type;
+        const participants = result.rows.map(({ conversation_type: _type, ...participant }) => participant);
+        emit(participants, conversationType);
+    }).catch(error => {
         console.error('Unable to load call participants for realtime delivery:', {
             callId: call.call_id,
             event,
             message: error.message
         });
-        emit(call.participants || []);
+        emit(call.participants || [], call.conversation_type);
     });
 };
 
@@ -511,12 +526,15 @@ const attachMessageSocket = server => {
             try {
                 const pendingCallInvites = await query(
                     `SELECT call.call_id, call.conversation_id::text AS conversation_id,
+                            conversation.conversation_type,
                             call.caller_uid, call.caller_name, call.callee_uid,
                             call.callee_name, call.call_type, call.status,
                             call.ring_expires_at,
                             participant.firebase_uid AS invited_uid
                      FROM message_call_participants participant
                      JOIN message_calls call ON call.call_id = participant.call_id
+                                         JOIN message_conversations conversation
+                                             ON conversation.conversation_id = call.conversation_id
                      WHERE participant.firebase_uid = $1
                        AND participant.status = 'ringing'
                        AND call.status IN ('ringing', 'accepted')

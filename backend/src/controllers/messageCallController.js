@@ -12,6 +12,7 @@ const { sendPushNotification } = require('../services/pushNotificationService');
 const callIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const projectIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const staleCallGracePeriodMs = 60_000;
+const callRingDurationSeconds = 36;
 
 const notifyCallParticipant = async (
     firebaseUid,
@@ -120,10 +121,21 @@ const responseError = (res, error, operation) => {
 const markExpiredCallsMissed = async conversationId => {
     const result = await query(
         `UPDATE message_calls
-         SET status = 'missed', ended_at = COALESCE(ended_at, NOW())
+         SET status = CASE WHEN status = 'ringing' THEN 'missed' ELSE status END,
+             ended_at = CASE
+                 WHEN status = 'ringing' THEN COALESCE(ended_at, NOW())
+                 ELSE ended_at
+             END
          WHERE conversation_id = $1::uuid
-           AND status = 'ringing'
+           AND status IN ('ringing', 'accepted')
            AND ring_expires_at <= NOW()
+                     AND (
+                             status = 'ringing' OR EXISTS (
+                                     SELECT 1 FROM message_call_participants participant
+                                     WHERE participant.call_id = message_calls.call_id
+                                         AND participant.status = 'ringing'
+                             )
+                     )
          RETURNING call_id, conversation_id::text AS conversation_id,
                    caller_uid, caller_name, callee_uid, callee_name,
                    call_type, status, created_at, ring_expires_at, ended_at`,
@@ -132,11 +144,10 @@ const markExpiredCallsMissed = async conversationId => {
     for (const call of result.rows) {
         const missedParticipants = await query(
             `UPDATE message_call_participants
-             SET status = CASE WHEN firebase_uid = $2 THEN 'accepted' ELSE 'missed' END,
-                 left_at = CASE WHEN firebase_uid = $2 THEN left_at ELSE NOW() END
+             SET status = 'missed', left_at = NOW()
              WHERE call_id = $1::uuid AND status = 'ringing'
              RETURNING firebase_uid, display_name`,
-            [call.call_id, call.caller_uid]
+            [call.call_id]
         );
         for (const participant of missedParticipants.rows) {
             if (participant.firebase_uid === call.caller_uid) continue;
@@ -327,7 +338,8 @@ const startCall = async (req, res) => {
                 expires_at, ring_expires_at
              ) VALUES (
                 $1::uuid, $2::uuid, $3, $4, $5, $6, $7, 'ringing',
-                '', '', 'infinity'::timestamptz, 'infinity'::timestamptz
+                '', '', 'infinity'::timestamptz,
+                NOW() + ($8 * INTERVAL '1 second')
              )
              RETURNING created_at, ring_expires_at`,
             [
@@ -335,7 +347,8 @@ const startCall = async (req, res) => {
                 caller.display_name || caller.email || 'Project member',
                 callees[0].firebaseUid,
                 callees[0].member.display_name || callees[0].member.email || 'Project member',
-                callType
+                callType,
+                callRingDurationSeconds
             ]
         );
         await client.query(
@@ -387,6 +400,7 @@ const startCall = async (req, res) => {
         const call = {
             call_id: callId,
             conversation_id: conversationId,
+            conversation_type: conversation.conversation_type,
             project_id: conversation.project_id,
             caller_uid: req.firebaseUid,
             caller_name: caller.display_name || caller.email || 'Project member',

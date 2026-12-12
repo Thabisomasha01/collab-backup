@@ -51,6 +51,7 @@ export interface NormalizedCallRecord {
   calleeAvatar?: string;
   conversationName?: string;
   conversationType?: string;
+  ringExpiresAt?: string | null;
   participants: NormalizedCallParticipant[];
   startedAt?: string | null;
   answeredAt?: string | null;
@@ -417,6 +418,7 @@ export function normalizeCallRecord(raw: any): NormalizedCallRecord {
     calleeAvatar: raw?.callee_profile_image || raw?.calleeAvatar || '',
     conversationName: raw?.conversation_name || raw?.conversationName || '',
     conversationType: raw?.conversation_type || raw?.conversationType || '',
+    ringExpiresAt: raw?.ring_expires_at || raw?.ringExpiresAt || null,
     participants,
     startedAt,
     answeredAt: raw?.answered_at || raw?.answeredAt || null,
@@ -1848,6 +1850,45 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [showDashboardToast]
   );
 
+  useEffect(() => {
+    const expiringCall = incomingCall || activeCall?.call;
+    if (!expiringCall?.ringExpiresAt ||
+      !expiringCall.participants.some((participant) => participant.status === 'ringing')) {
+      return;
+    }
+    const expiresAt = new Date(expiringCall.ringExpiresAt).getTime();
+    if (!Number.isFinite(expiresAt)) return;
+
+    const callId = expiringCall.callId;
+    const conversationId = expiringCall.conversationId;
+    const timer = window.setTimeout(() => {
+      stopRingtone();
+      api.get(`/messages/conversations/${encodeURIComponent(conversationId)}/calls?limit=100`)
+        .then((response) => {
+          const calls = Array.isArray(response?.data?.calls)
+            ? response.data.calls.map(normalizeCallRecord)
+            : [];
+          const refreshedCall = calls.find((call) => call.callId === callId);
+          if (activeConversationIdRef.current === conversationId) {
+            setCallHistory(calls);
+          }
+          if (incomingCallRef.current?.callId === callId &&
+            (!refreshedCall || !refreshedCall.participants.some(
+              (participant) => participant.status === 'ringing'
+            ))) {
+            setIncomingCall(null);
+          }
+        })
+        .catch(() => {});
+    }, Math.max(0, expiresAt - Date.now()) + 100);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeCall?.call,
+    incomingCall,
+    stopRingtone
+  ]);
+
   // Elapsed timer for active call
   useEffect(() => {
     if (!activeCall || !['active', 'accepted'].includes(activeCall.call.status) || !activeCall.startedAtMs) return;
@@ -2165,7 +2206,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                           : call.status === 'accepted'
                             ? 'Connecting…'
                             : 'Ringing…',
-                      canInvite: call.participants.length < 4
+                      canInvite: call.participants.filter((participant) =>
+                        ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
+                      ).length < 4
                     }
                   : null
               );
@@ -2177,7 +2220,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         socket.on('call:participant-updated', (payload: any) => {
           const callId = String(payload?.call_id || payload?.callId || '');
           const callStatus = String(payload?.call_status || payload?.callStatus || '');
-          if (callId !== activeCallRef.current?.call.callId || callStatus !== 'accepted') return;
+          if (callId !== activeCallRef.current?.call.callId) return;
 
           const rawParticipants = Array.isArray(payload?.participants) ? payload.participants : null;
           setActiveCall((prev) => {
@@ -2185,14 +2228,19 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             const participants = rawParticipants
               ? normalizeCallRecord({ ...prev.call, participants: rawParticipants }).participants
               : prev.call.participants;
+            const isAccepted = callStatus === 'accepted';
+            const activeParticipantCount = participants.filter((participant) =>
+              ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
+            ).length;
             return {
               ...prev,
-              call: { ...prev.call, status: 'accepted', participants },
-              startedAtMs: prev.startedAtMs || Date.now(),
-              statusText: 'Connecting…'
+              call: { ...prev.call, status: isAccepted ? 'accepted' : prev.call.status, participants },
+              startedAtMs: isAccepted ? prev.startedAtMs || Date.now() : prev.startedAtMs,
+              statusText: isAccepted ? 'Connecting…' : prev.statusText,
+              canInvite: activeParticipantCount < 4
             };
           });
-          stopRingtone();
+          if (callStatus === 'accepted') stopRingtone();
         });
 
         socket.on('call:join', (payload: any) => {
