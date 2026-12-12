@@ -12,7 +12,9 @@ const { sendPushNotification } = require('../services/pushNotificationService');
 const callIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const projectIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const staleCallGracePeriodMs = 60_000;
-const callRingDurationSeconds = 36;
+const callRingCount = 6;
+const callRingIntervalSeconds = 6;
+const callRingDurationSeconds = callRingCount * callRingIntervalSeconds;
 
 const notifyCallParticipant = async (
     firebaseUid,
@@ -247,11 +249,31 @@ const markCallNotificationsRead = async (req, res) => {
         }
         const result = await query(
             `UPDATE notifications
-             SET is_read = TRUE
+             SET is_read = TRUE,
+                 related_conversation_id = $2::uuid
              WHERE recipient_firebase_uid = $1
-               AND related_conversation_id = $2::uuid
                AND type = 'missed_call'
-               AND is_read = FALSE`,
+                             AND is_read = FALSE
+               AND (
+                   related_conversation_id = $2::uuid
+                   OR (
+                       related_conversation_id IS NULL
+                       AND EXISTS (
+                           SELECT 1
+                           FROM message_calls call
+                           JOIN message_call_participants participant
+                             ON participant.call_id = call.call_id
+                            AND participant.firebase_uid = notifications.recipient_firebase_uid
+                            AND participant.status = 'missed'
+                           WHERE call.conversation_id = $2::uuid
+                             AND notifications.detail =
+                                 COALESCE(call.caller_name, 'A teammate') || ' called you.'
+                             AND ABS(EXTRACT(EPOCH FROM (
+                                 notifications.created_at - COALESCE(call.ended_at, call.created_at)
+                             ))) <= 600
+                       )
+                   )
+               )`,
             [req.firebaseUid, conversation.conversation_id]
         );
         return res.json({

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom';
 import { ArrowRight, Copy, Search, SmilePlus, X } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
+import { MissedCallIcon } from '../../utils/icons';
 import {
   type TeammateRecord,
   useMessagesCall
@@ -1714,7 +1715,9 @@ export const Messages: React.FC = () => {
                       )}
                       <div className={cx('call-log-card', missed && 'is-missed')}>
                         <span className={cx('call-log-icon')} aria-hidden="true">
-                          {call.callType === 'video' ? '📹' : '📞'}
+                          {missed ? (
+                            <MissedCallIcon />
+                          ) : call.callType === 'video' ? '📹' : '📞'}
                         </span>
                         <div className={cx('call-log-copy')}>
                           <strong className={cx('call-log-label')}>

@@ -12,6 +12,8 @@ import type { ChatAttachment, ChatMessage, Conversation } from '../types/dashboa
 import { getAvatarSource, getUserInitials, useDashboard } from './DashboardContext';
 
 const CALL_RINGTONE_URL = new URL('../../../images/microsoft_ringtone.mp3', import.meta.url).href;
+const CALL_RINGBACK_INTERVAL_MS = 6000;
+const CALL_RINGBACK_COUNT = 6;
 
 export interface TeammateRecord {
   firebaseUid: string;
@@ -496,6 +498,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const pendingIceCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const ringAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ringAudioBlockedRef = useRef(false);
   const ringSynthStopRef = useRef<(() => void) | null>(null);
   const seenUnreadMessageIdsRef = useRef<Set<string>>(new Set());
 
@@ -568,6 +571,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // Ringtone helpers
   const stopRingtone = useCallback(() => {
+    ringAudioBlockedRef.current = false;
     if (ringAudioRef.current) {
       try {
         ringAudioRef.current.pause();
@@ -592,13 +596,40 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       audio.volume = 0.72;
       audio.preload = 'auto';
       ringAudioRef.current = audio;
-      void audio.play().catch(() => {});
+      void audio.play().then(
+        () => {
+          ringAudioBlockedRef.current = false;
+        },
+        () => {
+          ringAudioBlockedRef.current = true;
+        }
+      );
     } catch {
       // ignore
     }
   }, [collabSettings.soundNotifs, stopRingtone]);
 
-  const startRingback = useCallback((resumeAudioContext = false) => {
+  useEffect(() => {
+    if (!incomingCall || !collabSettings.soundNotifs) return;
+    const retryBlockedRingtone = () => {
+      const audio = ringAudioRef.current;
+      if (!audio || !ringAudioBlockedRef.current) return;
+      void audio.play().then(
+        () => {
+          ringAudioBlockedRef.current = false;
+        },
+        () => {}
+      );
+    };
+    document.addEventListener('pointerdown', retryBlockedRingtone);
+    document.addEventListener('keydown', retryBlockedRingtone);
+    return () => {
+      document.removeEventListener('pointerdown', retryBlockedRingtone);
+      document.removeEventListener('keydown', retryBlockedRingtone);
+    };
+  }, [incomingCall?.callId, collabSettings.soundNotifs]);
+
+  const startRingback = useCallback(() => {
     stopRingtone();
     if (!collabSettings.soundNotifs) return;
     try {
@@ -609,6 +640,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const lowTone = context.createOscillator();
       const highTone = context.createOscillator();
       let stopped = false;
+      let ringCount = 0;
+      let timer: number | null = null;
 
       gain.gain.value = 0.0001;
       lowTone.type = 'sine';
@@ -630,20 +663,27 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         gain.gain.setValueAtTime(0.055, now + 1.8);
         gain.gain.setValueAtTime(0.0001, now + 1.85);
       };
+      const scheduleNextRing = () => {
+        if (stopped || ringCount >= CALL_RINGBACK_COUNT) return;
+        scheduleRing();
+        ringCount += 1;
+        if (ringCount < CALL_RINGBACK_COUNT) {
+          timer = window.setTimeout(ring, CALL_RINGBACK_INTERVAL_MS);
+        }
+      };
       const ring = () => {
-        if (stopped) return;
-        if (resumeAudioContext && context.state !== 'running') {
-          void context.resume().then(scheduleRing).catch(() => {});
+        if (stopped || ringCount >= CALL_RINGBACK_COUNT) return;
+        if (context.state !== 'running') {
+          void context.resume().then(scheduleNextRing).catch(() => {});
           return;
         }
-        scheduleRing();
+        scheduleNextRing();
       };
 
       ring();
-      const timer = window.setInterval(ring, 6000);
       ringSynthStopRef.current = () => {
         stopped = true;
-        window.clearInterval(timer);
+        if (timer !== null) window.clearTimeout(timer);
         try {
           lowTone.stop();
           highTone.stop();
@@ -1602,8 +1642,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setCallError('');
       setIncomingCall(null);
       setStartingCall({ callType, conversationName: conv.name || 'Team call' });
-      const isDirectCall = ['direct', 'dm'].includes(String(conv.type || '').toLowerCase());
-      startRingback(isDirectCall);
+      startRingback();
 
       try {
         await acquireLocalMedia(callType);

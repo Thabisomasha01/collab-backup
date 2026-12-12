@@ -4,6 +4,7 @@ import { useDashboard } from '../../context/DashboardContext';
 import { api } from '../../services/api';
 import type { NotificationRecord } from '../../types/dashboard';
 import { createCx } from '../../utils/cx';
+import { MissedCallIcon } from '../../utils/icons';
 import styles from './Notifications.module.css';
 
 const cx = createCx(styles);
@@ -216,6 +217,7 @@ export const Notifications: React.FC = () => {
                 sortedNotifications.map((notif) => {
                   const isInvite = Boolean(notif.invitationId);
                   const isPerson = isInvite || notif.type === 'meeting_invitation';
+                  const isMissedCall = notif.type === 'missed_call';
                   const toneIdx = hashString(notif.id || notif.title) % 6;
                   const isExpired =
                     isInvite &&
@@ -245,6 +247,10 @@ export const Notifications: React.FC = () => {
                                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
                                 <circle cx="12" cy="7" r="4" />
                               </svg>
+                            </span>
+                          ) : isMissedCall ? (
+                            <span className={`${cx('notif-avatar')} notif-avatar ${cx('notification-missed-call-icon')}`}>
+                              <MissedCallIcon width={20} height={20} />
                             </span>
                           ) : (
                             <span className={`${cx('notif-avatar')} notif-avatar ${notif.toneClass || 'coral-bg'}`}>
