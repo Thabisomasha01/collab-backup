@@ -28,6 +28,7 @@ export interface TeammateRecord {
 export interface NormalizedCallParticipant {
   firebaseUid: string;
   name: string;
+  status?: string;
   email?: string;
   initials: string;
   profileImage?: string;
@@ -364,6 +365,7 @@ export function normalizeCallRecord(raw: any): NormalizedCallRecord {
     return {
       firebaseUid: uid,
       name,
+      status: String(p?.status || 'ringing').toLowerCase(),
       email: p?.email || '',
       initials: p?.initials || getUserInitials(name),
       profileImage: p?.profile_image || p?.profileImage || p?.avatar || '',
@@ -722,7 +724,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           (conversation) => conversation.id === conversationId
         )?.type;
         const shouldLoadCallHistory =
-          ['direct', 'dm'].includes(String(conversationType || '').toLowerCase());
+          ['direct', 'dm', 'group'].includes(String(conversationType || '').toLowerCase());
         const [msgRes, callRes] = await Promise.all([
           api.get(`/messages/conversations/${encodeURIComponent(conversationId)}/messages?limit=100`),
           shouldLoadCallHistory
@@ -1683,7 +1685,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       });
       await joinCallRoomSocket(call.callId);
       for (const p of call.participants) {
-        if (p.firebaseUid && p.firebaseUid !== currentUid) {
+        if (p.firebaseUid && p.firebaseUid !== currentUid && p.status === 'accepted') {
           createPeerConnection(p.firebaseUid, true).catch(() => {});
         }
       }
@@ -2097,6 +2099,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
         socket.on('call:updated', (payload: any) => {
           const call = normalizeCallRecord(payload?.call || payload);
+          const receivingParticipant = call.participants.find(
+            (participant) => participant.firebaseUid === firebaseUser.uid
+          );
           if (activeConversationIdRef.current === call.conversationId) {
             setCallHistory((prev) => {
               const idx = prev.findIndex((c) => c.callId === call.callId);
@@ -2110,16 +2115,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
 
           if (
-            call.status === 'ringing' &&
+            ['ringing', 'accepted'].includes(call.status) &&
             call.initiatorUid !== firebaseUser.uid &&
             !activeCallRef.current
           ) {
-            const receivingParticipant = call.participants.find(
-              (participant) => participant.firebaseUid === firebaseUser.uid
-            );
             if (
               receivingParticipant &&
-              ['ringing', 'accepted'].includes(String(receivingParticipant.status || 'ringing'))
+              String(receivingParticipant.status || 'ringing') === 'ringing'
             ) {
               setIncomingCall(call);
               startRingtone();
@@ -2131,7 +2133,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             setIncomingCall(null);
           }
 
-          if (incomingCallRef.current?.callId === call.callId && call.status !== 'ringing') {
+          if (
+            incomingCallRef.current?.callId === call.callId &&
+            (!['ringing', 'accepted'].includes(call.status) ||
+              (call.status === 'accepted' && receivingParticipant &&
+                receivingParticipant.status !== 'ringing'))
+          ) {
             stopRingtone();
             setIncomingCall(null);
           }

@@ -158,7 +158,7 @@ const getCallHistory = async (req, res) => {
     const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 100, 1), 200);
     try {
         const conversation = await getConversation(conversationId, req.firebaseUid);
-        if (!conversation || conversation.conversation_type !== 'direct') {
+        if (!conversation || !['direct', 'group'].includes(conversation.conversation_type)) {
             return res.status(404).json({
                 success: false, code: 'CONVERSATION_NOT_FOUND',
                 message: 'Conversation not found.'
@@ -199,7 +199,7 @@ const getUserCallHistory = async (req, res) => {
              FROM message_calls calls
              JOIN message_conversations conversation
                ON conversation.conversation_id = calls.conversation_id
-              AND conversation.conversation_type = 'direct'
+              AND conversation.conversation_type IN ('direct', 'group')
              JOIN message_conversation_members member
                ON member.conversation_id = calls.conversation_id
               AND member.firebase_uid = $1
@@ -239,12 +239,23 @@ const startCall = async (req, res) => {
             });
         }
         conversationId = conversation.conversation_id;
-        const memberUids = conversation.member_uids || [];
-        if (conversation.conversation_type !== 'direct' || memberUids.length !== 2) {
+        const isDirect = conversation.conversation_type === 'direct';
+        const isGroup = conversation.conversation_type === 'group';
+        const memberUids = Array.isArray(conversation.member_uids)
+            ? [...new Set(conversation.member_uids.filter(Boolean))]
+            : [];
+        if ((!isDirect && !isGroup) || memberUids.length < 2 || (isDirect && memberUids.length !== 2)) {
             await client.query('ROLLBACK');
             return res.status(400).json({
-                success: false, code: 'DIRECT_CALLS_ONLY',
-                message: 'Calls are currently available for direct conversations only.'
+                success: false, code: 'CALL_CONVERSATION_UNAVAILABLE',
+                message: 'Calls are available for direct and group conversations.'
+            });
+        }
+        if (isGroup && memberUids.length > 4) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({
+                success: false, code: 'CALL_PARTICIPANT_LIMIT',
+                message: 'Group calls can have up to four participants.'
             });
         }
         await client.query(
@@ -295,10 +306,13 @@ const startCall = async (req, res) => {
             staleCall.status = staleStatus;
             staleCall.ended_by_uid = req.firebaseUid;
         }
-        const calleeUid = memberUids.find(uid => uid !== req.firebaseUid);
+        const calleeUids = memberUids.filter(uid => uid !== req.firebaseUid);
         const caller = await getMember(conversationId, req.firebaseUid);
-        const callee = await getMember(conversationId, calleeUid);
-        if (!caller || !callee) {
+        const callees = await Promise.all(calleeUids.map(async firebaseUid => ({
+            firebaseUid,
+            member: await getMember(conversationId, firebaseUid)
+        })));
+        if (!caller || !callees.length || callees.some(({ member }) => !member)) {
             await client.query('ROLLBACK');
             return res.status(409).json({
                 success: false, code: 'CONVERSATION_MEMBERS_UNAVAILABLE',
@@ -319,7 +333,8 @@ const startCall = async (req, res) => {
             [
                 callId, conversationId, req.firebaseUid,
                 caller.display_name || caller.email || 'Project member',
-                calleeUid, callee.display_name || callee.email || 'Project member',
+                callees[0].firebaseUid,
+                callees[0].member.display_name || callees[0].member.email || 'Project member',
                 callType
             ]
         );
@@ -328,16 +343,27 @@ const startCall = async (req, res) => {
                 call_id, firebase_uid, display_name, status, invited_by_uid,
                 invited_at, accepted_at
              ) VALUES
-                ($1::uuid, $2, $3, 'accepted', $2, NOW(), NOW()),
-                ($1::uuid, $4, $5, 'ringing', $2, NOW(), NULL)`,
+                ($1::uuid, $2, $3, 'accepted', $2, NOW(), NOW())`,
             [
                 callId,
                 req.firebaseUid,
-                caller.display_name || caller.email || 'Project member',
-                calleeUid,
-                callee.display_name || callee.email || 'Project member'
+                caller.display_name || caller.email || 'Project member'
             ]
         );
+        for (const { firebaseUid, member } of callees) {
+            await client.query(
+                `INSERT INTO message_call_participants (
+                    call_id, firebase_uid, display_name, status, invited_by_uid,
+                    invited_at, accepted_at
+                 ) VALUES ($1::uuid, $2, $3, 'ringing', $4, NOW(), NULL)`,
+                [
+                    callId,
+                    firebaseUid,
+                    member.display_name || member.email || 'Project member',
+                    req.firebaseUid
+                ]
+            );
+        }
         await client.query('COMMIT');
         if (active.rowCount) {
             const staleCall = active.rows[0];
@@ -361,22 +387,31 @@ const startCall = async (req, res) => {
         const call = {
             call_id: callId,
             conversation_id: conversationId,
+            project_id: conversation.project_id,
             caller_uid: req.firebaseUid,
             caller_name: caller.display_name || caller.email || 'Project member',
-            callee_uid: calleeUid,
-            callee_name: callee.display_name || callee.email || 'Project member',
+            callee_uid: callees[0].firebaseUid,
+            callee_name: callees[0].member.display_name || callees[0].member.email || 'Project member',
             call_type: callType,
             status: 'ringing',
             created_at: createdAt.toISOString(),
             ring_expires_at: ringExpiresAt instanceof Date ? ringExpiresAt.toISOString() : null
         };
-        queueCallNotification(
-            calleeUid,
-            call,
-            `${call.caller_name} is calling`,
-            `Incoming ${callType} call`
-        );
-        emitToCallParticipants(call, 'call:updated', { call });
+        const participants = await getCallParticipants(callId);
+        const callWithParticipants = { ...call, participants };
+        for (const { firebaseUid, member } of callees) {
+            queueCallNotification(
+                firebaseUid,
+                {
+                    ...call,
+                    callee_uid: firebaseUid,
+                    callee_name: member.display_name || member.email || 'Project member'
+                },
+                `${call.caller_name} is calling`,
+                `Incoming ${callType} call`
+            );
+        }
+        emitToCallParticipants(callWithParticipants, 'call:updated', { call: callWithParticipants });
         res.set('Cache-Control', 'no-store');
         return res.status(201).json({
             success: true,
@@ -384,8 +419,8 @@ const startCall = async (req, res) => {
                 call: {
                     ...call,
                     peer_name: call.callee_name,
-                    peer_uid: calleeUid,
-                    participants: await getCallParticipants(callId),
+                    peer_uid: callees[0].firebaseUid,
+                    participants,
                     ice_servers: await getMessageCallIceServers(req.firebaseUid)
                 }
             }
@@ -420,7 +455,7 @@ const inviteCallParticipants = async (req, res) => {
         client = await pool.connect();
         await client.query('BEGIN');
         const conversation = await getConversation(conversationId, req.firebaseUid, client);
-        if (!conversation || conversation.conversation_type !== 'direct') {
+        if (!conversation || !['direct', 'group'].includes(conversation.conversation_type)) {
             await client.query('ROLLBACK');
             return res.status(404).json({
                 success: false, code: 'CONVERSATION_NOT_FOUND', message: 'Conversation not found.'
@@ -830,7 +865,8 @@ const updateCall = async (req, res) => {
             });
         }
         if (action === 'accept') {
-            if (!isCallee || !['ringing', 'accepted'].includes(call.status)) {
+            if (isCaller || !['ringing', 'accepted'].includes(participant.status) ||
+                !['ringing', 'accepted'].includes(call.status)) {
                 await client.query('ROLLBACK');
                 return res.status(409).json({
                     success: false, code: 'CALL_NOT_ACCEPTABLE',
@@ -904,7 +940,7 @@ const updateCall = async (req, res) => {
                 }
             });
         }
-        if ((action === 'decline' && (!isCallee || participant.status !== 'ringing')) ||
+        if ((action === 'decline' && (isCaller || participant.status !== 'ringing')) ||
             (action === 'end' && !['ringing', 'accepted'].includes(call.status))) {
             await client.query('ROLLBACK');
             return res.status(409).json({

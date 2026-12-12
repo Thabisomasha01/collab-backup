@@ -195,17 +195,34 @@ const emitToUser = (uid, event, payload) => io?.to(userRoom(uid)).emit(event, pa
 
 const emitToCallParticipants = (call, event, payload) => {
     if (!call) return;
-    const participantUids = new Set([call.caller_uid, call.callee_uid].filter(Boolean));
-    participantUids.forEach(uid => {
-        if (!socketsByUid.get(uid)?.size) {
-            console.warn('Realtime call update has no connected participant socket.', {
-                callId: call.call_id || null,
-                event,
-                participant: uid === call.caller_uid ? 'caller' : 'callee'
-            });
-            return;
-        }
-        emitToUser(uid, event, payload);
+    const emit = participants => {
+        const participantUids = new Set([
+            call.caller_uid,
+            call.callee_uid,
+            ...(Array.isArray(participants) ? participants.map(participant => participant.firebase_uid || participant.firebaseUid) : [])
+        ].filter(Boolean));
+        const eventPayload = payload?.call
+            ? { ...payload, call: { ...payload.call, participants } }
+            : payload;
+        participantUids.forEach(uid => emitToUser(uid, event, eventPayload));
+    };
+    if (!call.call_id) {
+        emit(call.participants || []);
+        return;
+    }
+    query(
+        `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
+         FROM message_call_participants
+         WHERE call_id = $1::uuid
+         ORDER BY invited_at, display_name`,
+        [call.call_id]
+    ).then(result => emit(result.rows)).catch(error => {
+        console.error('Unable to load call participants for realtime delivery:', {
+            callId: call.call_id,
+            event,
+            message: error.message
+        });
+        emit(call.participants || []);
     });
 };
 

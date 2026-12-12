@@ -1793,14 +1793,14 @@
 .message-row.is-group-thread .message-bubble {
 
     border: 0;
-    background: #F4F4F5;
+    background: #FFFDF5;
 
 }
 
 .message-row.is-group-thread.own .message-bubble {
 
-    border-color: #A1A1AA;
-    background: #EAEAEA;
+    border: 0;
+    background: #F8FBFF;
 
 }
 
@@ -1829,14 +1829,14 @@
 :global(body.dark-mode) .message-row.is-group-thread .message-bubble {
 
     border-color: transparent;
-    background: #F4F4F5;
+    background: #FFFDF5;
 
 }
 
 :global(body.dark-mode) .message-row.is-group-thread.own .message-bubble {
 
-    border-color: transparent;
-    background: #EAEAEA;
+    border: 0;
+    background: #F8FBFF;
 
 }
 
