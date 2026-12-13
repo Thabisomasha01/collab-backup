@@ -12,6 +12,7 @@ const { initializeFirebaseAdmin } = require('./src/config/firebaseAdmin');
 const { runMigrations } = require('./src/config/runMigrations');
 const { createServer } = require('node:http');
 const { attachMessageSocket } = require('./src/realtime/messageSocket');
+const { sweepExpiredMessageCalls } = require('./src/controllers/messageCallController');
 const { sweepTaskDeadlines } = require('./src/services/taskDeadlineService');
 const { syncAllConnectedGoogleCalendars } = require('./src/services/googleCalendarService');
 
@@ -46,6 +47,19 @@ if (!process.env.VERCEL) {
     };
 
     let googleSyncSweepRunning = false;
+    let messageCallSweepRunning = false;
+    const runMessageCallSweep = async () => {
+        if (messageCallSweepRunning || !isDatabaseConnected() || !migrationsReady) return;
+        messageCallSweepRunning = true;
+        try {
+            await sweepExpiredMessageCalls();
+        } catch (error) {
+            console.error('Message call expiry sweep failed:', error.message || error);
+        } finally {
+            messageCallSweepRunning = false;
+        }
+    };
+
     const runGoogleCalendarSweep = async () => {
         if (googleSyncSweepRunning || !isDatabaseConnected() || !migrationsReady) return;
         googleSyncSweepRunning = true;
@@ -84,6 +98,7 @@ if (!process.env.VERCEL) {
         initServices().then(() => {
             if (migrationsReady) {
                 runTaskDeadlineSweep();
+                runMessageCallSweep();
                 runGoogleCalendarSweep();
             }
         });
@@ -102,11 +117,15 @@ if (!process.env.VERCEL) {
         const googleCalendarSyncTimer = isDatabaseConfigured()
             ? setInterval(runGoogleCalendarSweep, 5 * 60 * 1000)
             : null;
+        const messageCallSweepTimer = isDatabaseConfigured()
+            ? setInterval(runMessageCallSweep, 1000)
+            : null;
 
         const shutdown = async (signal) => {
             console.log(`${signal} received. Shutting down...`);
             if (deadlineSweepTimer) clearInterval(deadlineSweepTimer);
             if (googleCalendarSyncTimer) clearInterval(googleCalendarSyncTimer);
+            if (messageCallSweepTimer) clearInterval(messageCallSweepTimer);
             io.close(async () => {
                 try {
                     await closeDB();

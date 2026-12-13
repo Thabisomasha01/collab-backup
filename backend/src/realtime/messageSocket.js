@@ -3,6 +3,7 @@ const { query } = require('../config/db');
 const { getFirebaseAdmin } = require('../config/firebaseAdmin');
 const { getMessageCallIceServers } = require('../services/messageCallIceConfig');
 const { isOriginAllowed } = require('../config/cors');
+const { CALL_RING_DURATION_SECONDS } = require('../config/messageCallConfig');
 
 let io;
 const socketsByUid = new Map();
@@ -213,6 +214,7 @@ const emitToCallParticipants = (call, event, payload) => {
             : payload;
         participantUids.forEach(uid => emitToUser(uid, event, eventPayload));
     };
+
     if (!call.call_id) {
         emit(call.participants || [], call.conversation_type);
         return;
@@ -239,6 +241,43 @@ const emitToCallParticipants = (call, event, payload) => {
         });
         emit(call.participants || [], call.conversation_type);
     });
+};
+
+const endUnansweredCallsForCaller = async uid => {
+    const calls = await query(
+        `UPDATE message_calls
+         SET status = CASE WHEN ring_expires_at <= NOW() THEN 'missed' ELSE 'ended' END,
+             ended_at = NOW(), ended_by_uid = $1
+         WHERE caller_uid = $1 AND status = 'ringing'
+         RETURNING call_id, conversation_id::text AS conversation_id,
+                   caller_uid, caller_name, callee_uid, callee_name,
+                   call_type, status, created_at, accepted_at, ended_at,
+                   ended_by_uid, ring_expires_at`,
+        [uid]
+    );
+    for (const call of calls.rows) {
+        await query(
+            `UPDATE message_call_participants
+             SET status = CASE WHEN firebase_uid = $2 THEN $3 ELSE 'missed' END,
+                 left_at = CASE
+                     WHEN firebase_uid = $2 AND $3 = 'accepted' THEN left_at
+                     ELSE COALESCE(left_at, NOW())
+                 END
+             WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
+            [call.call_id, uid, call.status === 'missed' ? 'accepted' : 'left']
+        );
+        const participants = await query(
+            `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
+             FROM message_call_participants
+             WHERE call_id = $1::uuid
+             ORDER BY invited_at, display_name`,
+            [call.call_id]
+        );
+        const callWithParticipants = { ...call, participants: participants.rows };
+        emitToCallParticipants(callWithParticipants, 'call:updated', {
+            call: callWithParticipants
+        });
+    }
 };
 
 const reconcileUserConversationAccess = async (uid, conversationIds) => {
@@ -503,6 +542,18 @@ const attachMessageSocket = server => {
             activeSockets?.delete(socket.id);
             if (activeSockets?.size) return;
             socketsByUid.delete(uid);
+            const disconnectGraceTimer = setTimeout(async () => {
+                if (socketsByUid.get(uid)?.size) return;
+                try {
+                    await endUnansweredCallsForCaller(uid);
+                } catch (error) {
+                    console.error('Unable to end unanswered calls after caller disconnect:', {
+                        uid,
+                        message: error.message
+                    });
+                }
+            }, 1500);
+            disconnectGraceTimer.unref?.();
             try {
                 await setPresence(uid, false);
             } catch (error) {
@@ -530,7 +581,9 @@ const attachMessageSocket = server => {
                             call.caller_uid, call.caller_name, call.callee_uid,
                             call.callee_name, call.call_type, call.status,
                             call.ring_expires_at,
-                            participant.firebase_uid AS invited_uid
+                            participant.firebase_uid AS invited_uid,
+                            participant.status AS participant_status,
+                            participant.invited_at AS participant_invited_at
                      FROM message_call_participants participant
                      JOIN message_calls call ON call.call_id = participant.call_id
                                          JOIN message_conversations conversation
@@ -538,17 +591,26 @@ const attachMessageSocket = server => {
                      WHERE participant.firebase_uid = $1
                        AND participant.status = 'ringing'
                        AND call.status IN ('ringing', 'accepted')
-                       AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())
+                       AND (
+                           (call.status = 'ringing' AND call.ring_expires_at > NOW())
+                           OR (
+                               call.status = 'accepted'
+                               AND participant.invited_at
+                                   + ($2 * INTERVAL '1 second') > NOW()
+                           )
+                       )
                      ORDER BY participant.invited_at DESC
                      LIMIT 10`,
-                    [uid]
+                    [uid, CALL_RING_DURATION_SECONDS]
                 );
                 pendingCallInvites.rows.forEach(call => {
                     socket.emit('call:updated', {
                         call: {
                             ...call,
                             callee_uid: call.invited_uid,
-                            added_participant: call.invited_uid !== call.callee_uid
+                            added_participant: call.invited_uid !== call.callee_uid,
+                            participant_status: call.participant_status,
+                            participant_invited_at: call.participant_invited_at
                         }
                     });
                 });

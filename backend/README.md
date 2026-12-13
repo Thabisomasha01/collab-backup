@@ -64,10 +64,10 @@ default to `https://collab-backup-backend.onrender.com` for non-local hosts; set
 
 ### Enabling calls and voice notes
 
-Voice and video calls use browser WebRTC for media and the authenticated
-Socket.IO connection for signaling. The backend only relays signaling between
-the two authorized participants in an active direct conversation. Calls require
-HTTPS (except localhost) and microphone/camera permission.
+Voice and video calls use WebRTC for media and the authenticated Socket.IO
+connection for signaling. The backend relays signaling only between authorized
+participants in active direct or group conversations. Calls require HTTPS
+(except localhost) and microphone/camera permission.
 
 STUN-only calls work on many networks, but restrictive NATs and firewalls
 require a TURN relay. For reliable calls, configure Metered.ca by setting
@@ -327,15 +327,22 @@ All endpoints below require `Authorization: Bearer <Firebase ID token>`.
   available, so a rerun of the message backfill can restore their history.
   The dashboard reads and writes messages through the authenticated API;
   Socket.IO provides authorized realtime message and call updates.
-- Direct conversations support one-to-one browser WebRTC voice/video calls.
-  The authenticated backend stores invitations and relays validated signaling
-  only between the two authorized conversation members. Configure optional
+- Direct and group conversations support WebRTC voice/video calls in the
+  dashboard and native mobile app.
+  Group calls use a peer mesh with up to four total participants. The
+  authenticated backend stores invitations and relays validated signaling only
+  between authorized call participants. Configure optional
   Coturn relay credentials through `WEBRTC_TURN_URLS` and
   `WEBRTC_TURN_SHARED_SECRET` for networks where STUN alone cannot establish
   the peer connection. Microphone/camera access requires HTTPS and user
-  permission. `GET /api/messages/conversations/:conversationId/calls` returns
-  recent call history. Unanswered ringing calls become `missed` and appear as
-  missed-call entries in the conversation, but do not create notifications.
+  permission. Calls ring up to five times at six-second intervals (30 seconds).
+  The backend expires unanswered calls and group-call invitations, broadcasts
+  the final state, and ends unanswered calls if the caller disconnects. The
+  dashboard and mobile app also request server expiry when their local ring
+  timers complete.
+  `GET /api/messages/conversations/:conversationId/calls` returns recent call
+  history. Unanswered ringing calls become `missed` and appear as missed-call
+  entries in the conversation, but do not create notifications.
   Conversation records include per-user unread call counts; opening call history
   marks completed calls as read. Callers and participants who accept a call are
   considered to have seen it; other conversation members see it as unread.

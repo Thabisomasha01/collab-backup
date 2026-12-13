@@ -20,6 +20,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import type {
@@ -30,6 +31,7 @@ import {
   acceptMessageCall,
   declineMessageCall,
   endMessageCall,
+  fetchConversationCallHistory,
   joinInvitedMessageCall,
   leaveMessageCall,
   markMessageCallMissed,
@@ -107,6 +109,7 @@ type CallPeer = {
   connection: WebRTCPeerConnection;
   pendingCandidates: NonNullable<CallSignal['candidate']>[];
   offerStarted: boolean;
+  restartInProgress: boolean;
 };
 
 type NativeWebRTCModule = typeof import('react-native-webrtc');
@@ -126,6 +129,25 @@ try {
 
 const CallContext = createContext<CallContextValue | null>(null);
 const terminalCallStatuses = new Set(['ended', 'declined', 'missed']);
+const CALL_RING_DURATION_MS = 30_000;
+const CALL_RING_INTERVAL_MS = 6_000;
+const CALL_RING_COUNT = 5;
+
+function getInviteExpiry(call: MessageCallInvitation, uid: string): number {
+  const participant = call.participants?.find((item) => item.firebase_uid === uid);
+  const invitedAt = participant?.invited_at || call.participant_invited_at;
+  const invitedAtMs = invitedAt ? Date.parse(invitedAt) : Number.NaN;
+  if (Number.isFinite(invitedAtMs)) return invitedAtMs + CALL_RING_DURATION_MS;
+  const fallback = Date.parse(call.ring_expires_at);
+  return Number.isFinite(fallback) ? fallback : Number.NaN;
+}
+
+function getInviteStatus(call: MessageCallInvitation, uid: string): string | null {
+  const participant = call.participants?.find((item) => item.firebase_uid === uid);
+  if (participant) return participant.status;
+  if (call.callee_uid === uid) return call.participant_status || 'ringing';
+  return null;
+}
 
 function getNativeWebRTC(): NativeWebRTCModule {
   if (nativeWebRTC) return nativeWebRTC;
@@ -211,6 +233,7 @@ function CallAction({
 }
 
 export function MessageCallProvider({ children }: { children: ReactNode }) {
+  const ringtonePlayer = useAudioPlayer(require('../../assets/microsoft_ringtone.mp3'));
   const [user, setUser] = useState<User | null>(firebaseAuth.currentUser);
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
@@ -255,6 +278,9 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
     if (current) stopStream(current.localStream);
     pendingSignals.current.delete(current?.invitation.call_id || '');
     setCurrentCall(null);
+    void setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch((cause) => {
+      console.error('Unable to restore mobile audio mode after the call:', cause);
+    });
   }, [setCurrentCall]);
 
   const sendSignal = useCallback(async (
@@ -275,6 +301,29 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const restartPeerConnection = useCallback(async (callId: string, peerUid: string) => {
+    const call = callRef.current;
+    const peer = peerConnections.current.get(peerUid);
+    const currentUid = userRef.current?.uid;
+    if (!call || call.invitation.call_id !== callId || !peer || !currentUid ||
+        currentUid.localeCompare(peerUid) >= 0 || peer.restartInProgress) return;
+    peer.restartInProgress = true;
+    try {
+      const offer = await peer.connection.createOffer({ iceRestart: true });
+      await peer.connection.setLocalDescription(offer);
+      const localDescription = peer.connection.localDescription;
+      if (!localDescription?.sdp) throw new Error('The ICE restart offer could not be created.');
+      await sendSignal(call, peerUid, {
+        type: 'offer',
+        sdp: localDescription.sdp,
+      });
+    } catch (cause) {
+      peer.restartInProgress = false;
+      console.error('Unable to restart a mobile call connection:', cause);
+      Alert.alert('Call connection failed', getErrorMessage(cause, 'Unable to restore the call.'));
+    }
+  }, [sendSignal]);
+
   const createPeer = useCallback((call: ActiveCall, peerUid: string): CallPeer => {
     const existing = peerConnections.current.get(peerUid);
     if (existing) return existing;
@@ -285,6 +334,7 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
       connection,
       pendingCandidates: [],
       offerStarted: false,
+      restartInProgress: false,
     };
     peerConnections.current.set(peerUid, peer);
     call.localStream.getTracks().forEach((track) => {
@@ -306,13 +356,17 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
     };
     connection.onconnectionstatechange = () => {
       if (callRef.current?.invitation.call_id !== call.invitation.call_id) return;
-      if (connection.connectionState === 'connected') updateCall({ connected: true });
+      if (connection.connectionState === 'connected') {
+        peer.restartInProgress = false;
+        updateCall({ connected: true });
+      }
       if (connection.connectionState === 'failed') {
-        Alert.alert('Call connection failed', 'Check your internet connection and try again.');
+        updateCall({ connected: false });
+        void restartPeerConnection(call.invitation.call_id, peerUid);
       }
     };
     return peer;
-  }, [sendSignal, updateCall]);
+  }, [restartPeerConnection, sendSignal, updateCall]);
 
   const startOffer = useCallback(async (callId: string, peerUid: string) => {
     const call = callRef.current;
@@ -330,6 +384,7 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
         sdp: localDescription.sdp,
       });
     } catch (cause) {
+      peer.offerStarted = false;
       console.error('Unable to start a mobile WebRTC offer:', cause);
       Alert.alert('Call connection failed', getErrorMessage(cause, 'Unable to start the call.'));
     }
@@ -349,7 +404,10 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
         peerConnections.current.delete(uid);
       }
     }
-    updateCall({ participants });
+    updateCall({
+      participants,
+      remoteStreams: call.remoteStreams.filter((item) => accepted.has(item.uid)),
+    });
     for (const uid of accepted) {
       if (uid === currentUid) continue;
       createPeer(call, uid);
@@ -452,6 +510,7 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
     let localStream: WebRTCStream | null = null;
     let createdCall: MessageCallInvitation | undefined;
     try {
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       const { mediaDevices } = getNativeWebRTC();
       localStream = await mediaDevices.getUserMedia({
         audio: true,
@@ -496,6 +555,9 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
           console.error('Unable to clean up a failed mobile call setup:', endCause);
         }
       }
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch((modeCause) => {
+        console.error('Unable to restore mobile audio mode after call setup failed:', modeCause);
+      });
       Alert.alert('Unable to start call', getErrorMessage(cause, 'Check microphone and camera permissions.'));
     } finally {
       startingRef.current = false;
@@ -510,6 +572,7 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
     setAcceptingCall(true);
     let localStream: WebRTCStream | null = null;
     try {
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       const { mediaDevices } = getNativeWebRTC();
       localStream = await mediaDevices.getUserMedia({
         audio: true,
@@ -523,7 +586,14 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
       if (!iceServers || !Array.isArray(participants)) {
         throw new Error('The call service returned incomplete setup information.');
       }
-      setCurrentIncoming(null);
+      if (incomingRef.current?.call_id === invitation.call_id) {
+        if (incomingRef.current?.call_id === invitation.call_id) {
+          setCurrentIncoming(null);
+        }
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch((modeCause) => {
+          console.error('Unable to restore mobile audio mode after call acceptance failed:', modeCause);
+        });
+      }
       setCurrentCall({
         invitation: { ...invitation, status: 'accepted' },
         peerName: invitation.caller_name,
@@ -542,17 +612,24 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
       if (localStream) stopStream(localStream);
       if (callRef.current?.invitation.call_id === invitation.call_id) {
         await finishCall(false);
-        try {
-          if (invitation.added_participant) {
-            await leaveMessageCall(invitation.call_id);
-          } else {
-            await endMessageCall(invitation.conversation_id, invitation.call_id);
-          }
-        } catch (endCause) {
-          console.error('Unable to clean up a failed incoming call setup:', endCause);
-        }
-        setCurrentIncoming(null);
       }
+      try {
+        await leaveMessageCall(invitation.call_id);
+      } catch (leaveCause) {
+        try {
+          await declineMessageCall(
+            invitation.conversation_id,
+            invitation.call_id,
+            Boolean(invitation.added_participant),
+          );
+        } catch (declineCause) {
+          console.error('Unable to clean up a failed incoming call setup:', {
+            leaveCause,
+            declineCause,
+          });
+        }
+      }
+      setCurrentIncoming(null);
       Alert.alert('Unable to join call', getErrorMessage(cause, 'Check microphone and camera permissions.'));
     } finally {
       acceptingRef.current = false;
@@ -607,7 +684,7 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
     const removers = [
       socket.on<CallUpdateEvent>('call:updated', (event) => {
         const call = event?.call;
-        if (!call?.call_id || call.callee_uid !== user.uid) return;
+        if (!call?.call_id || getInviteStatus(call, user.uid) === null) return;
         if (terminalCallStatuses.has(call.status)) {
           if (incomingRef.current?.call_id === call.call_id) setCurrentIncoming(null);
           if (callRef.current?.invitation.call_id === call.call_id) void finishCall(false);
@@ -615,6 +692,10 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
         }
         if (callRef.current?.invitation.call_id === call.call_id) {
           updateCall({ invitation: call });
+          return;
+        }
+        if (getInviteStatus(call, user.uid) !== 'ringing') {
+          if (incomingRef.current?.call_id === call.call_id) setCurrentIncoming(null);
           return;
         }
         if (AppState.currentState !== 'active') {
@@ -627,10 +708,8 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
             .catch((cause) => console.error('Unable to decline a busy mobile call:', cause));
           return;
         }
-        if (call.status === 'ringing') {
+        if (call.status === 'ringing' || call.status === 'accepted') {
           setCurrentIncoming(call);
-        } else if (call.status === 'accepted' && incomingRef.current?.call_id === call.call_id) {
-          setCurrentIncoming(null);
         }
       }),
       socket.on<ParticipantUpdateEvent>('call:participant-updated', (event) => {
@@ -657,9 +736,17 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
       socket.on('connect', () => {
         const call = callRef.current;
         if (call) {
-          void joinCallRoomRef.current(call.invitation.call_id).catch((cause) => {
-            console.error('Unable to rejoin mobile call signaling:', cause);
-          });
+          void joinCallRoomRef.current(call.invitation.call_id)
+            .then(() => {
+              peerConnections.current.forEach((peer, peerUid) => {
+                if (peer.connection.connectionState !== 'failed') return;
+                peer.restartInProgress = false;
+                void restartPeerConnection(call.invitation.call_id, peerUid);
+              });
+            })
+            .catch((cause) => {
+              console.error('Unable to rejoin mobile call signaling:', cause);
+            });
         }
       }),
       socket.on('disconnect', () => updateCall({ roomJoined: false })),
@@ -672,18 +759,96 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
       disposeCall();
       setCurrentIncoming(null);
     };
-  }, [disposeCall, finishCall, handleSignal, setCurrentIncoming, syncPeers, updateCall, user]);
+  }, [
+    disposeCall,
+    finishCall,
+    handleSignal,
+    restartPeerConnection,
+    setCurrentIncoming,
+    syncPeers,
+    updateCall,
+    user,
+  ]);
 
   useEffect(() => {
     const call = incomingCall;
-    if (!call) return undefined;
-    const expiresAt = Date.parse(call.ring_expires_at);
+    if (!call || !user?.uid) return undefined;
+    const expiresAt = getInviteExpiry(call, user.uid);
     if (!Number.isFinite(expiresAt)) return undefined;
-    const timer = setTimeout(() => {
-      if (incomingRef.current?.call_id === call.call_id) setCurrentIncoming(null);
-    }, Math.max(0, expiresAt - Date.now()));
-    return () => clearTimeout(timer);
-  }, [incomingCall]);
+    let timer: ReturnType<typeof setTimeout>;
+    let cancelled = false;
+    const expire = async () => {
+      if (cancelled || incomingRef.current?.call_id !== call.call_id) return;
+      try {
+        const calls = await fetchConversationCallHistory(call.conversation_id);
+        if (cancelled) return;
+        if (incomingRef.current?.call_id !== call.call_id) return;
+        const latest = calls.find((item) => item.call_id === call.call_id);
+        if (latest && getInviteStatus(latest, user.uid) === 'ringing' &&
+            latest.status !== 'declined' && latest.status !== 'missed' && latest.status !== 'ended') {
+          timer = setTimeout(expire, 1000);
+          return;
+        }
+        setCurrentIncoming(null);
+      } catch (cause) {
+        console.error('Unable to verify an expired mobile call invitation:', cause);
+        if (!cancelled && incomingRef.current?.call_id === call.call_id) {
+          setCurrentIncoming(null);
+        }
+      }
+    };
+    timer = setTimeout(expire, Math.max(0, expiresAt - Date.now()));
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [incomingCall, setCurrentIncoming, user?.uid]);
+
+  const ringtoneCallId = incomingCall?.call_id ||
+    (activeCall?.invitation.status === 'ringing' &&
+      activeCall.invitation.caller_uid === user?.uid
+      ? activeCall.invitation.call_id
+      : null);
+
+  useEffect(() => {
+    if (!ringtoneCallId) {
+      ringtonePlayer.pause();
+      void ringtonePlayer.seekTo(0).catch((cause) => {
+        console.error('Unable to reset the mobile call ringtone:', cause);
+      });
+      return undefined;
+    }
+
+    let cancelled = false;
+    let rings = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const playRing = async () => {
+      if (cancelled || rings >= CALL_RING_COUNT) return;
+      rings += 1;
+      try {
+        await setAudioModeAsync({
+          allowsRecording: Boolean(callRef.current),
+          playsInSilentMode: true,
+        });
+        await ringtonePlayer.seekTo(0);
+        ringtonePlayer.play();
+      } catch (cause) {
+        console.error('Unable to play the mobile call ringtone:', cause);
+      }
+      if (!cancelled && rings < CALL_RING_COUNT) {
+        timer = setTimeout(() => { void playRing(); }, CALL_RING_INTERVAL_MS);
+      }
+    };
+    void playRing();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      ringtonePlayer.pause();
+      void ringtonePlayer.seekTo(0).catch((cause) => {
+        console.error('Unable to stop the mobile call ringtone:', cause);
+      });
+    };
+  }, [ringtoneCallId, ringtonePlayer]);
 
   useEffect(() => {
     const call = activeCall;
@@ -784,12 +949,19 @@ export function MessageCallProvider({ children }: { children: ReactNode }) {
               </View>
             ) : activeCall ? (
               <View style={styles.activePanel}>
-                {activeCall.invitation.call_type === 'video' && activeCall.remoteStreams[0] ? (
-                  <CallVideo
-                    streamURL={activeCall.remoteStreams[0].stream.toURL()}
-                    style={styles.remoteVideo}
-                    objectFit="cover"
-                  />
+                {activeCall.invitation.call_type === 'video' && activeCall.remoteStreams.length > 0 ? (
+                  <View style={styles.remoteVideoGrid}>
+                    {activeCall.remoteStreams.map(({ uid, stream }) => (
+                      <CallVideo
+                        key={uid}
+                        streamURL={stream.toURL()}
+                        style={activeCall.remoteStreams.length === 1
+                          ? styles.remoteVideo
+                          : styles.remoteVideoTile}
+                        objectFit="cover"
+                      />
+                    ))}
+                  </View>
                 ) : (
                   <View style={styles.remotePlaceholder}>
                     {activeCall.invitation.call_type === 'video' && (
@@ -896,6 +1068,13 @@ const styles = StyleSheet.create({
   callActionText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
   activePanel: { flex: 1, backgroundColor: '#111111', justifyContent: 'center' },
   remoteVideo: { ...StyleSheet.absoluteFillObject },
+  remoteVideoGrid: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    backgroundColor: '#111111',
+  },
+  remoteVideoTile: { width: '50%', height: '50%' },
   remotePlaceholder: {
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',

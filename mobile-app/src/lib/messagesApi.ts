@@ -93,6 +93,7 @@ export interface MessageCallParticipant {
   firebase_uid: string;
   display_name: string;
   status: 'ringing' | 'accepted' | 'declined' | 'missed' | 'left';
+  invited_at?: string;
 }
 
 export interface MessageCallIceServer {
@@ -111,6 +112,8 @@ export interface MessageCallInvitation {
   call_type: MessageCallType;
   status: 'ringing' | 'accepted' | 'declined' | 'missed' | 'ended';
   ring_expires_at: string;
+  participant_status?: MessageCallParticipant['status'];
+  participant_invited_at?: string;
   added_participant?: boolean;
   peer_uid?: string;
   peer_name?: string;
@@ -310,6 +313,15 @@ export async function fetchCallHistory(): Promise<CallHistoryItem[]> {
       createdAt,
     }];
   });
+}
+
+export async function fetchConversationCallHistory(
+  conversationId: string,
+): Promise<MessageCallInvitation[]> {
+  const result = await request<{ calls?: MessageCallInvitation[] }>(
+    `/messages/conversations/${encodeURIComponent(conversationId)}/calls?limit=100`,
+  );
+  return result.data?.calls || [];
 }
 
 export async function startMessageCall(
