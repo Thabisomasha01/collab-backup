@@ -12,6 +12,7 @@ const { sendPushNotification } = require('../services/pushNotificationService');
 const callIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const projectIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const staleCallGracePeriodMs = 60_000;
+const maxCallParticipants = 4;
 const callRingCount = 6;
 const callRingIntervalSeconds = 6;
 const callRingDurationSeconds = callRingCount * callRingIntervalSeconds;
@@ -293,6 +294,13 @@ const startCall = async (req, res) => {
                 message: 'Calls are available for direct and group conversations.'
             });
         }
+        if (isGroup && memberUids.length > maxCallParticipants) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({
+                success: false, code: 'CALL_PARTICIPANT_LIMIT',
+                message: `Group calls can have up to ${maxCallParticipants} participants, including you.`
+            });
+        }
         await client.query(
             'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
             [`call:${conversationId}`]
@@ -571,11 +579,20 @@ const inviteCallParticipants = async (req, res) => {
              WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
             [callId]
         );
-        if (activeCount.rows[0].count + invitedMembers.rowCount > 4) {
+        const existingActiveInvitees = await client.query(
+            `SELECT COUNT(*)::integer AS count
+             FROM message_call_participants
+             WHERE call_id = $1::uuid
+               AND firebase_uid = ANY($2::text[])
+               AND status IN ('ringing', 'accepted')`,
+            [callId, invitedMembers.rows.map(member => member.firebase_uid)]
+        );
+        const newInviteCount = invitedMembers.rowCount - existingActiveInvitees.rows[0].count;
+        if (activeCount.rows[0].count + newInviteCount > maxCallParticipants) {
             await client.query('ROLLBACK');
             return res.status(400).json({
                 success: false, code: 'CALL_PARTICIPANT_LIMIT',
-                message: 'Calls can have up to four participants.'
+                message: `Calls can have up to ${maxCallParticipants} participants.`
             });
         }
         const invited = [];

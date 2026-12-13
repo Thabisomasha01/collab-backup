@@ -1707,7 +1707,7 @@ export const Messages: React.FC = () => {
                 if (entry.kind === 'call') {
                   const call = entry.call;
                   const missed = Boolean(call.isMissed);
-                  const ongoing = call.status === 'active' || call.status === 'ringing';
+                  const ongoing = ['active', 'ringing', 'accepted'].includes(call.status);
                   const typeLabel = call.callType === 'video' ? 'Video call' : 'Voice call';
                   const durationLabel = !missed && call.status === 'ended' && call.durationSeconds
                     ? ` · ${formatClockSeconds(call.durationSeconds)}`

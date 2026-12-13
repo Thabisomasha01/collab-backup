@@ -2018,6 +2018,14 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         socket.on('connect', () => {
           const conversationId = activeConversationIdRef.current;
           if (conversationId) socket.emit('conversation:join', conversationId);
+          const currentCall = activeCallRef.current;
+          if (currentCall?.call.participants.some((participant) =>
+            participant.firebaseUid === firebaseUser.uid && participant.status === 'accepted'
+          )) {
+            joinCallRoomSocket(currentCall.call.callId).catch((error) => {
+              console.error('Unable to rejoin call signaling after reconnect:', error);
+            });
+          }
         });
 
         socket.on('connect_error', async (err: any) => {
@@ -2447,6 +2455,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     cleanupWebRtc,
     createPeerConnection,
     firebaseUser,
+    joinCallRoomSocket,
     markCallHistoryRead,
     markConversationRead,
     refreshConversations,
