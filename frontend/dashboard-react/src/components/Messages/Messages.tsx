@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Copy, Search, SmilePlus, X } from 'lucide-react';
+import { ArrowRight, Copy, Phone, Search, SmilePlus, X } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import { MissedCallIcon } from '../../utils/icons';
 import {
@@ -1234,6 +1234,8 @@ export const Messages: React.FC = () => {
   const renderConversationButton = (conv: Conversation) => {
     const isActive = conv.id === activeConversationId;
     const unread = Number(conv.unreadCount) || 0;
+    const unreadCalls = Number(conv.unreadCallCount) || 0;
+    const hasUnreadActivity = unread > 0 || unreadCalls > 0;
     const { displayName, isDirect, isOnline } = getConversationDisplay(conv);
     const peer = isDirect
       ? conv.participants?.find((participant) => participant.firebaseUid !== currentUid)
@@ -1257,7 +1259,7 @@ export const Messages: React.FC = () => {
       <button
         key={conv.id}
         type="button"
-        className={cx('messages-conversation', isActive && 'active', isActive && 'messages-conversation-active', unread > 0 && 'has-unread')}
+        className={cx('messages-conversation', isActive && 'active', isActive && 'messages-conversation-active', hasUnreadActivity && 'has-unread')}
         onClick={() => selectConversation(conv.id)}
       >
         <span
@@ -1307,7 +1309,25 @@ export const Messages: React.FC = () => {
           </span>
         </span>
 
-        {unread > 0 && <span className={cx('messages-unread-count')}>{unread}</span>}
+        {hasUnreadActivity && (
+          <span className={cx('messages-conversation-badges')}>
+            {unread > 0 && (
+              <span className={cx('messages-unread-count')} aria-label={`${unread} unread messages`}>
+                {unread}
+              </span>
+            )}
+            {unreadCalls > 0 && (
+              <span
+                className={cx('messages-unread-count', 'messages-unread-calls')}
+                aria-label={`${unreadCalls} unread calls`}
+                title={`${unreadCalls} unread calls`}
+              >
+                <Phone aria-hidden="true" size={10} />
+                {unreadCalls}
+              </span>
+            )}
+          </span>
+        )}
       </button>
     );
   };
@@ -1430,7 +1450,9 @@ export const Messages: React.FC = () => {
 
             {teammates.map((mate) => {
               const existingDm = dmByTeammateUid.get(mate.firebaseUid);
-              const unread = Number(existingDm?.unreadCount) || 0;
+              const unread =
+                (Number(existingDm?.unreadCount) || 0) +
+                (Number(existingDm?.unreadCallCount) || 0);
               return (
                 <button
                   key={mate.firebaseUid}
@@ -1716,8 +1738,74 @@ export const Messages: React.FC = () => {
                       <div className={cx('call-log-card', missed && 'is-missed')}>
                         <span className={cx('call-log-icon')} aria-hidden="true">
                           {missed ? (
-                            <MissedCallIcon />
-                          ) : call.callType === 'video' ? '📹' : '📞'}
+                            call.callType === 'video' ? (
+                              <svg viewBox="0 0 24 24">
+                                <path
+                                  fill="currentColor"
+                                  d="M2 20V4h16v6.5l4-4v11l-4-4V20zm2-2h12V6H4zm0 0V6zm6.7-2l4.5-4.55l-1.4-1.4l-3.1 3.1L8.5 11H10V9H5v5h2v-1.7z"
+                                />
+                              </svg>
+                            ) : (
+                              <MissedCallIcon />
+                            )
+                          ) : call.callType === 'video' && !isOwnCall ? (
+                            <svg viewBox="0 0 24 24">
+                              <path
+                                fill="none"
+                                stroke="currentColor"
+                                strokeLinecap="square"
+                                strokeMiterlimit="2"
+                                strokeWidth="1.5"
+                                d="M2.75 5.75h13v12.5h-13zm13.86 3.99l3.78-2.23l.86-.51v10l-.86-.51l-3.78-2.23l-.86-.51v-3.5z"
+                              />
+                              <path
+                                fill="none"
+                                stroke="currentColor"
+                                strokeLinecap="square"
+                                strokeLinejoin="miter"
+                                strokeWidth="1.6"
+                                d="m12.4 8.9l-6.2 6.2m0-2.8v2.8h2.8"
+                              />
+                            </svg>
+                          ) : call.callType === 'video' ? (
+                            <svg viewBox="0 0 24 24">
+                              <path
+                                fill="none"
+                                stroke="currentColor"
+                                strokeLinecap="square"
+                                strokeMiterlimit="2"
+                                strokeWidth="1.5"
+                                d="M2.75 5.75h13v12.5h-13zm13.86 3.99l3.78-2.23l.86-.51v10l-.86-.51l-3.78-2.23l-.86-.51v-3.5z"
+                              />
+                              <path
+                                fill="none"
+                                stroke="currentColor"
+                                strokeLinecap="square"
+                                strokeLinejoin="miter"
+                                strokeWidth="1.6"
+                                d="M6.2 15.1l6.2-6.2m-2.8 0h2.8v2.8"
+                              />
+                            </svg>
+                          ) : isOwnCall ? (
+                            <svg viewBox="0 0 24 24">
+                              <path
+                                fill="currentColor"
+                                d="M19.44 13c-.22 0-.45-.07-.67-.12a9.4 9.4 0 0 1-1.31-.39a2 2 0 0 0-2.48 1l-.22.45a12.2 12.2 0 0 1-2.66-2a12.2 12.2 0 0 1-2-2.66l.42-.28a2 2 0 0 0 1-2.48a10 10 0 0 1-.39-1.31c-.05-.22-.09-.45-.12-.68a3 3 0 0 0-3-2.49h-3a3 3 0 0 0-3 3.41a19 19 0 0 0 16.52 16.46h.38a3 3 0 0 0 2-.76a3 3 0 0 0 1-2.25v-3a3 3 0 0 0-2.47-2.9m.5 6a1 1 0 0 1-.34.75a1.06 1.06 0 0 1-.82.25A17 17 0 0 1 4.07 5.22a1.1 1.1 0 0 1 .25-.82a1 1 0 0 1 .75-.34h3a1 1 0 0 1 1 .79q.06.41.15.81a11 11 0 0 0 .46 1.55l-1.4.65a1 1 0 0 0-.49 1.33a14.5 14.5 0 0 0 7 7a1 1 0 0 0 .76 0a1 1 0 0 0 .57-.52l.62-1.4a14 14 0 0 0 1.58.46q.4.09.81.15a1 1 0 0 1 .79 1Zm1.92-16.32a1 1 0 0 0-.54-.54a1 1 0 0 0-.38-.08h-4a1 1 0 1 0 0 2h1.58l-3.29 3.3a1 1 0 0 0 0 1.41a1 1 0 0 0 1.41 0l3.3-3.29v1.58a1 1 0 0 0 2 0v-4a1 1 0 0 0-.08-.38"
+                              />
+                            </svg>
+                          ) : (
+                            <svg viewBox="0 0 24 24">
+                              <g fill="none">
+                                <path d="M21 22c-3.8 0-7.338-1.115-10.307-3.036a19.1 19.1 0 0 1-5.657-5.657A18.9 18.9 0 0 1 2 3h6.778L9.97 8.372l-2.024 2.024a15.07 15.07 0 0 0 5.657 5.657l2.024-2.025L21 15.223z" />
+                                <path
+                                  stroke="currentColor"
+                                  strokeLinecap="square"
+                                  strokeWidth="2"
+                                  d="M21 22c-3.8 0-7.338-1.115-10.307-3.036a19.1 19.1 0 0 1-5.657-5.657A18.9 18.9 0 0 1 2 3h6.778L9.97 8.372l-2.024 2.024a15.07 15.07 0 0 0 5.657 5.657l2.024-2.025L21 15.223zM16.3 4.182l.074 3.46l3.461.075m-2.675-.86L20.616 3.4"
+                                />
+                              </g>
+                            </svg>
+                          )}
                         </span>
                         <div className={cx('call-log-copy')}>
                           <strong className={cx('call-log-label')}>

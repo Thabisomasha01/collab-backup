@@ -239,6 +239,7 @@ const getConversations = async (req, res) => {
                     latest.created_at AS latest_message_created_at,
                     latest.message_id::text AS latest_message_id,
                     COALESCE(unread.count, 0)::int AS unread_count,
+                    COALESCE(unread_calls.count, 0)::int AS unread_call_count,
                     COALESCE(members.items, '[]'::jsonb) AS members,
                     COALESCE(members.member_uids, ARRAY[]::text[]) AS member_uids
              FROM message_conversations mc
@@ -269,6 +270,25 @@ const getConversations = async (req, res) => {
                    AND reads.message_id IS NULL
                    AND (own.last_read_at IS NULL OR msg.created_at > own.last_read_at)
              ) unread ON TRUE
+             LEFT JOIN LATERAL (
+                 SELECT COUNT(*)::int AS count
+                 FROM message_call_reads call_read
+                 JOIN message_calls calls ON calls.call_id = call_read.call_id
+                 LEFT JOIN message_conversation_user_state call_state
+                   ON call_state.conversation_id = calls.conversation_id
+                  AND call_state.firebase_uid = $1
+                 WHERE calls.conversation_id = mc.conversation_id
+                   AND call_read.firebase_uid = $1
+                   AND call_read.seen_at IS NULL
+                   AND (
+                       calls.status IN ('declined', 'missed', 'ended')
+                       OR (calls.status = 'accepted' AND calls.ended_at IS NOT NULL)
+                   )
+                   AND (
+                       call_state.calls_cleared_at IS NULL
+                       OR calls.created_at > call_state.calls_cleared_at
+                   )
+             ) unread_calls ON TRUE
              LEFT JOIN LATERAL (
                  SELECT jsonb_agg(jsonb_build_object(
                             'firebaseUid', m.firebase_uid,

@@ -60,8 +60,9 @@ npx expo run:android
 Remote Android push notifications are not supported in Expo Go. Use an installed
 development build to test FCM; Expo Go will skip remote token registration.
 
-New direct and group messages, incoming audio/video calls, and missed calls send
-a visible Android notification when a registered device token is available.
+New direct and group messages and incoming audio/video calls send a visible
+Android notification when a registered device token is available. Missed calls
+remain in call history and do not send a notification.
 These are standard notifications, not a full-screen Android call UI.
 
 You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).

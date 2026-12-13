@@ -363,7 +363,6 @@ export interface NotificationRecord {
   detail: string;
   boardId?: string | null;
   relatedTaskId?: string | null;
-  relatedConversationId?: string | null;
   projectId?: string | null;
   avatar: string;
   toneClass: string;
@@ -512,6 +511,8 @@ export interface Conversation {
   participants?: ChatParticipant[];
   unreadCount?: number;
   unread_count?: number;
+  unreadCallCount?: number;
+  unread_call_count?: number;
   lastMessageText?: string;
   last_message_text?: string;
   lastMessageAt?: string;

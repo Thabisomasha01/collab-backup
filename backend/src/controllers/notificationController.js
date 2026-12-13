@@ -8,7 +8,6 @@ const getNotifications = async (req, res) => {
                     n.id,
                     n.project_id,
                     n.related_task_id::text AS related_task_id,
-                    n.related_conversation_id::text AS related_conversation_id,
                     n.brainstorm_board_id,
                     n.invitation_id,
                     pi.status AS invitation_status,
@@ -24,6 +23,7 @@ const getNotifications = async (req, res) => {
                 LEFT JOIN project_invitations pi
                     ON pi.invitation_id = n.invitation_id
                 WHERE n.recipient_firebase_uid = $1
+                  AND n.type IS DISTINCT FROM 'missed_call'
                 ORDER BY n.created_at DESC
             `,
             [req.firebaseUid]

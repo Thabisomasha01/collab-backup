@@ -335,7 +335,12 @@ All endpoints below require `Authorization: Bearer <Firebase ID token>`.
   the peer connection. Microphone/camera access requires HTTPS and user
   permission. `GET /api/messages/conversations/:conversationId/calls` returns
   recent call history. Unanswered ringing calls become `missed` and appear as
-  missed-call entries in the conversation; audio and video media are not
+  missed-call entries in the conversation, but do not create notifications.
+  Conversation records include per-user unread call counts; opening call history
+  marks completed calls as read. Callers and participants who accept a call are
+  considered to have seen it; other conversation members see it as unread.
+  `PATCH /api/messages/conversations/:conversationId/calls/read` marks completed
+  calls as read for the authenticated member. Audio and video media are not
   recorded by this app.
 
 Migration `007_project_meetings.sql` adds persistent project-scoped meetings,
@@ -360,7 +365,9 @@ their tagged-recipient visibility. Creators can add, edit, and delete notes;
 tagged members can view and reposition them. Tagged members receive a
 notification when a note is created.
 Migration `018_message_presence.sql` adds the persisted last-seen timestamp
-used by direct-message presence.
+used by direct-message presence. Migration `055_message_call_reads.sql` adds
+per-user call read state so unread call counts can be returned with the
+conversation list.
 
 ## Remaining local demo features
 

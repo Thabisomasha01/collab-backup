@@ -21,7 +21,7 @@ const {
 } = require('../controllers/messageController');
 const {
     getCallHistory,
-    markCallNotificationsRead,
+    markCallHistoryRead,
     getUserCallHistory,
     startCall,
     updateCall,
@@ -75,7 +75,7 @@ router.delete('/conversations/:conversationId/messages', clearConversationMessag
 router.post('/conversations/:conversationId/read', markConversationRead);
 router.patch('/conversations/:conversationId/messages/:messageId/:action', mutateMessage);
 router.get('/conversations/:conversationId/calls', getCallHistory);
-router.patch('/conversations/:conversationId/calls/read', markCallNotificationsRead);
+router.patch('/conversations/:conversationId/calls/read', markCallHistoryRead);
 router.get('/calls/history', getUserCallHistory);
 router.post('/conversations/:conversationId/calls', callStartRateLimit, startCall);
 router.post('/conversations/:conversationId/calls/:callId/invite', inviteCallParticipants);

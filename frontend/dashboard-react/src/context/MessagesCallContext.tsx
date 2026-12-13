@@ -351,6 +351,7 @@ export function normalizeConversation(raw: any): Conversation {
       ? raw.member_uids || raw.memberUids
       : participants.map((p: any) => p.firebaseUid).filter(Boolean),
     unreadCount: Number(raw?.unread_count ?? raw?.unreadCount ?? 0),
+    unreadCallCount: Number(raw?.unread_call_count ?? raw?.unreadCallCount ?? 0),
     lastMessageText: String(raw?.latest_message_body ?? raw?.last_message_text ?? raw?.lastMessageText ?? ''),
     lastMessageAt: String(
       raw?.latest_message_created_at || raw?.last_message_at || raw?.lastMessageAt || raw?.updated_at || ''
@@ -448,7 +449,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     pendingMessageContext,
     clearPendingMessageContext,
     setMessagesUnreadCount,
-    loadNotificationsFromAPI,
     showDashboardToast,
     collabSettings
   } = useDashboard();
@@ -565,7 +565,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // Update total unread count badge in DashboardContext whenever conversations change
   useEffect(() => {
-    const total = conversations.reduce((sum, c) => sum + (Number(c.unreadCount) || 0), 0);
+    const total = conversations.reduce(
+      (sum, conversation) =>
+        sum +
+        (Number(conversation.unreadCount) || 0) +
+        (Number(conversation.unreadCallCount) || 0),
+      0
+    );
     setMessagesUnreadCount(total);
   }, [conversations, setMessagesUnreadCount]);
 
@@ -734,6 +740,24 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
   }, []);
 
+  const markCallHistoryRead = useCallback(async (conversationId: string) => {
+    try {
+      await api.patch(
+        `/messages/conversations/${encodeURIComponent(conversationId)}/calls/read`,
+        {}
+      );
+      setConversations((prev) =>
+        prev.map((conversation) =>
+          conversation.id === conversationId
+            ? { ...conversation, unreadCallCount: 0 }
+            : conversation
+        )
+      );
+    } catch (error) {
+      console.error('Unable to mark conversation call history as read.', error);
+    }
+  }, []);
+
   const fetchConversationThread = useCallback(
     async (conversationId: string) => {
       setLoadingMessages(true);
@@ -772,15 +796,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         const rawCalls = callRes?.data?.calls || [];
         setCallHistory(Array.isArray(rawCalls) ? rawCalls.map(normalizeCallRecord) : []);
         if (shouldLoadCallHistory && callRes) {
-          try {
-            await api.patch(
-              `/messages/conversations/${encodeURIComponent(conversationId)}/calls/read`,
-              {}
-            );
-            await loadNotificationsFromAPI();
-          } catch {
-            // Keep call-history loading independent from notification read state.
-          }
+          await markCallHistoryRead(conversationId);
         }
         markConversationRead(conversationId);
       } catch (err: any) {
@@ -793,7 +809,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         }
       }
     },
-    [loadNotificationsFromAPI, markConversationRead]
+    [markCallHistoryRead, markConversationRead]
   );
 
   const selectConversation = useCallback(
@@ -2197,15 +2213,22 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
         socket.on('call:updated', (payload: any) => {
           const call = normalizeCallRecord(payload?.call || payload);
+          if (
+            ['declined', 'missed', 'ended'].includes(call.status) ||
+            (call.status === 'accepted' && Boolean(call.endedAt))
+          ) {
+            const refreshCallState =
+              activeViewRef.current === 'Messages' &&
+              activeConversationIdRef.current === call.conversationId
+                ? markCallHistoryRead(call.conversationId).then(() => refreshConversations())
+                : refreshConversations();
+            refreshCallState.catch((error) => {
+              console.error('Unable to refresh unread call counts.', error);
+            });
+          }
           const receivingParticipant = call.participants.find(
             (participant) => participant.firebaseUid === firebaseUser.uid
           );
-          if (
-            call.initiatorUid !== firebaseUser.uid &&
-            receivingParticipant?.status === 'missed'
-          ) {
-            loadNotificationsFromAPI().catch(() => {});
-          }
           if (activeConversationIdRef.current === call.conversationId) {
             setCallHistory((prev) => {
               const idx = prev.findIndex((c) => c.callId === call.callId);
@@ -2424,7 +2447,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     cleanupWebRtc,
     createPeerConnection,
     firebaseUser,
-    loadNotificationsFromAPI,
+    markCallHistoryRead,
     markConversationRead,
     refreshConversations,
     selectConversation,

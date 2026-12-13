@@ -24,11 +24,9 @@ export const Sidebar: React.FC = () => {
     setMobileSidebarOpen
   } = useDashboard();
   const { incomingCall } = useMessagesCall();
-  const unreadNonCallNotificationCount = notifications.filter(
-    (notification) => notification.unread && notification.type !== 'missed_call'
-  ).length;
   const notificationBadgeCount =
-    unreadNonCallNotificationCount + Number(Boolean(incomingCall));
+    notifications.filter((notification) => notification.unread).length +
+    Number(Boolean(incomingCall));
   const messagesBadgeCount = messagesUnreadCount;
 
   useEffect(() => {
@@ -125,6 +123,7 @@ export const Sidebar: React.FC = () => {
             <b
               id="messages-nav-badge"
               className={cx('messages-nav-badge')}
+              aria-label={`${messagesBadgeCount} unread messages and calls`}
             >
               {messagesBadgeCount}
             </b>

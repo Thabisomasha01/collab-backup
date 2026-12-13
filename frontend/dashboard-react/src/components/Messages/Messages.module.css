@@ -1159,11 +1159,19 @@
 
 }
 
-.messages-unread-count {
+.messages-conversation-badges {
 
     position: absolute;
     right: 8px;
     bottom: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+
+}
+
+.messages-unread-count {
+
     display: inline-grid;
     min-width: 18px;
     height: 18px;
@@ -1179,7 +1187,17 @@
 
 }
 
-.messages-conversation:global(.active) .messages-unread-count {
+.messages-unread-calls {
+
+    display: inline-flex;
+    min-width: 23px;
+    align-items: center;
+    gap: 3px;
+    background: #287B6E;
+
+}
+
+.messages-conversation:global(.active) .messages-unread-count:not(.messages-unread-calls) {
 
     background: #DC2626;
 
@@ -4015,9 +4033,9 @@ form:global(.modal).messages-forward-modal:not(.messages-call-invite-modal) {
 
 form:global(.modal).messages-forward-modal.messages-call-invite-modal {
 
-    border: 0;
-    outline: 0;
-    box-shadow: none;
+    width: min(300px, calc(100vw - 24px));
+    max-width: 300px;
+    border-radius: 16px;
 
 }
 
@@ -4032,7 +4050,7 @@ form:global(.modal).messages-forward-modal.messages-call-invite-modal {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    margin: 8px 14px;
+    margin: 8px 0;
 
 }
 
@@ -4057,6 +4075,13 @@ form:global(.modal).messages-forward-modal.messages-call-invite-modal {
     font: 12px 'DM Sans', sans-serif;
     box-sizing: border-box;
     margin: 0;
+
+}
+
+form.messages-call-invite-modal > .messages-forward-header {
+
+    margin: -24px -24px 0;
+    border-radius: 16px 16px 0 0;
 
 }
 
@@ -4124,13 +4149,6 @@ form.messages-forward-modal :global(.messages-create-header) :global(.close-moda
     right: 18px;
     background: #27272A;
     color: #FFFFFF;
-
-}
-
-form.messages-call-invite-modal > .messages-forward-header {
-
-    overflow: hidden;
-    border-radius: 14px 14px 0 0;
 
 }
 
@@ -4229,6 +4247,21 @@ form:global(.modal).messages-forward-modal label.messages-forward-search input[t
     background: #FFFFFF;
     color: #27272A;
     font: 12px 'DM Sans', sans-serif;
+
+}
+
+.messages-call-invite-modal .messages-forward-search > svg {
+
+    right: auto;
+    left: 12px;
+    color: #71717A;
+
+}
+
+form:global(.modal).messages-forward-modal.messages-call-invite-modal label.messages-forward-search input[type="search"] {
+
+    padding-right: 12px;
+    padding-left: 38px;
 
 }
 
@@ -5544,6 +5577,13 @@ form:global(.modal).messages-forward-modal {
     background: #E9F5EF;
     color: #287B57;
     font-size: 20px;
+
+}
+
+.call-log-icon svg {
+
+    width: 21px;
+    height: 21px;
 
 }
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Search } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import { type RemotePeerMedia, useMessagesCall } from '../../context/MessagesCallContext';
 import { createClassNames } from '../../utils/cx';
@@ -58,7 +59,7 @@ const StreamAudio: React.FC<{ stream: MediaStream | null }> = ({ stream }) => {
 };
 
 export const CallOverlay: React.FC = () => {
-  const { currentUser, firebaseUser, projects } = useDashboard();
+  const { currentUser, firebaseUser, projects, accessibleTasks } = useDashboard();
   const {
     activeCall,
     incomingCall,
@@ -111,8 +112,32 @@ export const CallOverlay: React.FC = () => {
       const uid = m.firebaseUid || m.firebase_uid || m.uid;
       if (uid) uids.add(uid);
     });
+    const addMemberUid = (member: any) => {
+      const uid = typeof member === 'string'
+        ? member
+        : member?.firebaseUid || member?.firebase_uid || member?.uid;
+      if (uid) uids.add(String(uid));
+    };
+    (project.sprints || []).forEach((sprint) => {
+      (sprint.memberFirebaseUids || sprint.member_firebase_uids || []).forEach(addMemberUid);
+      addMemberUid(sprint.assigneeFirebaseUid || sprint.assignee_firebase_uid);
+    });
+    const projectIds = new Set([project.projectId, project.id]);
+    accessibleTasks
+      .filter((task) => {
+        const taskProjectId = task.projectId || task.project_id;
+        return taskProjectId
+          ? projectIds.has(taskProjectId)
+          : task.project === project.name;
+      })
+      .forEach((task) => {
+        addMemberUid(task.assigneeFirebaseUid || task.assignee_firebase_uid);
+        (task.assigneeFirebaseUids || task.assignee_firebase_uids || []).forEach(addMemberUid);
+        (task.assignees || []).forEach(addMemberUid);
+        (task.sprintMembers || []).forEach(addMemberUid);
+      });
     return uids;
-  }, [inviteProjectFilter, projects]);
+  }, [accessibleTasks, inviteProjectFilter, projects]);
 
   const filteredInviteTeammates = useMemo(() => {
     const q = inviteSearch.trim().toLowerCase();
@@ -524,7 +549,7 @@ export const CallOverlay: React.FC = () => {
                 )}
 
                 <label className={mx('messages-forward-search')}>
-                  <span>🔍</span>
+                  <Search aria-hidden="true" />
                   <input
                     type="search"
                     placeholder="Search teammates..."
@@ -542,12 +567,15 @@ export const CallOverlay: React.FC = () => {
                     filteredInviteTeammates.map((mate) => {
                       const selected = inviteSelectedUids.includes(mate.firebaseUid);
                       const disabled = !selected && inviteSelectedUids.length >= remainingSlots;
+                      const avatarSource = getAvatarSource({ profileImage: mate.profileImage });
                       return (
                         <label
                           key={mate.firebaseUid}
                           className={mx('messages-forward-recipient', selected && 'selected')}
                         >
-                          <span className={mx('messages-forward-avatar')}>{mate.initials}</span>
+                          <span className={mx('messages-forward-avatar')}>
+                            {avatarSource ? <img src={avatarSource} alt="" /> : mate.initials}
+                          </span>
                           <span className={mx('messages-forward-recipient-details')}>
                             <strong>{mate.name}</strong>
                             <small>{mate.isOnline ? 'Online' : mate.role}</small>

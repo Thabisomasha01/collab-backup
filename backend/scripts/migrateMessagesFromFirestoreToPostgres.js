@@ -352,6 +352,14 @@ const importConversation = async (firestore, snapshot) => {
                     call.ended_by_uid || null
                 ]
             );
+            await client.query(
+                `INSERT INTO message_call_reads (call_id, firebase_uid, seen_at)
+                 SELECT $1::uuid, member.firebase_uid, NOW()
+                 FROM message_conversation_members member
+                 WHERE member.conversation_id = $2::uuid
+                 ON CONFLICT (call_id, firebase_uid) DO NOTHING`,
+                [callSnapshot.id, snapshot.id]
+            );
         }
 
         await client.query('COMMIT');
