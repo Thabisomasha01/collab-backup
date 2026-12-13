@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState
 } from 'react';
-import { api, apiBaseUrl } from '../services/api';
+import { ApiError, api, apiBaseUrl } from '../services/api';
 import type { ChatAttachment, ChatMessage, Conversation } from '../types/dashboard';
 import { getAvatarSource, getUserInitials, useDashboard } from './DashboardContext';
 
@@ -15,6 +15,14 @@ const CALL_RINGTONE_URL = new URL('../../../images/microsoft_ringtone.mp3', impo
 const CALL_RINGBACK_INTERVAL_MS = 6000;
 const CALL_RINGBACK_COUNT = 5;
 const CALL_RING_DURATION_MS = CALL_RINGBACK_INTERVAL_MS * CALL_RINGBACK_COUNT;
+
+function isInactiveCallError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'CALL_NOT_ACTIVE';
+}
+
+function isMissingCallParticipantError(error: unknown): boolean {
+  return error instanceof ApiError && error.code === 'CALL_PARTICIPANT_NOT_FOUND';
+}
 
 export interface TeammateRecord {
   firebaseUid: string;
@@ -1840,17 +1848,23 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setIncomingCall(null);
       try {
         await api.post(`/messages/calls/${encodeURIComponent(incoming.callId)}/leave`, {});
-      } catch {
-        try {
-          await api.post(
-            `/messages/conversations/${encodeURIComponent(incoming.conversationId)}/calls/${encodeURIComponent(incoming.callId)}/decline`,
-            {}
-          );
-        } catch (cleanupError) {
-          console.error('Unable to release call invitation after accepting failed:', {
+      } catch (leaveError) {
+        if (acceptedCallId === null && isMissingCallParticipantError(leaveError)) {
+          try {
+            await api.post(
+              `/messages/conversations/${encodeURIComponent(incoming.conversationId)}/calls/${encodeURIComponent(incoming.callId)}/decline`,
+              {}
+            );
+          } catch (cleanupError) {
+            console.error('Unable to release call invitation after accepting failed:', {
+              callId: incoming.callId,
+              cleanupError
+            });
+          }
+        } else {
+          console.error('Unable to leave the call after call acceptance failed:', {
             callId: incoming.callId,
-            acceptedCallId,
-            cleanupError
+            leaveError
           });
         }
       }
@@ -1871,6 +1885,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         {}
       );
     } catch (error: unknown) {
+      if (isInactiveCallError(error)) return;
       showDashboardToast(
         error instanceof Error ? error.message : 'Unable to tell other participants you declined.',
         'error'
@@ -1914,16 +1929,23 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         try {
           await api.post(`/messages/calls/${encodeURIComponent(targetCall.callId)}/leave`, {});
         } catch (leaveError) {
-          try {
-            await api.post(
-              `/messages/conversations/${encodeURIComponent(targetCall.conversationId)}/calls/${encodeURIComponent(targetCall.callId)}/decline`,
-              {}
-            );
-          } catch (cleanupError) {
+          if (joinedCallId === null && isMissingCallParticipantError(leaveError)) {
+            try {
+              await api.post(
+                `/messages/conversations/${encodeURIComponent(targetCall.conversationId)}/calls/${encodeURIComponent(targetCall.callId)}/decline`,
+                {}
+              );
+            } catch (cleanupError) {
+              console.error('Unable to decline a call after joining failed:', {
+                callId: targetCall.callId,
+                leaveError,
+                cleanupError
+              });
+            }
+          } else {
             console.error('Unable to leave call after joining failed:', {
               callId: joinedCallId || targetCall.callId,
-              leaveError,
-              cleanupError
+              leaveError
             });
           }
         }
@@ -1941,7 +1963,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     cleanupWebRtc();
     setActiveCall(null);
     try {
-      const otherCount = call.participants.filter((p) => p.firebaseUid !== currentUid).length;
+      const otherCount = call.participants.filter((participant) =>
+        participant.firebaseUid !== currentUid &&
+        ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
+      ).length;
       if (call.status === 'ringing' || otherCount <= 1) {
         await api.post(
           `/messages/conversations/${encodeURIComponent(call.conversationId)}/calls/${encodeURIComponent(call.callId)}/end`,
@@ -1954,6 +1979,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         fetchConversationThread(call.conversationId);
       }
     } catch (error: unknown) {
+      if (isInactiveCallError(error)) {
+        if (activeConversationIdRef.current === call.conversationId) {
+          void fetchConversationThread(call.conversationId);
+        }
+        return;
+      }
       showDashboardToast(
         error instanceof Error
           ? error.message

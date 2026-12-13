@@ -69,15 +69,23 @@ const getCallParticipants = async callId => {
 };
 
 const emitCallParticipantsUpdate = async callId => {
-    const participants = await getCallParticipants(callId);
-    const callResult = await query(
-        'SELECT status FROM message_calls WHERE call_id = $1::uuid',
-        [callId]
-    );
-    const payload = { call_id: callId, call_status: callResult.rows[0]?.status, participants };
-    participants.forEach(participant =>
-        emitToUser(participant.firebase_uid, 'call:participant-updated', payload)
-    );
+    try {
+        const participants = await getCallParticipants(callId);
+        const callResult = await query(
+            'SELECT status FROM message_calls WHERE call_id = $1::uuid',
+            [callId]
+        );
+        const payload = { call_id: callId, call_status: callResult.rows[0]?.status, participants };
+        participants.forEach(participant =>
+            emitToUser(participant.firebase_uid, 'call:participant-updated', payload)
+        );
+    } catch (error) {
+        console.error('Unable to broadcast call participant state after lifecycle update.', {
+            callId,
+            errorName: error.name,
+            message: error.message
+        });
+    }
 };
 
 const getMember = async (conversationId, firebaseUid) => {
@@ -994,6 +1002,18 @@ const updateCall = async (req, res) => {
                 success: false, code: 'CALL_ACCESS_DENIED',
                 message: 'You are not a participant in this call.'
             });
+        }
+        if (action === 'end' &&
+            (['declined', 'missed', 'ended'].includes(call.status) ||
+                !['ringing', 'accepted'].includes(participant.status))) {
+            await client.query('COMMIT');
+            return res.json({ success: true });
+        }
+        if (action === 'decline' &&
+            (['declined', 'missed', 'ended'].includes(call.status) ||
+                ['declined', 'missed', 'left'].includes(participant.status))) {
+            await client.query('COMMIT');
+            return res.json({ success: true });
         }
         if (action === 'missed') {
             if (!isCaller) {
