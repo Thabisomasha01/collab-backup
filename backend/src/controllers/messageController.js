@@ -240,6 +240,7 @@ const getConversations = async (req, res) => {
                     latest.message_id::text AS latest_message_id,
                     COALESCE(unread.count, 0)::int AS unread_count,
                     COALESCE(unread_calls.count, 0)::int AS unread_call_count,
+                    unread_calls.latest_call_type AS unread_call_type,
                     COALESCE(members.items, '[]'::jsonb) AS members,
                     COALESCE(members.member_uids, ARRAY[]::text[]) AS member_uids
              FROM message_conversations mc
@@ -271,7 +272,9 @@ const getConversations = async (req, res) => {
                    AND (own.last_read_at IS NULL OR msg.created_at > own.last_read_at)
              ) unread ON TRUE
              LEFT JOIN LATERAL (
-                 SELECT COUNT(*)::int AS count
+                 SELECT COUNT(*)::int AS count,
+                        (ARRAY_AGG(calls.call_type ORDER BY calls.created_at DESC, calls.call_id DESC))[1]
+                            AS latest_call_type
                  FROM message_call_reads call_read
                  JOIN message_calls calls ON calls.call_id = call_read.call_id
                  LEFT JOIN message_conversation_user_state call_state
@@ -1317,11 +1320,18 @@ const deleteMessage = async (req, res) => {
             const conversation = await getConversation(conversationId, req.firebaseUid, client);
             if (!conversation) return { status: 404, code: 'CONVERSATION_NOT_FOUND', message: 'Conversation not found.' };
             const existing = await client.query(
-                `SELECT 1 FROM messages WHERE conversation_id = $1::uuid
+                `SELECT sender_firebase_uid FROM messages WHERE conversation_id = $1::uuid
                  AND message_id = $2::uuid FOR UPDATE`,
                 [conversationId, messageId]
             );
             if (!existing.rowCount) return { status: 404, code: 'MESSAGE_NOT_FOUND', message: 'Message not found.' };
+            if (scope === 'everyone' && existing.rows[0].sender_firebase_uid !== req.firebaseUid) {
+                return {
+                    status: 403,
+                    code: 'MESSAGE_DELETE_FORBIDDEN',
+                    message: 'Only the sender can delete this message for everyone.'
+                };
+            }
             if (scope === 'me') {
                 await client.query(
                     `INSERT INTO message_hidden_for (message_id, firebase_uid)

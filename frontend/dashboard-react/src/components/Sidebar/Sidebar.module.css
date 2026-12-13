@@ -673,10 +673,101 @@
 
 @media (min-width: 1025px) {
 .sidebar {
+    width: clamp(210px, 16.3vw, 250px);
+    flex-basis: clamp(210px, 16.3vw, 250px);
+    transition: width .24s ease, flex-basis .24s ease, padding .24s ease;
+}
+}
 
-        width: clamp(210px, 16.3vw, 250px);
-        flex-basis: clamp(210px, 16.3vw, 250px);
-    
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed {
+    width: 72px;
+    flex-basis: 72px;
+    padding: 20px 10px;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .brand-link {
+    display: none;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .primary-nav {
+    width: 100%;
+    margin-top: 8px;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .nav-item {
+    position: relative;
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+    font-size: 0;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .nav-item .messages-nav-badge {
+    position: absolute;
+    top: 0;
+    right: 0;
+    margin: 0;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .nav-label,
+.sidebar.messages-collapsed .project-nav {
+    display: none;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .sidebar-bottom {
+    width: 100%;
+    justify-items: center;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .sidebar-bottom :global(.notification-btn) {
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+    font-size: 0;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .sidebar-bottom :global(.notification-btn) :global(.notification-badge) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 17px;
+    height: 17px;
+    min-width: 17px;
+    margin: 0;
+    padding: 0;
+    border: 2px solid #FFFFFF;
+    border-radius: 50%;
+    font-size: 10px;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .profile {
+    justify-content: center;
+    padding: 10px 0;
+}
+}
+
+@media (min-width: 1025px) {
+.sidebar.messages-collapsed .profile > div {
+    display: none;
 }
 }
 

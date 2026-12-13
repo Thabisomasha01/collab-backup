@@ -513,6 +513,8 @@ export interface Conversation {
   unread_count?: number;
   unreadCallCount?: number;
   unread_call_count?: number;
+  unreadCallType?: 'audio' | 'video' | string;
+  unread_call_type?: 'audio' | 'video' | string;
   lastMessageText?: string;
   last_message_text?: string;
   lastMessageAt?: string;

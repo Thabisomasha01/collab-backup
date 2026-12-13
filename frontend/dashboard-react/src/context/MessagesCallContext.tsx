@@ -363,6 +363,7 @@ export function normalizeConversation(raw: any): Conversation {
       : participants.map((p: any) => p.firebaseUid).filter(Boolean),
     unreadCount: Number(raw?.unread_count ?? raw?.unreadCount ?? 0),
     unreadCallCount: Number(raw?.unread_call_count ?? raw?.unreadCallCount ?? 0),
+    unreadCallType: String(raw?.unread_call_type ?? raw?.unreadCallType ?? 'audio').toLowerCase(),
     lastMessageText: String(raw?.latest_message_body ?? raw?.last_message_text ?? raw?.lastMessageText ?? ''),
     lastMessageAt: String(
       raw?.latest_message_created_at || raw?.last_message_at || raw?.lastMessageAt || raw?.updated_at || ''
@@ -678,6 +679,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       let stopped = false;
       let ringCount = 0;
       let timer: number | null = null;
+      const isContextRunning = () => context.state === 'running';
 
       gain.gain.value = 0.0001;
       lowTone.type = 'sine';
@@ -687,36 +689,35 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       lowTone.connect(gain);
       highTone.connect(gain);
       gain.connect(context.destination);
-      void context.resume().catch(() => {});
       lowTone.start();
       highTone.start();
 
-      const scheduleRing = () => {
-        if (stopped) return;
+      const scheduleRing = async () => {
+        if (stopped || ringCount >= CALL_RINGBACK_COUNT) return;
+        if (!isContextRunning()) {
+          try {
+            await context.resume();
+          } catch (error) {
+            console.error('Unable to resume the outgoing call ringback:', error);
+          }
+          if (stopped) return;
+          if (!isContextRunning()) {
+            timer = window.setTimeout(() => { void scheduleRing(); }, CALL_RINGBACK_INTERVAL_MS);
+            return;
+          }
+        }
+
         const now = context.currentTime;
         gain.gain.cancelScheduledValues(now);
-        gain.gain.setValueAtTime(0.055, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.055, now + 0.1);
         gain.gain.setValueAtTime(0.055, now + 1.8);
-        gain.gain.setValueAtTime(0.0001, now + 1.85);
-      };
-      const scheduleNextRing = () => {
-        if (stopped || ringCount >= CALL_RINGBACK_COUNT) return;
-        scheduleRing();
+        gain.gain.linearRampToValueAtTime(0.0001, now + 1.9);
         ringCount += 1;
         if (ringCount < CALL_RINGBACK_COUNT) {
-          timer = window.setTimeout(ring, CALL_RINGBACK_INTERVAL_MS);
+          timer = window.setTimeout(() => { void scheduleRing(); }, CALL_RINGBACK_INTERVAL_MS);
         }
       };
-      const ring = () => {
-        if (stopped || ringCount >= CALL_RINGBACK_COUNT) return;
-        if (context.state !== 'running') {
-          void context.resume().then(scheduleNextRing).catch(() => {});
-          return;
-        }
-        scheduleNextRing();
-      };
-
-      ring();
       ringSynthStopRef.current = () => {
         stopped = true;
         if (timer !== null) window.clearTimeout(timer);
@@ -726,10 +727,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         } catch {
           // ignore
         }
-        context.close().catch(() => {});
+        void context.close().catch((error) => {
+          console.error('Unable to close outgoing call ringback audio:', error);
+        });
       };
+      void scheduleRing();
     } catch {
-      // ignore
+      console.error('Unable to initialize outgoing call ringback audio.');
     }
   }, [collabSettings.soundNotifs, stopRingtone]);
 
@@ -1483,11 +1487,38 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // ==================== WEBRTC PEER SIGNALING ====================
 
-  const getIceServersForCall = useCallback(async (call?: NormalizedCallRecord | null) => {
+  const getIceServersForCall = useCallback((call?: NormalizedCallRecord | null) => {
     if (call?.iceServers?.length) return call.iceServers;
-    // Re-enable the optional ICE-config request once the backend route is available.
     return DEFAULT_ICE_SERVERS;
   }, []);
+
+  const emitCallSignal = useCallback((
+    payload: {
+      conversationId: string;
+      callId: string;
+      targetUid: string;
+      signal:
+        | { type: 'offer' | 'answer'; sdp: string }
+        | { type: 'candidate'; candidate: RTCIceCandidateInit };
+    }
+  ) => new Promise<void>((resolve, reject) => {
+    const socket = socketRef.current;
+    if (!socket?.connected) {
+      reject(new Error('Call signaling is disconnected.'));
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      reject(new Error('Call signaling timed out.'));
+    }, 10000);
+    socket.emit('call:signal', payload, (response: any) => {
+      window.clearTimeout(timeout);
+      if (response?.success) {
+        resolve();
+      } else {
+        reject(new Error(response?.message || 'The call signal was rejected.'));
+      }
+    });
+  }), []);
 
   const syncRemotePeersState = useCallback(() => {
     const call = activeCallRef.current?.call;
@@ -1532,7 +1563,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         return existing;
       }
 
-      const iceServers = await getIceServersForCall(activeCallRef.current?.call);
+      const iceServers = getIceServersForCall(activeCallRef.current?.call);
       const pc = new RTCPeerConnection({ iceServers });
       peerConnectionsRef.current.set(remoteUid, pc);
 
@@ -1550,11 +1581,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       pc.onicecandidate = (event) => {
         const call = activeCallRef.current?.call;
         if (event.candidate && call?.callId && call.conversationId) {
-          socketRef.current?.emit('call:signal', {
+          void emitCallSignal({
             conversationId: call.conversationId,
             callId: call.callId,
             targetUid: remoteUid,
-            signal: { type: 'candidate', candidate: event.candidate }
+            signal: { type: 'candidate', candidate: event.candidate.toJSON() }
+          }).catch((error) => {
+            console.error('Unable to deliver WebRTC ICE candidate:', error);
           });
         }
       };
@@ -1592,11 +1625,15 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           pc.createOffer({ iceRestart: true })
             .then(async (offer) => {
               await pc.setLocalDescription(offer);
-              socketRef.current?.emit('call:signal', {
-                conversationId: call?.conversationId,
-                callId: call?.callId,
+              const localDescription = pc.localDescription;
+              if (!call || !localDescription?.sdp) {
+                throw new Error('The ICE restart offer is incomplete.');
+              }
+              await emitCallSignal({
+                conversationId: call.conversationId,
+                callId: call.callId,
                 targetUid: remoteUid,
-                signal: { type: 'offer', sdp: offer.sdp }
+                signal: { type: 'offer', sdp: localDescription.sdp }
               });
             })
             .catch((error) => {
@@ -1608,20 +1645,36 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       };
 
       if (shouldOffer) {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        const call = activeCallRef.current?.call;
-        socketRef.current?.emit('call:signal', {
-          conversationId: call?.conversationId,
-          callId: call?.callId,
-          targetUid: remoteUid,
-          signal: { type: 'offer', sdp: offer.sdp }
-        });
+        try {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          const call = activeCallRef.current?.call;
+          const localDescription = pc.localDescription;
+          if (!call || !localDescription?.sdp) {
+            throw new Error('The WebRTC offer is incomplete.');
+          }
+          await emitCallSignal({
+            conversationId: call.conversationId,
+            callId: call.callId,
+            targetUid: remoteUid,
+            signal: { type: 'offer', sdp: localDescription.sdp }
+          });
+        } catch (error) {
+          if (peerConnectionsRef.current.get(remoteUid) === pc) {
+            peerConnectionsRef.current.delete(remoteUid);
+          }
+          pc.close();
+          remoteStreamsRef.current.delete(remoteUid);
+          pendingIceCandidatesRef.current.delete(remoteUid);
+          iceRestartingRef.current.delete(remoteUid);
+          syncRemotePeersState();
+          throw error;
+        }
       }
 
       return pc;
     },
-    [currentUid, getIceServersForCall, stopRingtone, syncRemotePeersState]
+    [currentUid, emitCallSignal, getIceServersForCall, stopRingtone, syncRemotePeersState]
   );
 
   const connectDirectCallPeer = useCallback((
@@ -1689,7 +1742,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, []);
 
   const joinCallRoomSocket = useCallback((callId: string) => {
-    return new Promise<NormalizedCallParticipant[]>((resolve, reject) => {
+    return new Promise<{
+      participants: NormalizedCallParticipant[];
+      iceServers: RTCIceServer[];
+    }>((resolve, reject) => {
       const socket = socketRef.current;
       if (!socket) {
         reject(new Error('Call signaling is unavailable.'));
@@ -1701,7 +1757,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       socket.emit('call:join', callId, (response: any) => {
         window.clearTimeout(timeout);
         if (response?.success) {
-          resolve(normalizeCallRecord({ callId, participants: response.participants }).participants);
+          resolve({
+            participants: normalizeCallRecord({ callId, participants: response.participants }).participants,
+            iceServers: Array.isArray(response.iceServers) ? response.iceServers : []
+          });
         } else {
           reject(new Error(response?.message || 'Unable to join the call.'));
         }
@@ -1773,8 +1832,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           statusText: 'Ringing…',
           canInvite: createdCall.participants.length < 4
         });
-        const joinedParticipants = await joinCallRoomSocket(createdCall.callId);
-        const refreshedCall = { ...createdCall, participants: joinedParticipants };
+        const joined = await joinCallRoomSocket(createdCall.callId);
+        const refreshedCall = {
+          ...createdCall,
+          participants: joined.participants,
+          iceServers: createdCall.iceServers?.length ? createdCall.iceServers : joined.iceServers
+        };
         setActiveCall((previous) => previous
           ? { ...previous, call: refreshedCall }
           : null);
@@ -1827,6 +1890,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const call = normalizeCallRecord({
         ...incoming,
         ...(responseCall || {}),
+        ice_servers: responseCall?.ice_servers || res?.data?.ice_servers,
         status: 'accepted',
         participants: responseCall?.participants || res?.data?.participants || incoming.participants
       });
@@ -1841,8 +1905,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         statusText: 'Connecting…',
         canInvite: call.participants.length < 4
       });
-      await joinCallRoomSocket(call.callId);
-      connectCallPeers(call, true, false);
+      const joined = await joinCallRoomSocket(call.callId);
+      const connectedCall = {
+        ...call,
+        iceServers: call.iceServers?.length ? call.iceServers : joined.iceServers,
+        participants: joined.participants.length ? joined.participants : call.participants
+      };
+      setActiveCall((previous) => previous
+        ? { ...previous, call: connectedCall }
+        : null);
+      connectCallPeers(connectedCall, true, false);
     } catch (err: any) {
       cleanupWebRtc();
       setIncomingCall(null);
@@ -1908,6 +1980,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         const call = normalizeCallRecord({
           ...targetCall,
           ...(res?.data?.call || {}),
+          ice_servers: res?.data?.ice_servers || res?.data?.call?.ice_servers,
           participants: res?.data?.participants || res?.data?.call?.participants || targetCall.participants
         });
         setIncomingCall(null);
@@ -1921,8 +1994,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           statusText: 'Connected',
           canInvite: call.participants.length < 4
         });
-        await joinCallRoomSocket(call.callId);
-        connectCallPeers(call, true, call.initiatorUid === currentUid);
+        const joined = await joinCallRoomSocket(call.callId);
+        const connectedCall = {
+          ...call,
+          iceServers: call.iceServers?.length ? call.iceServers : joined.iceServers,
+          participants: joined.participants.length ? joined.participants : call.participants
+        };
+        setActiveCall((previous) => previous
+          ? { ...previous, call: connectedCall }
+          : null);
+        connectCallPeers(connectedCall, true, connectedCall.initiatorUid === currentUid);
       } catch (err: any) {
         cleanupWebRtc();
         setActiveCall(null);
@@ -2201,9 +2282,15 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             participant.firebaseUid === firebaseUser.uid && participant.status === 'accepted'
           )) {
             joinCallRoomSocket(currentCall.call.callId)
-              .then((participants) => {
+              .then((joined) => {
                 if (activeCallRef.current?.call.callId !== currentCall.call.callId) return;
-                const refreshedCall = { ...currentCall.call, participants };
+                const refreshedCall = {
+                  ...currentCall.call,
+                  participants: joined.participants,
+                  iceServers: currentCall.call.iceServers?.length
+                    ? currentCall.call.iceServers
+                    : joined.iceServers
+                };
                 setActiveCall((previous) => previous
                   ? { ...previous, call: refreshedCall }
                   : null);
@@ -2529,6 +2616,34 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           if (callId !== activeCallRef.current?.call.callId) return;
 
           const rawParticipants = Array.isArray(payload?.participants) ? payload.participants : null;
+          if (rawParticipants) {
+            const currentParticipants = activeCallRef.current?.call.participants || [];
+            const nextParticipants = normalizeCallRecord({
+              callId,
+              participants: rawParticipants
+            }).participants;
+            const acceptedUids = new Set(
+              nextParticipants
+                .filter((participant) => participant.status === 'accepted')
+                .map((participant) => participant.firebaseUid)
+            );
+            currentParticipants
+              .filter((participant) =>
+                participant.status === 'accepted' &&
+                participant.firebaseUid !== firebaseUser.uid &&
+                !acceptedUids.has(participant.firebaseUid)
+              )
+              .forEach((participant) => {
+                peerConnectionsRef.current.get(participant.firebaseUid)?.close();
+                peerConnectionsRef.current.delete(participant.firebaseUid);
+                remoteStreamsRef.current.delete(participant.firebaseUid);
+                pendingIceCandidatesRef.current.delete(participant.firebaseUid);
+                iceRestartingRef.current.delete(participant.firebaseUid);
+                setRemotePeers((previous) =>
+                  previous.filter((peer) => peer.firebaseUid !== participant.firebaseUid)
+                );
+              });
+          }
           setActiveCall((prev) => {
             if (!prev || prev.call.callId !== callId) return prev;
             const participants = rawParticipants
@@ -2595,17 +2710,21 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               );
               const queued = pendingIceCandidatesRef.current.get(fromUid) || [];
               for (const cand of queued) {
-                await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+                await pc.addIceCandidate(new RTCIceCandidate(cand));
               }
               pendingIceCandidatesRef.current.delete(fromUid);
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
               const call = activeCallRef.current?.call;
-              socket.emit('call:signal', {
-                conversationId: call?.conversationId || payload?.conversation_id,
+              const localDescription = pc.localDescription;
+              if (!call?.conversationId || !localDescription?.sdp) {
+                throw new Error('The WebRTC answer is incomplete.');
+              }
+              await emitCallSignal({
+                conversationId: call.conversationId || payload?.conversation_id,
                 callId,
                 targetUid: fromUid,
-                signal: { type: 'answer', sdp: answer.sdp }
+                signal: { type: 'answer', sdp: localDescription.sdp }
               });
             } else if (signal.type === 'answer' && signal.sdp) {
               await pc.setRemoteDescription(
@@ -2613,12 +2732,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               );
               const queued = pendingIceCandidatesRef.current.get(fromUid) || [];
               for (const cand of queued) {
-                await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+                await pc.addIceCandidate(new RTCIceCandidate(cand));
               }
               pendingIceCandidatesRef.current.delete(fromUid);
             } else if (signal.type === 'candidate' && signal.candidate) {
               if (pc.remoteDescription) {
-                await pc.addIceCandidate(new RTCIceCandidate(signal.candidate)).catch(() => {});
+                await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
               } else {
                 const list = pendingIceCandidatesRef.current.get(fromUid) || [];
                 list.push(signal.candidate);
@@ -2650,6 +2769,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     authReady,
     cleanupWebRtc,
     createPeerConnection,
+    emitCallSignal,
     connectCallPeers,
     firebaseUser,
     joinCallRoomSocket,

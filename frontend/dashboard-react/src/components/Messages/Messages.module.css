@@ -1193,7 +1193,7 @@
     min-width: 23px;
     align-items: center;
     gap: 3px;
-    background: #287B6E;
+    background: #DC2626;
 
 }
 
@@ -4921,9 +4921,16 @@ form.messages-forward-modal .messages-forward-recipient {
 
 }
 
-:global(body.dark-mode) .messages-unread-count, :global(body.dark-mode) .messages-conversation:global(.active) .messages-unread-count {
+:global(body.dark-mode) .messages-unread-count:not(.messages-unread-calls), :global(body.dark-mode) .messages-conversation:global(.active) .messages-unread-count:not(.messages-unread-calls) {
 
     background: #287B6E;
+    color: #FFFFFF;
+
+}
+
+:global(body.dark-mode) .messages-unread-calls {
+
+    background: #DC2626;
     color: #FFFFFF;
 
 }

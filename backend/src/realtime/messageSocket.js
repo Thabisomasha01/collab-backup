@@ -1,5 +1,5 @@
 const { Server } = require('socket.io');
-const { query } = require('../config/db');
+const { pool, query } = require('../config/db');
 const { getFirebaseAdmin } = require('../config/firebaseAdmin');
 const { getMessageCallIceServers } = require('../services/messageCallIceConfig');
 const { isOriginAllowed } = require('../config/cors');
@@ -280,6 +280,135 @@ const endUnansweredCallsForCaller = async uid => {
     }
 };
 
+const leaveAcceptedCallsForDisconnectedUser = async uid => {
+    const activeCalls = await query(
+        `SELECT call.call_id::text AS call_id
+         FROM message_calls call
+         JOIN message_call_participants participant
+           ON participant.call_id = call.call_id
+         WHERE participant.firebase_uid = $1
+           AND participant.status = 'accepted'
+           AND call.status = 'accepted'`,
+        [uid]
+    );
+
+    for (const { call_id: callId } of activeCalls.rows) {
+        const client = await pool.connect();
+        let endedCall = null;
+        let participants = [];
+        try {
+            await client.query('BEGIN');
+            const callResult = await client.query(
+                `SELECT call.call_id, call.conversation_id::text AS conversation_id,
+                        conversation.conversation_type, call.caller_uid, call.caller_name,
+                        call.callee_uid, call.callee_name, call.call_type, call.status,
+                        call.created_at, call.accepted_at, call.ended_at, call.ended_by_uid,
+                        call.ring_expires_at
+                 FROM message_calls call
+                 JOIN message_conversations conversation
+                   ON conversation.conversation_id = call.conversation_id
+                 WHERE call.call_id = $1::uuid
+                 FOR UPDATE OF call`,
+                [callId]
+            );
+            const call = callResult.rows[0];
+            if (!call || call.status !== 'accepted') {
+                await client.query('ROLLBACK');
+                continue;
+            }
+
+            const participantResult = await client.query(
+                `SELECT status
+                 FROM message_call_participants
+                 WHERE call_id = $1::uuid AND firebase_uid = $2
+                 FOR UPDATE`,
+                [callId, uid]
+            );
+            if (participantResult.rows[0]?.status !== 'accepted') {
+                await client.query('ROLLBACK');
+                continue;
+            }
+
+            await client.query(
+                `UPDATE message_call_participants
+                 SET status = 'left', left_at = COALESCE(left_at, NOW())
+                 WHERE call_id = $1::uuid AND firebase_uid = $2`,
+                [callId, uid]
+            );
+            const remaining = await client.query(
+                `SELECT COUNT(*)::integer AS count
+                 FROM message_call_participants
+                 WHERE call_id = $1::uuid AND status = 'accepted'`,
+                [callId]
+            );
+            if (remaining.rows[0].count <= 1) {
+                const ended = await client.query(
+                    `UPDATE message_calls
+                     SET status = 'ended', ended_at = NOW(), ended_by_uid = $2
+                     WHERE call_id = $1::uuid AND status = 'accepted'
+                     RETURNING call_id`,
+                    [callId, uid]
+                );
+                if (ended.rowCount) {
+                    await client.query(
+                        `UPDATE message_call_participants
+                         SET status = CASE
+                                 WHEN status = 'ringing' THEN 'missed'
+                                 WHEN status = 'accepted' THEN 'left'
+                                 ELSE status
+                             END,
+                             left_at = CASE
+                                 WHEN status IN ('ringing', 'accepted') THEN COALESCE(left_at, NOW())
+                                 ELSE left_at
+                             END
+                         WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
+                        [callId]
+                    );
+                    endedCall = { ...call, status: 'ended', ended_at: new Date().toISOString(), ended_by_uid: uid };
+                }
+            }
+
+            const participantRows = await client.query(
+                `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
+                 FROM message_call_participants
+                 WHERE call_id = $1::uuid
+                 ORDER BY invited_at, display_name`,
+                [callId]
+            );
+            participants = participantRows.rows;
+            await client.query('COMMIT');
+        } catch (error) {
+            await client.query('ROLLBACK').catch(rollbackError => {
+                console.error('Disconnected call participant rollback failed:', {
+                    callId,
+                    message: rollbackError.message
+                });
+            });
+            throw error;
+        } finally {
+            client.release();
+        }
+
+        if (endedCall) {
+            emitToCallParticipants({ ...endedCall, participants }, 'call:updated', {
+                call: { ...endedCall, participants }
+            });
+        } else {
+            participants
+                .filter(participant => participant.firebase_uid !== uid && participant.status === 'accepted')
+                .forEach(participant => emitToUser(participant.firebase_uid, 'call:leave', {
+                    callId,
+                    firebaseUid: uid
+                }));
+        }
+        participants.forEach(participant => emitToUser(
+            participant.firebase_uid,
+            'call:participant-updated',
+            { call_id: callId, call_status: endedCall ? 'ended' : 'accepted', participants }
+        ));
+    }
+};
+
 const reconcileUserConversationAccess = async (uid, conversationIds) => {
     if (!io || !conversationIds.length) return;
     for (const conversationId of conversationIds) {
@@ -548,6 +677,14 @@ const attachMessageSocket = server => {
                     await endUnansweredCallsForCaller(uid);
                 } catch (error) {
                     console.error('Unable to end unanswered calls after caller disconnect:', {
+                        uid,
+                        message: error.message
+                    });
+                }
+                try {
+                    await leaveAcceptedCallsForDisconnectedUser(uid);
+                } catch (error) {
+                    console.error('Unable to leave accepted calls after participant disconnect:', {
                         uid,
                         message: error.message
                     });

@@ -58,7 +58,10 @@ export const Sidebar: React.FC = () => {
 
   return (
       <aside
-        className={cx('sidebar', { 'is-open': isMobileSidebarOpen })}
+        className={cx('sidebar', {
+          'is-open': isMobileSidebarOpen,
+          'messages-collapsed': activeView === 'Messages'
+        })}
         aria-label="Primary"
       >
       <a className={cx('brand-link')} href="/" aria-label="Collab Home">
@@ -68,6 +71,7 @@ export const Sidebar: React.FC = () => {
       <nav className={cx('primary-nav')}>
         <a
           className={cx('nav-item', { active: activeView === 'Workspace' })}
+          title="Home"
           data-view="Workspace"
           href="#workspace"
           onClick={(e) => handleNavClick(e, 'Workspace')}
@@ -83,6 +87,7 @@ export const Sidebar: React.FC = () => {
 
         <a
           className={cx('nav-item', { active: activeView === 'Meetings' })}
+          title="Meetings"
           data-view="Meetings"
           href="#meetings"
           onClick={(e) => handleNavClick(e, 'Meetings')}
@@ -102,6 +107,7 @@ export const Sidebar: React.FC = () => {
 
         <a
           className={cx('nav-item', { active: activeView === 'Messages' })}
+          title="Messages"
           data-view="Messages"
           href="#messages"
           onClick={(e) => handleNavClick(e, 'Messages')}
@@ -132,6 +138,7 @@ export const Sidebar: React.FC = () => {
 
         <a
           className={cx('nav-item', { active: activeView === 'Brainstorm' })}
+          title="Team Brainstorm"
           data-view="Brainstorm"
           href="#brainstorm"
           onClick={(e) => handleNavClick(e, 'Brainstorm')}
@@ -151,6 +158,7 @@ export const Sidebar: React.FC = () => {
 
         <a
           className={cx('nav-item', { active: activeView === 'Admin Console' })}
+          title="Workspace"
           data-view="Admin Console"
           href="#workspace-console"
           onClick={(e) => handleNavClick(e, 'Admin Console')}
@@ -289,6 +297,7 @@ export const Sidebar: React.FC = () => {
       <div className={cx('sidebar-bottom')}>
         <a
           className={cx('nav-item', { active: activeView === 'Settings' })}
+          title="Settings"
           data-view="Settings"
           href="#settings"
           onClick={(e) => handleNavClick(e, 'Settings')}
@@ -310,6 +319,7 @@ export const Sidebar: React.FC = () => {
 
         <button
           id="notification-btn"
+          title="Notifications"
           className={`notification-btn${activeView === 'Notifications' ? ' active' : ''}`}
           type="button"
           aria-label={incomingCall ? 'Notifications, including an incoming call' : 'Notifications'}

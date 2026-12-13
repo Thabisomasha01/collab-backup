@@ -118,6 +118,9 @@ const toPublicCall = call => ({
 const responseError = (res, error, operation) => {
     console.error(`${operation} failed.`, {
         errorName: error.name,
+        code: error.code || null,
+        constraint: error.constraint || null,
+        detail: error.detail || null,
         message: error.message,
         status: error.status || null,
         stack: error.stack
@@ -897,25 +900,46 @@ const leaveCall = async (req, res) => {
     try {
         client = await pool.connect();
         await client.query('BEGIN');
-        const result = await client.query(
-            `UPDATE message_call_participants participant
-             SET status = 'left', left_at = NOW()
-             FROM message_calls call
-             WHERE participant.call_id = $1::uuid
-               AND participant.firebase_uid = $2
-               AND participant.status = 'accepted'
-               AND call.call_id = participant.call_id
-               AND call.status = 'accepted'
-             RETURNING participant.call_id`,
-            [callId, req.firebaseUid]
+        const callResult = await client.query(
+            `SELECT call_id, status
+             FROM message_calls
+             WHERE call_id = $1::uuid
+             FOR UPDATE`,
+            [callId]
         );
-        if (!result.rowCount) {
+        const call = callResult.rows[0];
+        if (!call) {
             await client.query('ROLLBACK');
             return res.status(404).json({
-                success: false, code: 'CALL_PARTICIPANT_NOT_FOUND',
-                message: 'You are not an active participant in this call.'
+                success: false, code: 'CALL_NOT_FOUND',
+                message: 'This call is no longer available.'
             });
         }
+        const participantResult = await client.query(
+            `SELECT status
+             FROM message_call_participants
+             WHERE call_id = $1::uuid AND firebase_uid = $2
+             FOR UPDATE`,
+            [callId, req.firebaseUid]
+        );
+        const participant = participantResult.rows[0];
+        if (!participant) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({
+                success: false, code: 'CALL_ACCESS_DENIED',
+                message: 'You are not a participant in this call.'
+            });
+        }
+        if (call.status !== 'accepted' || participant.status !== 'accepted') {
+            await client.query('COMMIT');
+            return res.json({ success: true });
+        }
+        await client.query(
+            `UPDATE message_call_participants
+             SET status = 'left', left_at = COALESCE(left_at, NOW())
+             WHERE call_id = $1::uuid AND firebase_uid = $2`,
+            [callId, req.firebaseUid]
+        );
         const remaining = await client.query(
             `SELECT COUNT(*)::integer AS count
              FROM message_call_participants
@@ -927,7 +951,7 @@ const leaveCall = async (req, res) => {
             const ended = await client.query(
                 `UPDATE message_calls
                  SET status = 'ended', ended_at = NOW(), ended_by_uid = $2
-                 WHERE call_id = $1::uuid
+                 WHERE call_id = $1::uuid AND status = 'accepted'
                  RETURNING call_id, conversation_id::text AS conversation_id,
                            caller_uid, caller_name, callee_uid, callee_name,
                            call_type, status, created_at, accepted_at, ended_at,
@@ -937,8 +961,15 @@ const leaveCall = async (req, res) => {
             endedCall = ended.rows[0] || null;
             await client.query(
                 `UPDATE message_call_participants
-                 SET status = CASE WHEN status = 'ringing' THEN 'missed' ELSE 'left' END,
-                     left_at = NOW()
+                 SET status = CASE
+                         WHEN status = 'ringing' THEN 'missed'
+                         WHEN status = 'accepted' THEN 'left'
+                         ELSE status
+                     END,
+                     left_at = CASE
+                         WHEN status IN ('ringing', 'accepted') THEN COALESCE(left_at, NOW())
+                         ELSE left_at
+                     END
                  WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
                 [callId]
             );

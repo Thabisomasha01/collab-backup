@@ -59,7 +59,7 @@ export const MissedCallIcon: React.FC<{ className?: string; width?: number; heig
     aria-hidden="true"
   >
     <path
-      fill="#DC2626"
+      fill="currentColor"
       d="M6 7.49a1 1 0 0 0 1-1V5.9l2.88 2.88a3 3 0 0 0 4.24 0l4.59-4.59a1 1 0 0 0 0-1.41a1 1 0 0 0-1.42 0l-4.58 4.58a1 1 0 0 1-1.42 0L8.41 4.49H9a1 1 0 0 0 0-2H6a1 1 0 0 0-.92.61a1.1 1.1 0 0 0-.08.39v3a1 1 0 0 0 1 1"
     />
     <path

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Copy, Phone, Search, SmilePlus, X } from 'lucide-react';
+import { ArrowRight, Copy, Search, SmilePlus, X } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import { MissedCallIcon } from '../../utils/icons';
 import {
@@ -1277,7 +1277,7 @@ export const Messages: React.FC = () => {
           {avatarSource ? (
             <img src={avatarSource} alt="" />
           ) : groupAvatar ? (
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <svg width="10" height="10" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path
                 fill="currentColor"
                 d="M3 2h10v2H3zm12 0h6v2h-6zM3 10h10v2H3zm12 0h6v2h-6zm-4-6h2v6h-2zm8 0h2v6h-2zM3 4h2v6H3zM0 14h2v8H0zm14 0h2v8h-2zm8 0h2v8h-2zM2 14h12v2H2zm16 0h4v2h-4z"
@@ -1319,10 +1319,19 @@ export const Messages: React.FC = () => {
             {unreadCalls > 0 && (
               <span
                 className={cx('messages-unread-count', 'messages-unread-calls')}
-                aria-label={`${unreadCalls} unread calls`}
-                title={`${unreadCalls} unread calls`}
+                aria-label={`${unreadCalls} unread ${conv.unreadCallType === 'video' ? 'missed video calls' : 'missed calls'}`}
+                title={`${unreadCalls} unread ${conv.unreadCallType === 'video' ? 'missed video calls' : 'missed calls'}`}
               >
-                <Phone aria-hidden="true" size={10} />
+                {conv.unreadCallType === 'video' ? (
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path
+                      fill="currentColor"
+                      d="M2 20V4h16v6.5l4-4v11l-4-4V20zm2-2h12V6H4zm6.7-2l4.5-4.55l-1.4-1.4l-3.1 3.1L8.5 11H10V9H5v5h2v-1.7z"
+                    />
+                  </svg>
+                ) : (
+                  <MissedCallIcon width={10} height={10} />
+                )}
                 {unreadCalls}
               </span>
             )}
