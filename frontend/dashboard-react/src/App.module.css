@@ -47,6 +47,7 @@
     padding: 32px;
     flex: 1;
     overflow-y: auto;
+    transition: padding .3s cubic-bezier(0.16, 1, 0.3, 1);
 
 }
 
@@ -125,7 +126,37 @@
     border: 1px solid var(--line);
     border-radius: 12px;
     box-shadow: 0 2px 8px rgba(24, 34, 48, .04);
+    transition: width .36s cubic-bezier(0.16, 1, 0.3, 1),
+        margin .36s cubic-bezier(0.16, 1, 0.3, 1);
 
+}
+
+@media (min-width: 1025px) {
+.workspace.messages-active :global(.messages-page) {
+
+    @starting-style {
+        width: calc(100% - 48px);
+        margin-inline: 24px;
+    }
+
+}
+}
+
+@media (min-width: 1025px) {
+.workspace.messages-active {
+
+    padding: 16px;
+
+}
+}
+
+@media (prefers-reduced-motion: reduce) {
+.workspace,
+.workspace.messages-active :global(.messages-page) {
+
+    transition: none;
+
+}
 }
 
 @media (max-width: 640px) {
