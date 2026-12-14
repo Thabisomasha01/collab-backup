@@ -7,7 +7,7 @@ import {
 import { getFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
-  apiKey: 'AIzaSyAjQOsgPTgrc3VyNxx58UppAbm7JvP1Vuo',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyAjQOsgPTgrc3VyNxx58UppAbm7JvP1Vuo',
   authDomain: 'collab-5a8c2.firebaseapp.com',
   projectId: 'collab-5a8c2',
   storageBucket: 'collab-5a8c2.firebasestorage.app',
@@ -22,13 +22,12 @@ export const firebaseAuth = initializeAuth(firebaseApp, {
 });
 export const firestoreDb = getFirestore(firebaseApp);
 
+const DEFAULT_RENDER_API_BASE_URL = 'https://collab-backup-backend.onrender.com';
+
 const configuredApiBaseUrl =
   import.meta.env.VITE_API_BASE_URL?.trim() || window.COLLAB_API_BASE_URL?.trim();
 
-export const apiBaseUrl = (
-  configuredApiBaseUrl ||
-  'https://collab-backup-backend.onrender.com'
-).replace(/\/+$/, '');
+export const apiBaseUrl = (configuredApiBaseUrl || DEFAULT_RENDER_API_BASE_URL).replace(/\/+$/, '');
 
 export async function markCurrentUserOffline(): Promise<void> {
   const user = firebaseAuth.currentUser;

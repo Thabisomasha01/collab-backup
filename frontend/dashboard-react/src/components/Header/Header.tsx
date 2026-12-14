@@ -12,7 +12,7 @@ import {
   type LucideIcon
 } from 'lucide-react';
 import { getAvatarSource, useDashboard } from '../../context/DashboardContext';
-import { normalizeConversation, useMessagesCall } from '../../context/MessagesCallContext';
+import { normalizeConversation, useMessagesCall } from '../../context/messagesCallShared';
 import { api } from '../../services/api';
 import type { Conversation, Project, ProjectMember, TaskItem, TaskPriority } from '../../types/dashboard';
 import { createCx } from '../../utils/cx';
@@ -66,7 +66,7 @@ export const Header: React.FC = () => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchCategory, setSearchCategory] = useState<SearchCategory>('all');
-  const [aiParsing, setAiParsing] = useState(false);
+  const [, setAiParsing] = useState(false);
   const [joinableConversations, setJoinableConversations] = useState<Conversation[]>([]);
   const [searchingJoinableConversations, setSearchingJoinableConversations] = useState(false);
   const [joiningConversationId, setJoiningConversationId] = useState<string | null>(null);

@@ -4,10 +4,10 @@ import { ArrowRight, Copy, Search, SmilePlus, X } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import { MissedCallIcon } from '../../utils/icons';
 import {
+  type NormalizedCallRecord,
   type TeammateRecord,
   useMessagesCall
-} from '../../context/MessagesCallContext';
-import type { NormalizedCallRecord } from '../../context/MessagesCallContext';
+} from '../../context/messagesCallShared';
 import type { ChatAttachment, ChatMessage, Conversation } from '../../types/dashboard';
 import { createClassNames } from '../../utils/cx';
 import { FileTypeIcon, formatFileSize } from '../../utils/fileIcons';
@@ -41,6 +41,10 @@ function formatClockSeconds(rawSeconds = 0): string {
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
 }
 
 function formatMessageTime(iso?: string | null, options?: { hour12?: boolean }): string {
@@ -118,17 +122,14 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
-  const [totalDuration, setTotalDuration] = useState(durationSeconds || 0);
+  const [measuredDuration, setMeasuredDuration] = useState<number | null>(null);
   const [speedIdx, setSpeedIdx] = useState(0);
 
   const peaks = useMemo(() => normalizePeaks(waveformPeaks), [waveformPeaks]);
   const playbackRate = VOICE_PLAYBACK_SPEEDS[speedIdx];
-
-  useEffect(() => {
-    if (durationSeconds && durationSeconds > 0 && !totalDuration) {
-      setTotalDuration(durationSeconds);
-    }
-  }, [durationSeconds, totalDuration]);
+  const displayDuration = measuredDuration && measuredDuration > 0
+    ? measuredDuration
+    : durationSeconds || 0;
 
   useEffect(() => {
     return () => {
@@ -184,7 +185,7 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
     }
   };
 
-  const effectiveDuration = totalDuration || durationSeconds || 1;
+  const effectiveDuration = displayDuration || 1;
   const progress = Math.min(1, Math.max(0, currentTime / Math.max(0.1, effectiveDuration)));
   const playedBars = Math.round(progress * peaks.length);
 
@@ -206,7 +207,7 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
         preload="metadata"
         onLoadedMetadata={(e) => {
           const d = e.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) setTotalDuration(d);
+          if (Number.isFinite(d) && d > 0) setMeasuredDuration(d);
         }}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onPlay={() => setIsPlaying(true)}
@@ -268,7 +269,7 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
           ))}
         </div>
         <span className={cx('messages-voice-time')}>
-          {formatClockSeconds(isPlaying || currentTime > 0 ? currentTime : totalDuration)}
+          {formatClockSeconds(isPlaying || currentTime > 0 ? currentTime : displayDuration)}
         </span>
       </div>
 
@@ -450,7 +451,9 @@ export const Messages: React.FC = () => {
   const recordingStartMsRef = useRef<number>(0);
   const recordingAccumMsRef = useRef<number>(0);
   const isPausedRecordingRef = useRef(false);
-  isPausedRecordingRef.current = isPausedRecording;
+  useEffect(() => {
+    isPausedRecordingRef.current = isPausedRecording;
+  }, [isPausedRecording]);
 
   useLayoutEffect(() => {
     const panel = reactionDetailsPanelRef.current;
@@ -529,8 +532,8 @@ export const Messages: React.FC = () => {
       }
     }
     if (messageId) {
-      setHighlightedMessageId(messageId);
       window.setTimeout(() => {
+        setHighlightedMessageId(messageId);
         const el = document.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 240);
@@ -667,18 +670,33 @@ export const Messages: React.FC = () => {
 
   // Merge chronological timeline of messages + call logs
   const timeline = useMemo<TimelineEntry[]>(() => {
-    const msgEntries: Extract<TimelineEntry, { kind: 'message' }>[] = messages.map((msg) => ({
-      kind: 'message',
-      id: `msg_${msg.id}`,
-      timestampMs: new Date(msg.createdAt || 0).getTime() || 0,
-      message: msg
-    }));
-    const callEntries: Extract<TimelineEntry, { kind: 'call' }>[] = callHistory.map((call) => ({
-      kind: 'call',
-      id: `call_${call.callId}`,
-      timestampMs: new Date(call.startedAt || 0).getTime() || 0,
-      call
-    }));
+    const seenIds = new Set<string>();
+    const msgEntries: Extract<TimelineEntry, { kind: 'message' }>[] = [];
+    messages.forEach((msg) => {
+      const entryId = `msg_${msg.id}`;
+      if (!msg.id || seenIds.has(entryId)) return;
+      seenIds.add(entryId);
+      msgEntries.push({
+        kind: 'message',
+        id: entryId,
+        timestampMs: new Date(msg.createdAt || 0).getTime() || 0,
+        message: msg
+      });
+    });
+
+    const callEntries: Extract<TimelineEntry, { kind: 'call' }>[] = [];
+    callHistory.forEach((call) => {
+      const entryId = `call_${call.callId}`;
+      if (!call.callId || seenIds.has(entryId)) return;
+      seenIds.add(entryId);
+      callEntries.push({
+        kind: 'call',
+        id: entryId,
+        timestampMs: new Date(call.startedAt || 0).getTime() || 0,
+        call
+      });
+    });
+
     const orderedEntries = [...msgEntries, ...callEntries].sort((a, b) => a.timestampMs - b.timestampMs);
     if (String(activeConversation?.type || '').toLowerCase() !== 'channel') return orderedEntries;
 
@@ -704,35 +722,37 @@ export const Messages: React.FC = () => {
 
   // Restore a private Catch Me Up draft after refresh or channel switching.
   useEffect(() => {
-    if (!activeConversationId) {
-      setCatchUpDraft(null);
-      return;
-    }
-    if (String(activeConversation?.type).toLowerCase() !== 'channel') {
-      setCatchUpDraft(null);
+    if (!activeConversationId || String(activeConversation?.type || '').toLowerCase() !== 'channel') {
       return;
     }
 
     let cancelled = false;
-    restorePendingCatchUpSummary(activeConversationId).then((draft) => {
+    const targetConversationId = activeConversationId;
+    const channelTitle = activeConversation?.name || activeConvDisplay?.displayName || 'Channel';
+    restorePendingCatchUpSummary(targetConversationId).then((draft) => {
       if (cancelled) return;
-      if (draft) {
-        setCatchUpDraft({
-          conversationId: activeConversationId,
-          summaryId: draft.summaryId,
-          title: activeConversation?.name || activeConvDisplay?.displayName || 'Channel',
-          summary: draft.summary,
-          destination: 'channel'
-        });
-      } else {
-        setCatchUpDraft(null);
-      }
+      setCatchUpDraft(
+        draft
+          ? {
+              conversationId: targetConversationId,
+              summaryId: draft.summaryId,
+              title: channelTitle,
+              summary: draft.summary,
+              destination: 'channel'
+            }
+          : null
+      );
     });
 
     return () => {
       cancelled = true;
     };
   }, [activeConversationId, activeConversation, activeConvDisplay?.displayName, restorePendingCatchUpSummary]);
+
+  const visibleCatchUpDraft =
+    isActiveChannel && catchUpDraft && catchUpDraft.conversationId === activeConversationId
+      ? catchUpDraft
+      : null;
 
   const activeLinkedTask = activeConversation?.linkedTaskId
     ? accessibleTasks.find(
@@ -817,8 +837,8 @@ export const Messages: React.FC = () => {
         })
       );
       setPendingAttachments((prev) => [...prev, ...encoded]);
-    } catch (err: any) {
-      showDashboardToast(err?.message || 'Unable to attach file.', 'error');
+    } catch (err: unknown) {
+      showDashboardToast(getErrorMessage(err, 'Unable to attach file.'), 'error');
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
@@ -992,16 +1012,19 @@ export const Messages: React.FC = () => {
             replyToId: replyingTo?.id || null
           });
           setReplyingTo(null);
-        } catch (err: any) {
-          showDashboardToast(err?.message || 'Unable to send voice note.', 'error');
+        } catch (err: unknown) {
+          showDashboardToast(getErrorMessage(err, 'Unable to send voice note.'), 'error');
         }
       };
 
       recorder.start(200);
-    } catch (err: any) {
+    } catch (err: unknown) {
       stopRecordingHardware();
       setIsRecording(false);
-      showDashboardToast(err?.message || 'Microphone permission is required for voice notes.', 'error');
+      showDashboardToast(
+        getErrorMessage(err, 'Microphone permission is required for voice notes.'),
+        'error'
+      );
     }
   };
 
@@ -1722,13 +1745,20 @@ export const Messages: React.FC = () => {
                     ? ` · ${formatClockSeconds(call.durationSeconds)}`
                     : '';
                   const isOwnCall = Boolean(currentUid) && call.initiatorUid === currentUid;
+                  const initiatorParticipant = activeConversation?.participants?.find(
+                    (participant) =>
+                      (participant.firebaseUid || participant.firebase_uid || participant.uid) ===
+                      call.initiatorUid
+                  );
                   const callAvatar = isOwnCall
                     ? getAvatarSource(currentUser)
-                    : getAvatarSource(activePeer) || getAvatarSource({
-                        profileImage: call.initiatorAvatar
-                      });
+                    : getAvatarSource(initiatorParticipant) ||
+                      getAvatarSource({ profileImage: call.initiatorAvatar }) ||
+                      getAvatarSource(activePeer);
                   const callInitials = getUserInitials(
-                    isOwnCall ? (currentUser.name || 'You') : (activePeer?.name || call.initiatorName || 'Teammate')
+                    isOwnCall
+                      ? currentUser.name || 'You'
+                      : initiatorParticipant?.name || call.initiatorName || activePeer?.name || 'Teammate'
                   );
                   return (
                     <div
@@ -1834,7 +1864,7 @@ export const Messages: React.FC = () => {
                             {formatMessageTime(call.startedAt)}
                           </span>
                         </div>
-                        {ongoing && call.participantStatus === 'accepted' && (
+                        {ongoing && (!call.participantStatus || ['accepted', 'ringing'].includes(call.participantStatus)) && (
                           <button
                             type="button"
                             className="primary-button"
@@ -2519,7 +2549,7 @@ export const Messages: React.FC = () => {
                 );
               })}
 
-              {catchUpDraft && (
+              {visibleCatchUpDraft && (
                 <div className={cx('catch-up-private-row')}>
                   <div className={cx('catch-up-private-avatar')}>
                     <img src="/images/favicon.png" alt="Collab Bot" />
@@ -2529,7 +2559,7 @@ export const Messages: React.FC = () => {
                       <strong>Collab Bot</strong>
                       <span>Private to you</span>
                     </div>
-                    <div className={cx('catch-up-preview-summary')}>{catchUpDraft.summary}</div>
+                    <div className={cx('catch-up-preview-summary')}>{visibleCatchUpDraft.summary}</div>
                     <div className={cx('catch-up-private-actions')}>
                       <button
                         type="button"

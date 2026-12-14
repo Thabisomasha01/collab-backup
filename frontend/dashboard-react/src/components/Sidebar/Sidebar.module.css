@@ -24,7 +24,10 @@
     padding: 0 8px 32px;
     max-height: 76px;
     overflow: hidden;
-    transition: max-height .2s ease, padding .2s ease, opacity .12s ease, transform .2s ease;
+    transition: max-height .3s cubic-bezier(0.16, 1, 0.3, 1),
+        padding .3s cubic-bezier(0.16, 1, 0.3, 1),
+        opacity .18s ease,
+        transform .3s cubic-bezier(0.16, 1, 0.3, 1);
 
 }
 
@@ -41,7 +44,9 @@
 
     display: grid;
     gap: 4px;
+    margin-top: 0;
     margin-bottom: 20px;
+    transition: margin-top .3s cubic-bezier(0.16, 1, 0.3, 1);
 
 }
 
@@ -58,7 +63,9 @@
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
-    transition: background .2s, color .2s, padding .3s ease, gap .3s ease;
+    transition: background .2s, color .2s,
+        padding .3s cubic-bezier(0.16, 1, 0.3, 1),
+        gap .3s cubic-bezier(0.16, 1, 0.3, 1);
 
 }
 
@@ -67,7 +74,9 @@
     max-width: 180px;
     overflow: hidden;
     white-space: nowrap;
-    transition: max-width .2s ease, opacity .16s ease, transform .2s ease;
+    transition: max-width .3s cubic-bezier(0.16, 1, 0.3, 1),
+        opacity .18s ease,
+        transform .3s cubic-bezier(0.16, 1, 0.3, 1);
 
 }
 
@@ -127,7 +136,10 @@
     justify-content: space-between;
     align-items: center;
     overflow: hidden;
-    transition: max-height .24s ease, opacity .12s ease, transform .2s ease;
+    transition: max-height .3s cubic-bezier(0.16, 1, 0.3, 1),
+        padding .3s cubic-bezier(0.16, 1, 0.3, 1),
+        opacity .18s ease,
+        transform .3s cubic-bezier(0.16, 1, 0.3, 1);
 
 }
 
@@ -147,7 +159,9 @@
     gap: 4px;
     max-height: 70vh;
     overflow: hidden;
-    transition: max-height .24s ease, opacity .12s ease, transform .2s ease;
+    transition: max-height .3s cubic-bezier(0.16, 1, 0.3, 1),
+        opacity .18s ease,
+        transform .3s cubic-bezier(0.16, 1, 0.3, 1);
 
 }
 
@@ -331,7 +345,9 @@
     padding: 10px 8px;
     border-radius: 8px;
     cursor: pointer;
-    transition: background .2s;
+    transition: background .2s,
+        padding .3s cubic-bezier(0.16, 1, 0.3, 1),
+        gap .3s cubic-bezier(0.16, 1, 0.3, 1);
 
 }
 
@@ -401,6 +417,10 @@
     border-radius: 8px;
     background: transparent;
     color: #52525B;
+    transition: background .18s ease,
+        color .18s ease,
+        padding .3s cubic-bezier(0.16, 1, 0.3, 1),
+        gap .3s cubic-bezier(0.16, 1, 0.3, 1);
 
 }
 
@@ -701,6 +721,18 @@
 }
 
 @media (min-width: 1025px) {
+.profile > div {
+    min-width: 0;
+    max-width: 180px;
+    overflow: hidden;
+    white-space: nowrap;
+    transition: max-width .3s cubic-bezier(0.16, 1, 0.3, 1),
+        opacity .18s ease,
+        transform .3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+}
+
+@media (min-width: 1025px) {
 .sidebar.messages-collapsed {
     width: 72px;
     flex-basis: 72px;
@@ -716,7 +748,6 @@
     opacity: 0;
     transform: translateX(-10px);
     overflow: hidden;
-    transition: max-height .2s ease, padding .2s ease, opacity .12s ease;
 }
 }
 
@@ -729,9 +760,8 @@
 @media (min-width: 1025px) {
 .sidebar.messages-collapsed .nav-item {
     position: relative;
-    justify-content: center;
     gap: 0;
-    padding: 0;
+    padding: 0 14px;
 }
 }
 
@@ -756,26 +786,19 @@
 .sidebar.messages-collapsed .nav-label,
 .sidebar.messages-collapsed .project-nav {
     max-height: 0;
+    padding-bottom: 0;
     opacity: 0;
     transform: translateX(-10px);
     overflow: hidden;
     pointer-events: none;
-    transition: max-height .24s ease, opacity .12s ease;
 }
 }
 
 @media (min-width: 1025px) {
-.sidebar.messages-collapsed .sidebar-bottom {
-    justify-items: center;
-}
-}
-
-@media (min-width: 1025px) {
+.sidebar.messages-collapsed .sidebar-bottom .nav-item,
 .sidebar.messages-collapsed .sidebar-bottom :global(.notification-btn) {
-    justify-content: center;
     gap: 0;
-    padding: 0;
-    font-size: 0;
+    padding: 0 18px;
 }
 }
 
@@ -797,20 +820,31 @@
 
 @media (min-width: 1025px) {
 .sidebar.messages-collapsed .profile {
-    justify-content: center;
-    padding: 10px 0;
+    gap: 0;
+    padding: 10px 11px;
 }
 }
 
 @media (min-width: 1025px) {
 .sidebar.messages-collapsed .profile > div {
-    display: none;
+    max-width: 0;
+    opacity: 0;
+    transform: translateX(-10px);
 }
 }
 
 @media (prefers-reduced-motion: reduce) {
-.sidebar {
-    transition-duration: 0.01ms !important;
+.sidebar,
+.brand-link,
+.primary-nav,
+.nav-item,
+.nav-text,
+.nav-label,
+.project-nav,
+.sidebar-bottom :global(.notification-btn),
+.profile,
+.profile > div {
+    transition: none !important;
 }
 }
 

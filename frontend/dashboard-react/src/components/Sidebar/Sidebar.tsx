@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getAvatarSource, useDashboard } from '../../context/DashboardContext';
-import { useMessagesCall } from '../../context/MessagesCallContext';
+import { useMessagesCall } from '../../context/messagesCallShared';
 import { createCx } from '../../utils/cx';
 import styles from './Sidebar.module.css';
 

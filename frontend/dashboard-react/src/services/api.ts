@@ -1,16 +1,27 @@
 import { signOut } from 'firebase/auth';
 import { apiBaseUrl, firebaseAuth, markCurrentUserOffline } from './firebase';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyApiResponse = any;
+
+export interface ApiErrorPayload {
+  code?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string | null;
-  payload: any;
+  payload: unknown;
 
-  constructor(message: string, status: number, payload: any = null) {
+  constructor(message: string, status: number, payload: unknown = null) {
     super(message);
     this.name = 'ApiError';
+    const record =
+      payload && typeof payload === 'object' ? (payload as ApiErrorPayload) : null;
     this.status = status;
-    this.code = payload?.code || null;
+    this.code = typeof record?.code === 'string' ? record.code : null;
     this.payload = payload;
   }
 }
@@ -21,7 +32,7 @@ interface RequestOptions {
   retryUnauthorized?: boolean;
 }
 
-async function request<T = any>(
+async function request<T = AnyApiResponse>(
   path: string,
   { method = 'GET', body, retryUnauthorized = true }: RequestOptions = {}
 ): Promise<T> {
@@ -71,7 +82,7 @@ async function request<T = any>(
     }
   }
 
-  const payload = await response.json().catch(() => null);
+  const payload = (await response.json().catch(() => null)) as ApiErrorPayload | null;
 
   if (!response.ok) {
     if (response.status === 401) {
@@ -86,7 +97,7 @@ async function request<T = any>(
     }
 
     const message =
-      payload?.message ||
+      (typeof payload?.message === 'string' ? payload.message : '') ||
       (response.status === 403
         ? "You don't have permission to access this resource."
         : 'The request could not be completed.');
@@ -97,11 +108,14 @@ async function request<T = any>(
 }
 
 export const api = {
-  get: <T = any>(path: string) => request<T>(path),
-  post: <T = any>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body }),
-  put: <T = any>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body }),
-  patch: <T = any>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
-  delete: <T = any>(path: string, body?: unknown) =>
+  get: <T = AnyApiResponse>(path: string) => request<T>(path),
+  post: <T = AnyApiResponse>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'POST', body }),
+  put: <T = AnyApiResponse>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'PUT', body }),
+  patch: <T = AnyApiResponse>(path: string, body?: unknown) =>
+    request<T>(path, { method: 'PATCH', body }),
+  delete: <T = AnyApiResponse>(path: string, body?: unknown) =>
     request<T>(path, {
       method: 'DELETE',
       ...(body === undefined ? {} : { body })

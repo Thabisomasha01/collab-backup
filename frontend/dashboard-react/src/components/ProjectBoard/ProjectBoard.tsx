@@ -2,11 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react';
 import collaborationBanner from '../../assets/collaboration-banner.png';
 import {
-  getSprintMembers,
   normalizeTaskRecord,
   useDashboard
 } from '../../context/DashboardContext';
-import { useMessagesCall } from '../../context/MessagesCallContext';
+import { useMessagesCall } from '../../context/messagesCallShared';
 import { api } from '../../services/api';
 import type {
   MediaAttachment,
@@ -206,7 +205,6 @@ export const ProjectBoard: React.FC = () => {
     openFullTaskView,
     closeFullTaskView,
     selectedSprintView,
-    openTaskDetails,
     moveTaskStatus,
     setActiveModal,
     setTasks,

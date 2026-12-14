@@ -1,7 +1,5 @@
 import React, {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -9,12 +7,23 @@ import React, {
 } from 'react';
 import { ApiError, api, apiBaseUrl } from '../services/api';
 import type { ChatAttachment, ChatMessage, Conversation } from '../types/dashboard';
+import type { SocketIoClient } from '../vite-env';
 import { getAvatarSource, getUserInitials, useDashboard } from './DashboardContext';
+import {
+  type ActiveCallSession,
+  MessagesCallContext,
+  type MessagesCallContextValue,
+  type NormalizedCallParticipant,
+  type NormalizedCallRecord,
+  type RemotePeerMedia,
+  type TeammateRecord,
+  normalizeCallRecord,
+  normalizeChatMessage,
+  normalizeConversation
+} from './messagesCallShared';
 
 const CALL_RINGTONE_URL = new URL('../../../images/microsoft_ringtone.mp3', import.meta.url).href;
-const CALL_RINGBACK_INTERVAL_MS = 6000;
-const CALL_RINGBACK_COUNT = 5;
-const CALL_RING_DURATION_MS = CALL_RINGBACK_INTERVAL_MS * CALL_RINGBACK_COUNT;
+const CALL_RING_DURATION_MS = 30_000;
 
 function isInactiveCallError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'CALL_NOT_ACTIVE';
@@ -24,166 +33,22 @@ function isMissingCallParticipantError(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'CALL_PARTICIPANT_NOT_FOUND';
 }
 
-export interface TeammateRecord {
-  firebaseUid: string;
-  name: string;
-  email: string;
-  role: string;
-  profileImage?: string;
-  initials: string;
-  tone?: string;
-  isOnline: boolean;
-  lastSeenAt?: string | null;
+function getErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
 }
 
-export interface NormalizedCallParticipant {
-  firebaseUid: string;
-  name: string;
-  status?: string;
-  email?: string;
-  initials: string;
-  profileImage?: string;
-  role?: string;
-  isMuted?: boolean;
-  isCameraOff?: boolean;
-  invitedAt?: string;
-  joinedAt?: string;
+function isMultiPartyCall(call?: NormalizedCallRecord | null): boolean {
+  if (!call) return false;
+  return (
+    String(call.conversationType || '').toLowerCase() === 'group' ||
+    (call.participants?.length || 0) > 2
+  );
 }
 
-export interface NormalizedCallRecord {
-  callId: string;
-  conversationId: string;
-  projectId?: string | null;
-  callType: 'audio' | 'video';
-  status: 'ringing' | 'active' | 'ended' | 'missed' | 'declined' | string;
-  initiatorUid: string;
-  initiatorName: string;
-  initiatorAvatar?: string;
-  calleeName?: string;
-  calleeAvatar?: string;
-  conversationName?: string;
-  conversationType?: string;
-  ringExpiresAt?: string | null;
-  participantInvitedAt?: string | null;
-  participantStatus?: string | null;
-  participants: NormalizedCallParticipant[];
-  startedAt?: string | null;
-  answeredAt?: string | null;
-  endedAt?: string | null;
-  durationSeconds?: number;
-  isMissed?: boolean;
-  missedReason?: string;
-  endReason?: string;
-  iceServers?: RTCIceServer[];
+function isCallStatusConnected(status: string): boolean {
+  return status === 'accepted' || status === 'active';
 }
-
-export interface RemotePeerMedia {
-  firebaseUid: string;
-  name: string;
-  initials: string;
-  profileImage?: string;
-  stream: MediaStream | null;
-  isMuted?: boolean;
-  isCameraOff?: boolean;
-  connectionState?: string;
-}
-
-export interface ActiveCallSession {
-  call: NormalizedCallRecord;
-  isOutgoing: boolean;
-  startedAtMs: number | null;
-  elapsedSeconds: number;
-  isMuted: boolean;
-  isCameraOff: boolean;
-  statusText: string;
-  canInvite: boolean;
-}
-
-interface MessagesCallContextValue {
-  conversations: Conversation[];
-  teammates: TeammateRecord[];
-  activeConversationId: string | null;
-  activeConversation: Conversation | null;
-  messages: ChatMessage[];
-  callHistory: NormalizedCallRecord[];
-  hasOlderMessages: boolean;
-  loadingConversations: boolean;
-  loadingMessages: boolean;
-  loadingOlderMessages: boolean;
-  messagesError: string;
-  presenceMap: Record<string, { isOnline: boolean; lastSeenAt?: string | null }>;
-  selectConversation: (conversationId: string | null) => void;
-  refreshConversations: (options?: { selectLatest?: boolean }) => Promise<Conversation[]>;
-  loadOlderMessages: () => Promise<void>;
-  sendMessage: (payload: {
-    body: string;
-    attachments?: ChatAttachment[];
-    replyToId?: string | null;
-    forwardedFrom?: { senderName?: string; conversationName?: string } | null;
-  }) => Promise<ChatMessage | null>;
-  editMessage: (messageId: string, body: string) => Promise<void>;
-  toggleReaction: (messageId: string, emoji: string) => Promise<void>;
-  togglePinMessage: (messageId: string, pinned: boolean) => Promise<void>;
-  toggleDecisionMessage: (messageId: string, isDecision: boolean) => Promise<void>;
-  deleteMessage: (messageId: string, scope: 'me' | 'everyone') => Promise<void>;
-  forwardMessage: (message: ChatMessage, targetConversationId: string) => Promise<void>;
-  createConversation: (payload: {
-    projectId?: string | null;
-    type: 'channel' | 'group' | 'direct' | 'dm';
-    name?: string;
-    linkedTaskId?: string | null;
-    memberFirebaseUids: string[];
-  }) => Promise<Conversation | null>;
-  clearConversation: (conversationId: string) => Promise<void>;
-  deleteConversation: (conversationId: string) => Promise<void>;
-  deleteChannel: (conversationId: string) => Promise<void>;
-  addConversationMembers: (conversationId: string, memberFirebaseUids: string[]) => Promise<boolean>;
-  joinConversation: (conversationId: string) => Promise<boolean>;
-  catchUpConversation: (conversationId: string) => Promise<{ summaryId: string; summary: string } | null>;
-  restorePendingCatchUpSummary: (conversationId: string) => Promise<{ summaryId: string; summary: string } | null>;
-  shareCatchUpSummary: (conversationId: string, summaryId: string) => Promise<boolean>;
-  linkTaskToMessage: (messageId: string, taskId: string, taskTitle?: string) => void;
-  // Calls
-  activeCall: ActiveCallSession | null;
-  incomingCall: NormalizedCallRecord | null;
-  startingCall: { callType: 'audio' | 'video'; conversationName: string } | null;
-  callError: string;
-  dismissCallError: () => void;
-  localStream: MediaStream | null;
-  remotePeers: RemotePeerMedia[];
-  startCall: (callType: 'audio' | 'video', targetConversation?: Conversation | null) => Promise<void>;
-  acceptIncomingCall: () => Promise<void>;
-  declineIncomingCall: () => Promise<void>;
-  hangUpCall: () => Promise<void>;
-  toggleMute: () => void;
-  toggleCamera: () => Promise<void>;
-  inviteToCall: (participantUids: string[]) => Promise<void>;
-  joinOngoingCall: (call: NormalizedCallRecord) => Promise<void>;
-}
-
-const MessagesCallContext = createContext<MessagesCallContextValue | null>(null);
-
-declare global {
-  interface Window {
-    io?: (
-      uri: string,
-      opts?: Record<string, unknown>
-    ) => {
-      connected: boolean;
-      auth: Record<string, unknown>;
-      connect: () => void;
-      disconnect: () => void;
-      emit: (event: string, ...args: any[]) => void;
-      on: (event: string, fn: (...args: any[]) => void) => void;
-      off: (event: string, fn?: (...args: any[]) => void) => void;
-    };
-  }
-}
-
-const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' }
-];
 
 let socketScriptPromise: Promise<void> | null = null;
 
@@ -206,250 +71,15 @@ function loadSocketIoClient(): Promise<void> {
   return socketScriptPromise;
 }
 
-function normalizeAttachments(raw: unknown): ChatAttachment[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-    .map((item) => ({
-      ...item,
-      id: typeof item.id === 'string' ? item.id : undefined,
-      name: String(item.name || item.fileName || 'Attachment'),
-      fileName: String(item.fileName || item.name || 'Attachment'),
-      mimeType: String(item.mimeType || item.mime_type || item.type || 'application/octet-stream'),
-      size: Number(item.size || 0),
-      url: typeof item.url === 'string' ? item.url : undefined,
-      dataUrl:
-        typeof item.dataUrl === 'string'
-          ? item.dataUrl
-          : typeof item.data_url === 'string'
-            ? item.data_url
-            : typeof item.data === 'string'
-              ? item.data
-              : undefined,
-      isVoiceNote: Boolean(item.isVoiceNote || item.is_voice_note),
-      durationSeconds: Number(item.durationSeconds ?? item.duration_seconds ?? 0),
-      waveformPeaks: Array.isArray(item.waveformPeaks || item.waveform_peaks)
-        ? ((item.waveformPeaks || item.waveform_peaks) as number[])
-        : undefined
-    }));
-}
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' }
+];
 
-function normalizeReactions(raw: unknown): Record<string, string[]> {
-  if (!raw || typeof raw !== 'object') return {};
-  const result: Record<string, string[]> = {};
-  if (Array.isArray(raw)) {
-    raw.forEach((entry) => {
-      if (!entry || typeof entry !== 'object') return;
-      const reaction = entry as { emoji?: unknown; users?: unknown };
-      const emoji = String(reaction.emoji || '');
-      if (!emoji || !Array.isArray(reaction.users)) return;
-      const users = reaction.users.map((user) => String(user)).filter(Boolean);
-      if (users.length) result[emoji] = users;
-    });
-    return result;
-  }
-  Object.entries(raw as Record<string, unknown>).forEach(([emoji, val]) => {
-    if (Array.isArray(val)) {
-      const uids = val.map((x) => String(x)).filter(Boolean);
-      if (uids.length) result[emoji] = uids;
-    } else if (typeof val === 'number' && val > 0) {
-      result[emoji] = Array.from({ length: val }, (_, idx) => `u_${idx}`);
-    }
-  });
-  return result;
-}
+type UnknownRecord = Record<string, unknown>;
 
-export function normalizeChatMessage(raw: any): ChatMessage {
-  const id = String(raw?.message_id || raw?.messageId || raw?.id || '');
-  const convId = String(raw?.conversation_id || raw?.conversationId || '');
-  const senderUid = String(
-    raw?.sender_firebase_uid || raw?.senderFirebaseUid || raw?.senderId || ''
-  );
-  const replyRaw = raw?.reply_to || raw?.replyTo || null;
-  const replyToId = raw?.reply_to_message_id || raw?.replyToMessageId || replyRaw?.id || null;
-  const forwardedRaw = raw?.forwarded_from || raw?.forwardedFrom || null;
-
-  return {
-    ...raw,
-    id,
-    messageId: id,
-    conversationId: convId,
-    clientMessageId: raw?.client_message_id || raw?.clientMessageId,
-    senderId: senderUid,
-    senderFirebaseUid: senderUid,
-    senderType: raw?.sender_type || raw?.senderType || 'user',
-    senderName: raw?.sender_name || raw?.senderName || raw?.senderEmail || 'Teammate',
-    senderEmail: raw?.sender_email || raw?.senderEmail || '',
-    senderAvatar:
-      raw?.sender_profile_image || raw?.senderProfileImage || raw?.senderAvatar ||
-      ((raw?.sender_type || raw?.senderType) === 'bot' ? '/images/favicon.png' : ''),
-    senderProfileImage:
-      raw?.sender_profile_image || raw?.senderProfileImage || raw?.senderAvatar ||
-      ((raw?.sender_type || raw?.senderType) === 'bot' ? '/images/favicon.png' : ''),
-    body: String(raw?.body ?? raw?.text ?? ''),
-    attachments: normalizeAttachments(raw?.attachments),
-    replyToMessageId: replyToId ? String(replyToId) : null,
-    replyTo: replyRaw
-      ? {
-          id: String(replyRaw.message_id || replyRaw.id || replyToId || ''),
-          senderName: replyRaw.sender_name || replyRaw.senderName || 'Teammate',
-          body: String(replyRaw.body || '')
-        }
-      : null,
-    forwardedFrom: forwardedRaw
-      ? {
-          senderName: forwardedRaw.sender_name || forwardedRaw.senderName || '',
-          conversationName: forwardedRaw.conversation_name || forwardedRaw.conversationName || ''
-        }
-      : null,
-    reactions: normalizeReactions(raw?.reactions),
-    isPinned: Boolean(raw?.is_pinned ?? raw?.isPinned),
-    isDecision: Boolean(raw?.is_decision ?? raw?.isDecision),
-    linkedTaskId: raw?.linked_task_id || raw?.linkedTaskId || null,
-    linkedProjectId: raw?.linked_project_id || raw?.linkedProjectId || null,
-    linkedTaskTitle: raw?.linked_task_title || raw?.linkedTaskTitle || null,
-    readBy: Array.isArray(raw?.read_by || raw?.readBy) ? raw.read_by || raw.readBy : [],
-    readAt: raw?.read_at || raw?.readAt || null,
-    editedAt: raw?.edited_at || raw?.editedAt || null,
-    deletedForEveryone: Boolean(raw?.is_deleted || raw?.deleted_for_everyone || raw?.deletedForEveryone),
-    createdAt: String(raw?.created_at || raw?.createdAt || new Date().toISOString())
-  };
-}
-
-export function normalizeConversation(raw: any): Conversation {
-  const id = String(raw?.conversation_id || raw?.conversationId || raw?.id || '');
-  const type = String(raw?.conversation_type || raw?.type || 'channel').toLowerCase();
-  const membersRaw = Array.isArray(raw?.members)
-    ? raw.members
-    : Array.isArray(raw?.participants)
-      ? raw.participants
-      : [];
-  const participants = membersRaw.map((m: any) => {
-    const uid = String(m?.firebase_uid || m?.firebaseUid || m?.uid || m?.id || '');
-    const name = String(m?.name || m?.displayName || m?.email || 'Teammate');
-    return {
-      ...m,
-      id: uid,
-      uid,
-      firebaseUid: uid,
-      name,
-      email: String(m?.email || ''),
-      avatar: m?.profile_image || m?.profileImage || m?.photoURL || m?.avatar || '',
-      profileImage: m?.profile_image || m?.profileImage || m?.photoURL || m?.avatar || '',
-      initials: m?.initials || getUserInitials(name),
-      tone: m?.tone || 'teal',
-      role: String(m?.role || m?.profession || m?.industry || '').trim(),
-      industry: String(m?.industry || '').trim(),
-      isOnline: Boolean(m?.is_online ?? m?.isOnline),
-      lastSeenAt: m?.last_seen_at || m?.lastSeenAt || null
-    };
-  });
-
-  return {
-    ...raw,
-    id,
-    conversationId: id,
-    type,
-    createdByFirebaseUid: String(raw?.created_by_firebase_uid || raw?.createdByFirebaseUid || ''),
-    name: String(raw?.name || raw?.title || 'Conversation'),
-    title: String(raw?.title || raw?.name || 'Conversation'),
-    projectName: String(raw?.project_name || raw?.projectName || ''),
-    memberCount: Number(raw?.member_count ?? raw?.memberCount ?? 0),
-    projectId: raw?.project_id || raw?.projectId || null,
-    linkedTaskId: raw?.linked_task_id || raw?.linkedTaskId || null,
-    participants,
-    memberUids: Array.isArray(raw?.member_uids || raw?.memberUids)
-      ? raw.member_uids || raw.memberUids
-      : participants.map((p: any) => p.firebaseUid).filter(Boolean),
-    unreadCount: Number(raw?.unread_count ?? raw?.unreadCount ?? 0),
-    unreadCallCount: Number(raw?.unread_call_count ?? raw?.unreadCallCount ?? 0),
-    unreadCallType: String(raw?.unread_call_type ?? raw?.unreadCallType ?? 'audio').toLowerCase(),
-    lastMessageText: String(raw?.latest_message_body ?? raw?.last_message_text ?? raw?.lastMessageText ?? ''),
-    lastMessageAt: String(
-      raw?.latest_message_created_at || raw?.last_message_at || raw?.lastMessageAt || raw?.updated_at || ''
-    )
-  };
-}
-
-export function normalizeCallRecord(raw: any): NormalizedCallRecord {
-  const callId = String(raw?.call_id || raw?.callId || raw?.id || '');
-  const rawType = String(raw?.call_type || raw?.callType || 'audio').toLowerCase();
-  const callType: 'audio' | 'video' = rawType === 'video' ? 'video' : 'audio';
-  const participantsRaw = Array.isArray(raw?.participants) ? raw.participants : [];
-  const participants: NormalizedCallParticipant[] = participantsRaw.map((p: any) => {
-    const uid = String(p?.firebase_uid || p?.firebaseUid || p?.userId || p?.uid || '');
-    const name = String(p?.name || p?.display_name || p?.displayName || p?.email || 'Teammate');
-    return {
-      firebaseUid: uid,
-      name,
-      status: String(p?.status || 'ringing').toLowerCase(),
-      email: p?.email || '',
-      initials: p?.initials || getUserInitials(name),
-      profileImage: p?.profile_image || p?.profileImage || p?.avatar || '',
-      role: p?.role || '',
-      isMuted: Boolean(p?.is_muted ?? p?.muted),
-      isCameraOff: Boolean(p?.is_camera_off ?? p?.cameraOff),
-      invitedAt: p?.invited_at || p?.invitedAt,
-      joinedAt: p?.joined_at || p?.joinedAt
-    };
-  });
-
-  const startedAt = raw?.started_at || raw?.startedAt || raw?.created_at || null;
-  const endedAt = raw?.ended_at || raw?.endedAt || null;
-  const status = String(raw?.status || 'ringing').toLowerCase();
-  let durationSeconds = ['ringing', 'missed', 'declined'].includes(status)
-    ? 0
-    : Number(raw?.duration_seconds ?? raw?.durationSeconds ?? 0);
-  if (!durationSeconds && startedAt && endedAt && ['active', 'ended'].includes(status)) {
-    const startMs = new Date(startedAt).getTime();
-    const endMs = new Date(endedAt).getTime();
-    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
-      durationSeconds = Math.round((endMs - startMs) / 1000);
-    }
-  }
-  return {
-    callId,
-    conversationId: String(raw?.conversation_id || raw?.conversationId || ''),
-    projectId: raw?.project_id || raw?.projectId || null,
-    callType,
-    status,
-    initiatorUid: String(
-      raw?.initiator_uid ||
-      raw?.initiatorUid ||
-      raw?.initiator_firebase_uid ||
-      raw?.caller_uid ||
-      raw?.callerUid ||
-      raw?.initiatorId ||
-      ''
-    ),
-    initiatorName: String(
-      raw?.initiator_name ||
-      raw?.initiatorName ||
-      raw?.caller_name ||
-      raw?.callerName ||
-      raw?.initiatorName ||
-      'Teammate'
-    ),
-    initiatorAvatar: raw?.initiator_profile_image || raw?.initiatorAvatar || '',
-    calleeName: raw?.callee_name || raw?.calleeName || '',
-    calleeAvatar: raw?.callee_profile_image || raw?.calleeAvatar || '',
-    conversationName: raw?.conversation_name || raw?.conversationName || '',
-    conversationType: raw?.conversation_type || raw?.conversationType || '',
-    ringExpiresAt: raw?.ring_expires_at || raw?.ringExpiresAt || null,
-    participantInvitedAt: raw?.participant_invited_at || raw?.participantInvitedAt || null,
-    participantStatus: String(raw?.participant_status || raw?.participantStatus || '').toLowerCase() || null,
-    participants,
-    startedAt,
-    answeredAt: raw?.answered_at || raw?.answeredAt || null,
-    endedAt,
-    durationSeconds,
-    isMissed: status === 'missed' || status === 'declined',
-    missedReason: raw?.missed_reason || raw?.missedReason || '',
-    endReason: raw?.end_reason || raw?.endReason || '',
-    iceServers: Array.isArray(raw?.ice_servers || raw?.iceServers)
-      ? raw.ice_servers || raw.iceServers
-      : undefined
-  };
+function toRecord(value: unknown): UnknownRecord {
+  return value && typeof value === 'object' ? (value as UnknownRecord) : {};
 }
 
 export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -484,71 +114,194 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   // Call state
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [incomingCall, setIncomingCall] = useState<NormalizedCallRecord | null>(null);
-  const [startingCall, setStartingCall] = useState<{
-    callType: 'audio' | 'video';
-    conversationName: string;
-  } | null>(null);
+  const [startingCall, setStartingCall] =
+    useState<MessagesCallContextValue['startingCall']>(null);
   const [callError, setCallError] = useState('');
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remotePeers, setRemotePeers] = useState<RemotePeerMedia[]>([]);
 
-  const socketRef = useRef<ReturnType<NonNullable<typeof window.io>> | null>(null);
+  const socketRef = useRef<SocketIoClient | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
-  activeConversationIdRef.current = activeConversationId;
   const activeViewRef = useRef(activeView);
-  activeViewRef.current = activeView;
   const conversationsRef = useRef<Conversation[]>([]);
-  conversationsRef.current = conversations;
   const teammatesRef = useRef<TeammateRecord[]>([]);
   const activeCallRef = useRef<ActiveCallSession | null>(null);
-  activeCallRef.current = activeCall;
   const incomingCallRef = useRef<NormalizedCallRecord | null>(null);
-  incomingCallRef.current = incomingCall;
+  const startingCallRef = useRef<MessagesCallContextValue['startingCall']>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
-  localStreamRef.current = localStream;
   const reactionVersionRef = useRef(new Map<string, number>());
 
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const makingOfferRef = useRef<Map<string, boolean>>(new Map());
   const iceRestartingRef = useRef<Set<string>>(new Set());
   const pendingIceCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const ringAudioRef = useRef<HTMLAudioElement | null>(null);
   const ringAudioBlockedRef = useRef(false);
   const ringAudioTimerRef = useRef<number | null>(null);
-  const ringAudioCountRef = useRef(0);
-  const ringSynthStopRef = useRef<(() => void) | null>(null);
   const seenUnreadMessageIdsRef = useRef<Set<string>>(new Set());
+  const startCallSeqRef = useRef(0);
+  const startCallCancelledRef = useRef(false);
+  const acceptingCallRef = useRef(false);
+  const joiningCallRef = useRef(false);
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
+
+  useEffect(() => {
+    activeConversationIdRef.current = activeConversationId;
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    activeViewRef.current = activeView;
+  }, [activeView]);
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
+
+  useEffect(() => {
+    incomingCallRef.current = incomingCall;
+  }, [incomingCall]);
+
+  useEffect(() => {
+    startingCallRef.current = startingCall;
+  }, [startingCall]);
+
+  useEffect(() => {
+    localStreamRef.current = localStream;
+  }, [localStream]);
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) || null,
     [conversations, activeConversationId]
   );
 
+  const resolvePersonProfileImage = useCallback(
+    (uid?: string, existingAvatar?: string, conversationId?: string): string => {
+      if (existingAvatar) return existingAvatar;
+      const cleanUid = String(uid || '').trim();
+      if (!cleanUid) return '';
+      if (cleanUid === currentUid) {
+        return getAvatarSource(currentUser);
+      }
+      const matchedConversation = conversationId
+        ? conversationsRef.current.find((c) => c.id === conversationId)
+        : null;
+      const convParticipant = matchedConversation?.participants?.find(
+        (p) => p.firebaseUid === cleanUid
+      );
+      if (convParticipant) {
+        const avatar = getAvatarSource(convParticipant);
+        if (avatar) return avatar;
+      }
+      const teammate = teammatesRef.current.find((t) => t.firebaseUid === cleanUid);
+      if (teammate?.profileImage) return teammate.profileImage;
+      for (const conv of conversationsRef.current) {
+        const participant = conv.participants?.find((p) => p.firebaseUid === cleanUid);
+        const avatar = participant ? getAvatarSource(participant) : '';
+        if (avatar) return avatar;
+      }
+      return '';
+    },
+    [currentUid, currentUser]
+  );
+
+  // Enrich normalized call with conversation details & participant profile pictures when omitted by backend
+  const enrichCallRecord = useCallback(
+    (rawInput: unknown): NormalizedCallRecord => {
+      const call = normalizeCallRecord(rawInput);
+      const matchedConversation = call.conversationId
+        ? conversationsRef.current.find((c) => c.id === call.conversationId)
+        : undefined;
+      if (!call.conversationType) {
+        if (matchedConversation?.type) {
+          call.conversationType = String(matchedConversation.type).toLowerCase();
+        } else if (call.participants.length > 2) {
+          call.conversationType = 'group';
+        }
+      }
+      if (!call.conversationName && call.conversationId) {
+        if (matchedConversation?.name || matchedConversation?.title) {
+          call.conversationName = String(
+            matchedConversation.name || matchedConversation.title || ''
+          );
+        }
+      }
+
+      if (call.participants.length) {
+        call.participants = call.participants.map((participant) => ({
+          ...participant,
+          profileImage: resolvePersonProfileImage(
+            participant.firebaseUid,
+            participant.profileImage,
+            call.conversationId
+          )
+        }));
+      }
+
+      call.initiatorAvatar = resolvePersonProfileImage(
+        call.initiatorUid,
+        call.initiatorAvatar,
+        call.conversationId
+      );
+
+      const fallbackCalleeUid =
+        call.calleeUid ||
+        call.participants.find((p) => p.firebaseUid && p.firebaseUid !== call.initiatorUid)
+          ?.firebaseUid ||
+        matchedConversation?.participants?.find(
+          (p) => p.firebaseUid && p.firebaseUid !== call.initiatorUid
+        )?.firebaseUid ||
+        '';
+      if (fallbackCalleeUid) {
+        call.calleeUid = fallbackCalleeUid;
+      }
+      call.calleeAvatar = resolvePersonProfileImage(
+        fallbackCalleeUid,
+        call.calleeAvatar,
+        call.conversationId
+      );
+
+      return call;
+    },
+    [resolvePersonProfileImage]
+  );
+
   // Compute teammates merging project members, accessibleMembers, and conversation participants + live presence
   const teammates = useMemo<TeammateRecord[]>(() => {
     const map = new Map<string, TeammateRecord>();
-    const addPerson = (raw: any) => {
-      const uid = String(raw?.firebaseUid || raw?.firebase_uid || raw?.uid || '').trim();
+    const addPerson = (rawInput: unknown) => {
+      const raw = toRecord(rawInput);
+      const uid = String(raw.firebaseUid || raw.firebase_uid || raw.uid || '').trim();
       if (!uid || uid === currentUid) return;
       const existing = map.get(uid);
       const presence = presenceMap[uid];
-      const name = String(raw?.name || raw?.displayName || existing?.name || raw?.email || 'Teammate');
+      const name = String(
+        raw.name || raw.displayName || existing?.name || raw.email || 'Teammate'
+      );
       const isOnline =
         presence !== undefined
           ? presence.isOnline
-          : Boolean(raw?.isOnline ?? raw?.is_online ?? existing?.isOnline);
+          : Boolean(raw.isOnline ?? raw.is_online ?? existing?.isOnline);
       const lastSeenAt =
-        presence?.lastSeenAt ?? raw?.lastSeenAt ?? raw?.last_seen_at ?? existing?.lastSeenAt ?? null;
+        presence?.lastSeenAt ??
+        (typeof raw.lastSeenAt === 'string'
+          ? raw.lastSeenAt
+          : typeof raw.last_seen_at === 'string'
+            ? raw.last_seen_at
+            : existing?.lastSeenAt ?? null);
       map.set(uid, {
         firebaseUid: uid,
         name,
-        email: String(raw?.email || existing?.email || ''),
-        role: String(raw?.role || existing?.role || 'Member'),
+        email: String(raw.email || existing?.email || ''),
+        role: String(raw.role || existing?.role || 'Member'),
         profileImage: getAvatarSource(raw) || existing?.profileImage || '',
-        initials: raw?.initials || existing?.initials || getUserInitials(name),
-        tone: raw?.tone || existing?.tone || 'teal',
+        initials: String(raw.initials || existing?.initials || getUserInitials(name)),
+        tone: String(raw.tone || existing?.tone || 'teal'),
         isOnline,
         lastSeenAt
       });
@@ -578,7 +331,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       return a.name.localeCompare(b.name);
     });
   }, [projects, accessibleMembers, conversations, currentUid, presenceMap]);
-  teammatesRef.current = teammates;
+
+  useEffect(() => {
+    teammatesRef.current = teammates;
+  }, [teammates]);
 
   // Update total unread count badge in DashboardContext whenever conversations change
   useEffect(() => {
@@ -592,10 +348,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setMessagesUnreadCount(total);
   }, [conversations, setMessagesUnreadCount]);
 
-  // Ringtone helpers
+  // Unified original ringtone player for both outgoing (caller) and incoming (callee) ringing
   const stopRingtone = useCallback(() => {
     ringAudioBlockedRef.current = false;
-    ringAudioCountRef.current = 0;
     if (ringAudioTimerRef.current !== null) {
       window.clearTimeout(ringAudioTimerRef.current);
       ringAudioTimerRef.current = null;
@@ -604,53 +359,73 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       try {
         ringAudioRef.current.pause();
         ringAudioRef.current.currentTime = 0;
+        ringAudioRef.current.src = '';
       } catch {
-        // ignore
+        // ignore audio teardown error
       }
       ringAudioRef.current = null;
     }
-    if (ringSynthStopRef.current) {
-      ringSynthStopRef.current();
-      ringSynthStopRef.current = null;
-    }
   }, []);
 
-  const startRingtone = useCallback(() => {
-    stopRingtone();
-    if (!collabSettings.soundNotifs) return;
-    try {
-      const audio = new Audio(CALL_RINGTONE_URL);
-      audio.loop = false;
-      audio.volume = 0.72;
-      audio.preload = 'auto';
-      ringAudioRef.current = audio;
-      const playNextRing = () => {
-        if (ringAudioRef.current !== audio || ringAudioCountRef.current >= CALL_RINGBACK_COUNT) return;
-        ringAudioCountRef.current += 1;
-        audio.currentTime = 0;
-        void audio.play().then(
-          () => {
-            ringAudioBlockedRef.current = false;
-          },
-          () => {
-            ringAudioBlockedRef.current = true;
-          }
-        );
-        if (ringAudioCountRef.current < CALL_RINGBACK_COUNT) {
-          ringAudioTimerRef.current = window.setTimeout(playNextRing, CALL_RINGBACK_INTERVAL_MS);
+  const startRingtone = useCallback(
+    (options?: { restart?: boolean }) => {
+      if (!collabSettings.soundNotifs) return;
+      const existingAudio = ringAudioRef.current;
+      if (existingAudio && !options?.restart && !existingAudio.paused) {
+        return;
+      }
+      stopRingtone();
+      try {
+        const audio = new Audio(CALL_RINGTONE_URL);
+        audio.loop = true;
+        audio.volume = 0.85;
+        audio.preload = 'auto';
+        ringAudioRef.current = audio;
+
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.then === 'function') {
+          void playPromise.then(
+            () => {
+              if (ringAudioRef.current === audio) {
+                ringAudioBlockedRef.current = false;
+              }
+            },
+            () => {
+              if (ringAudioRef.current === audio) {
+                ringAudioBlockedRef.current = true;
+              }
+            }
+          );
         }
-      };
-      playNextRing();
-    } catch {
-      // ignore
-    }
-  }, [collabSettings.soundNotifs, stopRingtone]);
+
+        ringAudioTimerRef.current = window.setTimeout(() => {
+          if (ringAudioRef.current === audio) {
+            stopRingtone();
+          }
+        }, CALL_RING_DURATION_MS + 1000);
+      } catch {
+        ringAudioBlockedRef.current = true;
+      }
+    },
+    [collabSettings.soundNotifs, stopRingtone]
+  );
+
+  // Retry blocked autoplay ringtone on first pointer/keyboard interaction while ringing
+  const isActivelyRinging = Boolean(
+    incomingCall ||
+      startingCall ||
+      (activeCall?.isOutgoing && activeCall.call.status === 'ringing')
+  );
 
   useEffect(() => {
-    if (!incomingCall || !collabSettings.soundNotifs) return;
+    if (!isActivelyRinging || !collabSettings.soundNotifs) return;
     const retryBlockedRingtone = () => {
       const audio = ringAudioRef.current;
-      if (!audio || !ringAudioBlockedRef.current) return;
+      if (!audio) {
+        startRingtone({ restart: false });
+        return;
+      }
+      if (!ringAudioBlockedRef.current && !audio.paused) return;
       void audio.play().then(
         () => {
           ringAudioBlockedRef.current = false;
@@ -664,90 +439,24 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       document.removeEventListener('pointerdown', retryBlockedRingtone);
       document.removeEventListener('keydown', retryBlockedRingtone);
     };
-  }, [incomingCall?.callId, collabSettings.soundNotifs]);
-
-  const startRingback = useCallback(() => {
-    stopRingtone();
-    if (!collabSettings.soundNotifs) return;
-    try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const context = new AudioCtx();
-      const gain = context.createGain();
-      const lowTone = context.createOscillator();
-      const highTone = context.createOscillator();
-      let stopped = false;
-      let ringCount = 0;
-      let timer: number | null = null;
-      const isContextRunning = () => context.state === 'running';
-
-      gain.gain.value = 0.0001;
-      lowTone.type = 'sine';
-      lowTone.frequency.value = 440;
-      highTone.type = 'sine';
-      highTone.frequency.value = 480;
-      lowTone.connect(gain);
-      highTone.connect(gain);
-      gain.connect(context.destination);
-      lowTone.start();
-      highTone.start();
-
-      const scheduleRing = async () => {
-        if (stopped || ringCount >= CALL_RINGBACK_COUNT) return;
-        if (!isContextRunning()) {
-          try {
-            await context.resume();
-          } catch (error) {
-            console.error('Unable to resume the outgoing call ringback:', error);
-          }
-          if (stopped) return;
-          if (!isContextRunning()) {
-            timer = window.setTimeout(() => { void scheduleRing(); }, CALL_RINGBACK_INTERVAL_MS);
-            return;
-          }
-        }
-
-        const now = context.currentTime;
-        gain.gain.cancelScheduledValues(now);
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(0.055, now + 0.1);
-        gain.gain.setValueAtTime(0.055, now + 1.8);
-        gain.gain.linearRampToValueAtTime(0.0001, now + 1.9);
-        ringCount += 1;
-        if (ringCount < CALL_RINGBACK_COUNT) {
-          timer = window.setTimeout(() => { void scheduleRing(); }, CALL_RINGBACK_INTERVAL_MS);
-        }
-      };
-      ringSynthStopRef.current = () => {
-        stopped = true;
-        if (timer !== null) window.clearTimeout(timer);
-        try {
-          lowTone.stop();
-          highTone.stop();
-        } catch {
-          // ignore
-        }
-        void context.close().catch((error) => {
-          console.error('Unable to close outgoing call ringback audio:', error);
-        });
-      };
-      void scheduleRing();
-    } catch {
-      console.error('Unable to initialize outgoing call ringback audio.');
-    }
-  }, [collabSettings.soundNotifs, stopRingtone]);
+  }, [isActivelyRinging, collabSettings.soundNotifs, startRingtone]);
 
   // WebRTC cleanup helper
   const cleanupWebRtc = useCallback(() => {
     stopRingtone();
     peerConnectionsRef.current.forEach((pc) => {
       try {
+        pc.onnegotiationneeded = null;
+        pc.onicecandidate = null;
+        pc.ontrack = null;
+        pc.onconnectionstatechange = null;
         pc.close();
       } catch {
         // ignore
       }
     });
     peerConnectionsRef.current.clear();
+    makingOfferRef.current.clear();
     iceRestartingRef.current.clear();
     pendingIceCandidatesRef.current.clear();
     remoteStreamsRef.current.clear();
@@ -760,6 +469,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           // ignore
         }
       });
+      localStreamRef.current = null;
       setLocalStream(null);
     }
   }, [stopRingtone]);
@@ -803,8 +513,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         const conversationType = conversationsRef.current.find(
           (conversation) => conversation.id === conversationId
         )?.type;
-        const shouldLoadCallHistory =
-          ['direct', 'dm', 'group'].includes(String(conversationType || '').toLowerCase());
+        const shouldLoadCallHistory = ['direct', 'dm', 'group'].includes(
+          String(conversationType || '').toLowerCase()
+        );
         const [msgRes, callRes] = await Promise.all([
           api.get(`/messages/conversations/${encodeURIComponent(conversationId)}/messages?limit=100`),
           shouldLoadCallHistory
@@ -814,11 +525,15 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             : Promise.resolve(null)
         ]);
         const rawMsgs = msgRes?.data?.messages || [];
-        const normalizedMsgs = Array.isArray(rawMsgs)
-          ? rawMsgs
-              .map(normalizeChatMessage)
-              .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
-          : [];
+        const dedupedMsgs = new Map<string, ChatMessage>();
+        if (Array.isArray(rawMsgs)) {
+          rawMsgs.map(normalizeChatMessage).forEach((m) => {
+            if (m.id) dedupedMsgs.set(m.id, m);
+          });
+        }
+        const normalizedMsgs = [...dedupedMsgs.values()].sort(
+          (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+        );
         if (activeConversationIdRef.current !== conversationId) return;
         setMessages(normalizedMsgs);
         const nextCursor =
@@ -829,14 +544,20 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         );
 
         const rawCalls = callRes?.data?.calls || [];
-        setCallHistory(Array.isArray(rawCalls) ? rawCalls.map(normalizeCallRecord) : []);
+        const dedupedCalls = new Map<string, NormalizedCallRecord>();
+        if (Array.isArray(rawCalls)) {
+          rawCalls.map(enrichCallRecord).forEach((c) => {
+            if (c.callId) dedupedCalls.set(c.callId, c);
+          });
+        }
+        setCallHistory([...dedupedCalls.values()]);
         if (shouldLoadCallHistory && callRes) {
           await markCallHistoryRead(conversationId);
         }
-        markConversationRead(conversationId);
-      } catch (err: any) {
+        void markConversationRead(conversationId);
+      } catch (err: unknown) {
         if (activeConversationIdRef.current === conversationId) {
-          setMessagesError(err?.message || 'Unable to load conversation messages.');
+          setMessagesError(getErrorMessage(err, 'Unable to load conversation messages.'));
         }
       } finally {
         if (activeConversationIdRef.current === conversationId) {
@@ -844,7 +565,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         }
       }
     },
-    [markCallHistoryRead, markConversationRead]
+    [enrichCallRecord, markCallHistoryRead, markConversationRead]
   );
 
   const selectConversation = useCallback(
@@ -869,7 +590,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
       setOlderMessagesCursor(null);
       setHasOlderMessages(false);
-      fetchConversationThread(conversationId);
+      void fetchConversationThread(conversationId);
     },
     [fetchConversationThread]
   );
@@ -880,16 +601,19 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setMessagesError('');
       try {
         const res = await api.get('/messages/conversations');
-        const list = Array.isArray(res?.data?.conversations)
+        const listRaw = Array.isArray(res?.data?.conversations)
           ? res.data.conversations.map(normalizeConversation)
           : [];
-        setConversations(list);
+        const dedupedList = [...new Map<string, Conversation>(
+          listRaw.filter((c: Conversation) => Boolean(c.id)).map((c: Conversation) => [c.id, c])
+        ).values()];
+        setConversations(dedupedList);
 
         // Seed initial presence map
         setPresenceMap((prev) => {
           const next = { ...prev };
-          list.forEach((conv: Conversation) => {
-            (conv.participants || []).forEach((p: any) => {
+          dedupedList.forEach((conv) => {
+            (conv.participants || []).forEach((p) => {
               if (p.firebaseUid) {
                 next[p.firebaseUid] = {
                   isOnline: Boolean(p.isOnline),
@@ -901,17 +625,17 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           return next;
         });
 
-        if (selectLatest && list.length && !activeConversationIdRef.current) {
-          selectConversation(list[0].id);
+        if (selectLatest && dedupedList.length && !activeConversationIdRef.current) {
+          selectConversation(dedupedList[0].id);
         } else if (
           activeConversationIdRef.current &&
-          !list.some((c: Conversation) => c.id === activeConversationIdRef.current)
+          !dedupedList.some((c) => c.id === activeConversationIdRef.current)
         ) {
-          selectConversation(list[0]?.id || null);
+          selectConversation(dedupedList[0]?.id || null);
         }
-        return list;
-      } catch (err: any) {
-        setMessagesError(err?.message || 'Unable to load conversations.');
+        return dedupedList;
+      } catch (err: unknown) {
+        setMessagesError(getErrorMessage(err, 'Unable to load conversations.'));
         return [];
       } finally {
         setLoadingConversations(false);
@@ -928,14 +652,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       !hasOlderMessages ||
       !olderMessagesCursor ||
       !messages.length
-    ) return;
+    ) {
+      return;
+    }
     setLoadingOlderMessages(true);
     try {
       const res = await api.get(
         `/messages/conversations/${encodeURIComponent(convId)}/messages?limit=100&before=${encodeURIComponent(olderMessagesCursor)}`
       );
       if (activeConversationIdRef.current !== convId) return;
-      const older = Array.isArray(res?.data?.messages)
+      const older: ChatMessage[] = Array.isArray(res?.data?.messages)
         ? res.data.messages.map(normalizeChatMessage)
         : [];
       const nextCursor =
@@ -947,14 +673,14 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (older.length) {
         setMessages((prev) => {
           const existingIds = new Set(prev.map((m) => m.id));
-          const merged = [...older.filter((m: ChatMessage) => !existingIds.has(m.id)), ...prev];
+          const merged = [...older.filter((m) => m.id && !existingIds.has(m.id)), ...prev];
           return merged.sort(
             (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
           );
         });
       }
-    } catch (err: any) {
-      showDashboardToast(err?.message || 'Unable to load earlier messages.', 'error');
+    } catch (err: unknown) {
+      showDashboardToast(getErrorMessage(err, 'Unable to load earlier messages.'), 'error');
     } finally {
       setLoadingOlderMessages(false);
     }
@@ -1039,13 +765,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           );
         }
         return saved;
-      } catch (err: any) {
+      } catch (err: unknown) {
         setMessages((prev) =>
           prev.map((m) =>
             m.clientMessageId === clientMessageId ? { ...m, optimistic: false, failed: true } : m
           )
         );
-        showDashboardToast(err?.message || 'Unable to send message.', 'error');
+        showDashboardToast(getErrorMessage(err, 'Unable to send message.'), 'error');
         return null;
       }
     },
@@ -1069,8 +795,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               : m
           )
         );
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to edit message.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to edit message.'), 'error');
       }
     },
     [showDashboardToast]
@@ -1091,13 +817,15 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       reactionVersionRef.current.set(versionKey, version);
 
       if (currentUid && currentMessage) {
-        setMessages((previousMessages) => previousMessages.map((message) => {
-          if (message.id !== messageId) return message;
-          const reactions = { ...(message.reactions || {}) };
-          if (nextUsers.length) reactions[emoji] = nextUsers;
-          else delete reactions[emoji];
-          return { ...message, reactions };
-        }));
+        setMessages((previousMessages) =>
+          previousMessages.map((message) => {
+            if (message.id !== messageId) return message;
+            const reactions = { ...(message.reactions || {}) };
+            if (nextUsers.length) reactions[emoji] = nextUsers;
+            else delete reactions[emoji];
+            return { ...message, reactions };
+          })
+        );
       }
 
       try {
@@ -1112,18 +840,20 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         if (reactionVersionRef.current.get(versionKey) === version) {
           reactionVersionRef.current.delete(versionKey);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (reactionVersionRef.current.get(versionKey) === version) {
           reactionVersionRef.current.delete(versionKey);
-          setMessages((previousMessages) => previousMessages.map((message) => {
-            if (message.id !== messageId) return message;
-            const reactions = { ...(message.reactions || {}) };
-            if (previousUsers.length) reactions[emoji] = previousUsers;
-            else delete reactions[emoji];
-            return { ...message, reactions };
-          }));
+          setMessages((previousMessages) =>
+            previousMessages.map((message) => {
+              if (message.id !== messageId) return message;
+              const reactions = { ...(message.reactions || {}) };
+              if (previousUsers.length) reactions[emoji] = previousUsers;
+              else delete reactions[emoji];
+              return { ...message, reactions };
+            })
+          );
         }
-        showDashboardToast(err?.message || 'Unable to update reaction.', 'error');
+        showDashboardToast(getErrorMessage(err, 'Unable to update reaction.'), 'error');
       }
     },
     [currentUid, messages, showDashboardToast]
@@ -1142,8 +872,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? updated || { ...m, isPinned: pinned } : m))
         );
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to pin message.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to pin message.'), 'error');
       }
     },
     [showDashboardToast]
@@ -1162,8 +892,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setMessages((prev) =>
           prev.map((m) => (m.id === messageId ? updated || { ...m, isDecision } : m))
         );
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to update decision marker.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to update decision marker.'), 'error');
       }
     },
     [showDashboardToast]
@@ -1189,8 +919,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             )
           );
         }
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to delete message.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to delete message.'), 'error');
       }
     },
     [showDashboardToast]
@@ -1215,10 +945,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         );
         showDashboardToast('Message forwarded.', 'success');
         if (targetConversationId === activeConversationIdRef.current) {
-          fetchConversationThread(targetConversationId);
+          void fetchConversationThread(targetConversationId);
         }
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to forward message.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to forward message.'), 'error');
       }
     },
     [fetchConversationThread, showDashboardToast]
@@ -1234,22 +964,23 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }): Promise<Conversation | null> => {
       try {
         const type = payload.type === 'dm' ? 'direct' : payload.type;
-        const actorUid = firebaseUser?.uid || currentUser.uid || '';
-        const requestedProjectId = typeof payload.projectId === 'string'
-          ? payload.projectId.trim()
-          : '';
+        const requestedProjectId =
+          typeof payload.projectId === 'string' ? payload.projectId.trim() : '';
         const directRecipientUid = payload.memberFirebaseUids[0];
-        const sharedProject = type === 'direct' && !requestedProjectId && directRecipientUid
-          ? projects.find((project) => {
-              const projectMemberUids = new Set([
-                project.creatorFirebaseUid,
-                ...(project.acceptedMembers || []).map(
-                  (member) => member.firebaseUid || member.firebase_uid || member.uid
-                )
-              ].filter((uid): uid is string => Boolean(uid)));
-              return projectMemberUids.has(actorUid) && projectMemberUids.has(directRecipientUid);
-            })
-          : undefined;
+        const sharedProject =
+          type === 'direct' && !requestedProjectId && directRecipientUid
+            ? projects.find((project) => {
+                const projectMemberUids = new Set(
+                  [
+                    project.creatorFirebaseUid,
+                    ...(project.acceptedMembers || []).map(
+                      (member) => member.firebaseUid || member.firebase_uid || member.uid
+                    )
+                  ].filter((uid): uid is string => Boolean(uid))
+                );
+                return projectMemberUids.has(currentUid) && projectMemberUids.has(directRecipientUid);
+              })
+            : undefined;
         const projectId = requestedProjectId || sharedProject?.projectId || undefined;
         if (type === 'direct' && !projectId) {
           showDashboardToast('You need a shared project to start a direct message.', 'info');
@@ -1269,33 +1000,38 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           });
           selectConversation(conv.id);
 
-          void api.get('/messages/conversations').then((conversationsRes) => {
-            const refreshedConversations = Array.isArray(conversationsRes?.data?.conversations)
-              ? conversationsRes.data.conversations.map(normalizeConversation)
-              : [];
-            const refreshedConversation = refreshedConversations.find(
-              (conversation: Conversation) => conversation.id === conv.id
-            );
-            if (!refreshedConversation) return;
-
-            setConversations((previous) =>
-              previous.map((conversation) =>
-                conversation.id === refreshedConversation.id
-                  ? refreshedConversation
-                  : conversation
+          void api
+            .get('/messages/conversations')
+            .then((conversationsRes) => {
+              const refreshedConversations: Conversation[] = Array.isArray(
+                conversationsRes?.data?.conversations
               )
-            );
-          }).catch(() => {
-            // Keep the created conversation if background hydration fails.
-          });
+                ? conversationsRes.data.conversations.map(normalizeConversation)
+                : [];
+              const refreshedConversation = refreshedConversations.find(
+                (conversation) => conversation.id === conv.id
+              );
+              if (!refreshedConversation) return;
+
+              setConversations((previous) =>
+                previous.map((conversation) =>
+                  conversation.id === refreshedConversation.id
+                    ? refreshedConversation
+                    : conversation
+                )
+              );
+            })
+            .catch(() => {
+              // Keep the created conversation if background hydration fails.
+            });
         }
         return conv;
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to create conversation.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to create conversation.'), 'error');
         return null;
       }
     },
-    [currentUser.uid, firebaseUser?.uid, projects, selectConversation, showDashboardToast]
+    [currentUid, projects, selectConversation, showDashboardToast]
   );
 
   const clearConversation = useCallback(
@@ -1314,8 +1050,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           )
         );
         showDashboardToast('Messages and calls cleared for you.', 'success');
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to clear chat.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to clear chat.'), 'error');
       }
     },
     [showDashboardToast]
@@ -1331,8 +1067,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           selectConversation(remaining[0]?.id || null);
         }
         showDashboardToast('Conversation deleted.', 'success');
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to delete conversation.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to delete conversation.'), 'error');
       }
     },
     [selectConversation, showDashboardToast]
@@ -1342,14 +1078,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     async (conversationId: string) => {
       try {
         await api.delete(`/messages/conversations/${encodeURIComponent(conversationId)}/channel`);
-        const remaining = conversationsRef.current.filter((conversation) => conversation.id !== conversationId);
+        const remaining = conversationsRef.current.filter(
+          (conversation) => conversation.id !== conversationId
+        );
         setConversations(remaining);
         if (activeConversationIdRef.current === conversationId) {
           selectConversation(remaining[0]?.id || null);
         }
         showDashboardToast('Channel deleted.', 'success');
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to delete channel.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to delete channel.'), 'error');
       }
     },
     [selectConversation, showDashboardToast]
@@ -1365,14 +1103,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         const rawConversation = res?.data?.conversation;
         if (rawConversation) {
           const updated = normalizeConversation(rawConversation);
-          setConversations((previous) => previous.map((conversation) =>
-            conversation.id === conversationId ? updated : conversation
-          ));
+          setConversations((previous) =>
+            previous.map((conversation) =>
+              conversation.id === conversationId ? updated : conversation
+            )
+          );
         }
         showDashboardToast('Members added to channel.', 'success');
         return true;
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to add channel members.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to add channel members.'), 'error');
         return false;
       }
     },
@@ -1392,39 +1132,47 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setConversations((previous) => {
           const exists = previous.some((conversation) => conversation.id === conversationId);
           return exists
-            ? previous.map((conversation) => conversation.id === conversationId ? joinedConversation : conversation)
+            ? previous.map((conversation) =>
+                conversation.id === conversationId ? joinedConversation : conversation
+              )
             : [joinedConversation, ...previous];
         });
         selectConversation(conversationId);
         showDashboardToast('Joined conversation.', 'success');
         return true;
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to join conversation.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to join conversation.'), 'error');
         return false;
       }
     },
     [selectConversation, showDashboardToast]
   );
 
-  const catchUpConversation = useCallback(async (conversationId: string) => {
-    try {
-      const response = await api.post(
-        `/messages/conversations/${encodeURIComponent(conversationId)}/catch-up`,
-        {}
-      );
-      if (!response?.data?.hasSummary || !response?.data?.summaryId || !response?.data?.summary) {
-        showDashboardToast('There are no new messages to catch up on.', 'info');
+  const catchUpConversation = useCallback(
+    async (conversationId: string) => {
+      try {
+        const response = await api.post(
+          `/messages/conversations/${encodeURIComponent(conversationId)}/catch-up`,
+          {}
+        );
+        if (!response?.data?.hasSummary || !response?.data?.summaryId || !response?.data?.summary) {
+          showDashboardToast('There are no new messages to catch up on.', 'info');
+          return null;
+        }
+        return {
+          summaryId: String(response.data.summaryId),
+          summary: String(response.data.summary)
+        };
+      } catch (error: unknown) {
+        showDashboardToast(
+          getErrorMessage(error, 'Unable to catch up on this conversation.'),
+          'error'
+        );
         return null;
       }
-      return {
-        summaryId: String(response.data.summaryId),
-        summary: String(response.data.summary)
-      };
-    } catch (error: any) {
-      showDashboardToast(error?.message || 'Unable to catch up on this conversation.', 'error');
-      return null;
-    }
-  }, [showDashboardToast]);
+    },
+    [showDashboardToast]
+  );
 
   const restorePendingCatchUpSummary = useCallback(async (conversationId: string) => {
     try {
@@ -1443,34 +1191,46 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
   }, []);
 
-  const shareCatchUpSummary = useCallback(async (conversationId: string, summaryId: string) => {
-    try {
-      const response = await api.post(
-        `/messages/conversations/${encodeURIComponent(conversationId)}/catch-up/share`,
-        { summaryId }
-      );
-      const rawMessage = response?.data?.message;
-      if (!rawMessage) throw new Error('The shared summary was not returned by the server.');
-      const botMessage = normalizeChatMessage(rawMessage);
-      setMessages((previous) => {
-        if (previous.some((message) => message.id === botMessage.id)) return previous;
-        if (activeConversationIdRef.current !== conversationId) return previous;
-        return [...previous, botMessage].sort(
-          (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  const shareCatchUpSummary = useCallback(
+    async (conversationId: string, summaryId: string) => {
+      try {
+        const response = await api.post(
+          `/messages/conversations/${encodeURIComponent(conversationId)}/catch-up/share`,
+          { summaryId }
         );
-      });
-      setConversations((previous) => previous.map((conversation) =>
-        conversation.id === conversationId
-          ? { ...conversation, lastMessageText: botMessage.body, lastMessageAt: botMessage.createdAt }
-          : conversation
-      ));
-      showDashboardToast('Catch Me Up summary shared to the conversation.', 'success');
-      return true;
-    } catch (error: any) {
-      showDashboardToast(error?.message || 'Unable to share the Catch Me Up summary.', 'error');
-      return false;
-    }
-  }, [showDashboardToast]);
+        const rawMessage = response?.data?.message;
+        if (!rawMessage) throw new Error('The shared summary was not returned by the server.');
+        const botMessage = normalizeChatMessage(rawMessage);
+        setMessages((previous) => {
+          if (previous.some((message) => message.id === botMessage.id)) return previous;
+          if (activeConversationIdRef.current !== conversationId) return previous;
+          return [...previous, botMessage].sort(
+            (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+          );
+        });
+        setConversations((previous) =>
+          previous.map((conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  lastMessageText: botMessage.body,
+                  lastMessageAt: botMessage.createdAt
+                }
+              : conversation
+          )
+        );
+        showDashboardToast('Catch Me Up summary shared to the conversation.', 'success');
+        return true;
+      } catch (error: unknown) {
+        showDashboardToast(
+          getErrorMessage(error, 'Unable to share the Catch Me Up summary.'),
+          'error'
+        );
+        return false;
+      }
+    },
+    [showDashboardToast]
+  );
 
   const linkTaskToMessage = useCallback(
     (messageId: string, taskId: string, taskTitle?: string) => {
@@ -1492,33 +1252,60 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return DEFAULT_ICE_SERVERS;
   }, []);
 
-  const emitCallSignal = useCallback((
-    payload: {
+  const waitForConnectedSocket = useCallback((timeoutMs = 8000) => {
+    return new Promise<SocketIoClient>((resolve, reject) => {
+      const startMs = Date.now();
+      const poll = () => {
+        const socket = socketRef.current;
+        if (socket?.connected) {
+          resolve(socket);
+          return;
+        }
+        if (Date.now() - startMs >= timeoutMs) {
+          reject(new Error('Call signaling is unavailable.'));
+          return;
+        }
+        window.setTimeout(poll, 120);
+      };
+      poll();
+    });
+  }, []);
+
+  const emitCallSignal = useCallback(
+    async (payload: {
       conversationId: string;
       callId: string;
       targetUid: string;
       signal:
         | { type: 'offer' | 'answer'; sdp: string }
         | { type: 'candidate'; candidate: RTCIceCandidateInit };
-    }
-  ) => new Promise<void>((resolve, reject) => {
-    const socket = socketRef.current;
-    if (!socket?.connected) {
-      reject(new Error('Call signaling is disconnected.'));
-      return;
-    }
-    const timeout = window.setTimeout(() => {
-      reject(new Error('Call signaling timed out.'));
-    }, 10000);
-    socket.emit('call:signal', payload, (response: any) => {
-      window.clearTimeout(timeout);
-      if (response?.success) {
-        resolve();
-      } else {
-        reject(new Error(response?.message || 'The call signal was rejected.'));
-      }
-    });
-  }), []);
+    }) => {
+      const socket = socketRef.current?.connected
+        ? socketRef.current
+        : await waitForConnectedSocket(5000);
+      await new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => {
+          reject(new Error('Call signaling timed out.'));
+        }, 10000);
+        socket.emit('call:signal', payload, (rawResponse: unknown) => {
+          window.clearTimeout(timeout);
+          const response = toRecord(rawResponse);
+          if (response.success) {
+            resolve();
+          } else {
+            reject(
+              new Error(
+                typeof response.message === 'string'
+                  ? response.message
+                  : 'The call signal was rejected.'
+              )
+            );
+          }
+        });
+      });
+    },
+    [waitForConnectedSocket]
+  );
 
   const syncRemotePeersState = useCallback(() => {
     const call = activeCallRef.current?.call;
@@ -1528,14 +1315,23 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     (call?.participants || []).forEach((p) => {
       if (!p.firebaseUid || p.firebaseUid === currentUid) return;
       seen.add(p.firebaseUid);
+      const stream = remoteStreamsRef.current.get(p.firebaseUid) || null;
+      const videoTracks = stream?.getVideoTracks() || [];
+      const hasLiveUnmutedVideo = videoTracks.some(
+        (t) => t.readyState === 'live' && t.enabled && !t.muted
+      );
+      const audioTracks = stream?.getAudioTracks() || [];
+      const hasLiveUnmutedAudio = audioTracks.some(
+        (t) => t.readyState === 'live' && t.enabled && !t.muted
+      );
       peers.push({
         firebaseUid: p.firebaseUid,
         name: p.name,
         initials: p.initials,
-        profileImage: p.profileImage,
-        stream: remoteStreamsRef.current.get(p.firebaseUid) || null,
-        isMuted: p.isMuted,
-        isCameraOff: p.isCameraOff,
+        profileImage: resolvePersonProfileImage(p.firebaseUid, p.profileImage, call?.conversationId),
+        stream,
+        isMuted: audioTracks.length ? !hasLiveUnmutedAudio : p.isMuted,
+        isCameraOff: videoTracks.length ? !hasLiveUnmutedVideo : p.isCameraOff,
         connectionState: peerConnectionsRef.current.get(p.firebaseUid)?.connectionState
       });
     });
@@ -1543,18 +1339,52 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     remoteStreamsRef.current.forEach((stream, uid) => {
       if (uid === currentUid || seen.has(uid)) return;
       const mate = teammatesRef.current.find((t) => t.firebaseUid === uid);
+      const videoTracks = stream.getVideoTracks();
+      const audioTracks = stream.getAudioTracks();
       peers.push({
         firebaseUid: uid,
         name: mate?.name || 'Participant',
         initials: mate?.initials || 'TM',
-        profileImage: mate?.profileImage,
+        profileImage: resolvePersonProfileImage(uid, mate?.profileImage, call?.conversationId),
         stream,
+        isMuted: audioTracks.length
+          ? !audioTracks.some((t) => t.readyState === 'live' && t.enabled && !t.muted)
+          : undefined,
+        isCameraOff: videoTracks.length
+          ? !videoTracks.some((t) => t.readyState === 'live' && t.enabled && !t.muted)
+          : undefined,
         connectionState: peerConnectionsRef.current.get(uid)?.connectionState
       });
     });
 
     setRemotePeers(peers);
-  }, [currentUid]);
+  }, [currentUid, resolvePersonProfileImage]);
+
+  const sendPeerOffer = useCallback(
+    async (pc: RTCPeerConnection, remoteUid: string, options?: { iceRestart?: boolean }) => {
+      if (makingOfferRef.current.get(remoteUid)) return;
+      makingOfferRef.current.set(remoteUid, true);
+      try {
+        const offer = await pc.createOffer(options);
+        if (pc.signalingState !== 'stable' && !options?.iceRestart) return;
+        await pc.setLocalDescription(offer);
+        const call = activeCallRef.current?.call;
+        const localDescription = pc.localDescription;
+        if (!call || !localDescription?.sdp) {
+          throw new Error('The WebRTC offer is incomplete.');
+        }
+        await emitCallSignal({
+          conversationId: call.conversationId,
+          callId: call.callId,
+          targetUid: remoteUid,
+          signal: { type: 'offer', sdp: localDescription.sdp }
+        });
+      } finally {
+        makingOfferRef.current.set(remoteUid, false);
+      }
+    },
+    [emitCallSignal]
+  );
 
   const createPeerConnection = useCallback(
     async (remoteUid: string, shouldOffer: boolean) => {
@@ -1592,10 +1422,50 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         }
       };
 
-      pc.ontrack = (event) => {
-        const stream = event.streams?.[0] || new MediaStream([event.track]);
-        remoteStreamsRef.current.set(remoteUid, stream);
+      const cloneAndSetRemoteStream = (nextTracks: MediaStreamTrack[]) => {
+        const liveTracks = nextTracks.filter((t) => t.readyState !== 'ended');
+        if (liveTracks.length) {
+          remoteStreamsRef.current.set(remoteUid, new MediaStream(liveTracks));
+        } else {
+          remoteStreamsRef.current.delete(remoteUid);
+        }
         syncRemotePeersState();
+      };
+
+      pc.ontrack = (event) => {
+        const existingStream = remoteStreamsRef.current.get(remoteUid);
+        const incomingTracks = event.streams?.[0]?.getTracks() || [event.track];
+        const trackMap = new Map<string, MediaStreamTrack>();
+        (existingStream?.getTracks() || []).forEach((t) => {
+          if (t.readyState !== 'ended') trackMap.set(t.id, t);
+        });
+        incomingTracks.forEach((t) => {
+          if (t.readyState !== 'ended') trackMap.set(t.id, t);
+        });
+
+        const refreshTracks = () => {
+          const current = remoteStreamsRef.current.get(remoteUid);
+          if (!current) return;
+          cloneAndSetRemoteStream(current.getTracks());
+        };
+        event.track.onmute = refreshTracks;
+        event.track.onunmute = refreshTracks;
+        event.track.onended = refreshTracks;
+
+        cloneAndSetRemoteStream([...trackMap.values()]);
+      };
+
+      pc.onnegotiationneeded = () => {
+        const call = activeCallRef.current?.call;
+        if (!call || !isCallStatusConnected(call.status)) return;
+        if (pc.signalingState !== 'stable') return;
+        const canOffer = isMultiPartyCall(call)
+          ? currentUid.localeCompare(remoteUid) < 0
+          : call.initiatorUid === currentUid;
+        if (!canOffer) return;
+        void sendPeerOffer(pc, remoteUid).catch((error) => {
+          console.error('Unable to renegotiate call media:', error);
+        });
       };
 
       pc.onconnectionstatechange = () => {
@@ -1614,55 +1484,29 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           stopRingtone();
         } else if (pc.connectionState === 'failed' && !iceRestartingRef.current.has(remoteUid)) {
           const call = activeCallRef.current?.call;
-          const isGroupCall = String(call?.conversationType || '').toLowerCase() === 'group';
-          const shouldOffer = isGroupCall
+          const canOffer = isMultiPartyCall(call)
             ? currentUid.localeCompare(remoteUid) < 0
             : call?.initiatorUid === currentUid;
-          if (!shouldOffer) return;
+          if (!canOffer) return;
 
           iceRestartingRef.current.add(remoteUid);
           pc.restartIce();
-          pc.createOffer({ iceRestart: true })
-            .then(async (offer) => {
-              await pc.setLocalDescription(offer);
-              const localDescription = pc.localDescription;
-              if (!call || !localDescription?.sdp) {
-                throw new Error('The ICE restart offer is incomplete.');
-              }
-              await emitCallSignal({
-                conversationId: call.conversationId,
-                callId: call.callId,
-                targetUid: remoteUid,
-                signal: { type: 'offer', sdp: localDescription.sdp }
-              });
-            })
-            .catch((error) => {
-              console.error('Unable to restart call media connection:', error);
-              setCallError('The call connection was interrupted. Try leaving and rejoining.');
-              iceRestartingRef.current.delete(remoteUid);
-            });
+          sendPeerOffer(pc, remoteUid, { iceRestart: true }).catch((error) => {
+            console.error('Unable to restart call media connection:', error);
+            setCallError('The call connection was interrupted. Try leaving and rejoining.');
+            iceRestartingRef.current.delete(remoteUid);
+          });
         }
       };
 
       if (shouldOffer) {
         try {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          const call = activeCallRef.current?.call;
-          const localDescription = pc.localDescription;
-          if (!call || !localDescription?.sdp) {
-            throw new Error('The WebRTC offer is incomplete.');
-          }
-          await emitCallSignal({
-            conversationId: call.conversationId,
-            callId: call.callId,
-            targetUid: remoteUid,
-            signal: { type: 'offer', sdp: localDescription.sdp }
-          });
+          await sendPeerOffer(pc, remoteUid);
         } catch (error) {
           if (peerConnectionsRef.current.get(remoteUid) === pc) {
             peerConnectionsRef.current.delete(remoteUid);
           }
+          makingOfferRef.current.delete(remoteUid);
           pc.close();
           remoteStreamsRef.current.delete(remoteUid);
           pendingIceCandidatesRef.current.delete(remoteUid);
@@ -1674,52 +1518,55 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
       return pc;
     },
-    [currentUid, emitCallSignal, getIceServersForCall, stopRingtone, syncRemotePeersState]
+    [currentUid, emitCallSignal, getIceServersForCall, sendPeerOffer, stopRingtone, syncRemotePeersState]
   );
 
-  const connectDirectCallPeer = useCallback((
-    call: NormalizedCallRecord,
-    acceptedOnly: boolean,
-    shouldOffer = true
-  ) => {
-    const participant = call.participants.find((item) =>
-      item.firebaseUid !== currentUid && (!acceptedOnly || item.status === 'accepted')
-    );
-    if (participant?.firebaseUid) {
-      if (peerConnectionsRef.current.has(participant.firebaseUid)) return;
-      createPeerConnection(participant.firebaseUid, shouldOffer).catch((error) => {
-        console.error('Unable to establish direct call connection:', error);
-        setCallError('Unable to establish the call connection. Please try again.');
-      });
-    }
-  }, [createPeerConnection, currentUid]);
-
-  const connectGroupCallPeers = useCallback((call: NormalizedCallRecord, acceptedOnly: boolean) => {
-    call.participants
-      .filter((item) =>
-        item.firebaseUid !== currentUid && (!acceptedOnly || item.status === 'accepted')
-      )
-      .forEach((participant) => {
+  const connectDirectCallPeer = useCallback(
+    (call: NormalizedCallRecord, acceptedOnly: boolean, shouldOffer = true) => {
+      const participant = call.participants.find(
+        (item) =>
+          item.firebaseUid !== currentUid && (!acceptedOnly || item.status === 'accepted')
+      );
+      if (participant?.firebaseUid) {
         if (peerConnectionsRef.current.has(participant.firebaseUid)) return;
-        const shouldOffer = currentUid.localeCompare(participant.firebaseUid) < 0;
         createPeerConnection(participant.firebaseUid, shouldOffer).catch((error) => {
-          console.error('Unable to establish group call connection:', error);
+          console.error('Unable to establish direct call connection:', error);
           setCallError('Unable to establish the call connection. Please try again.');
         });
-      });
-  }, [createPeerConnection, currentUid]);
+      }
+    },
+    [createPeerConnection, currentUid]
+  );
 
-  const connectCallPeers = useCallback((
-    call: NormalizedCallRecord,
-    acceptedOnly: boolean,
-    directShouldOffer = true
-  ) => {
-    if (String(call.conversationType || '').toLowerCase() === 'group') {
-      connectGroupCallPeers(call, acceptedOnly);
-    } else {
-      connectDirectCallPeer(call, acceptedOnly, directShouldOffer);
-    }
-  }, [connectDirectCallPeer, connectGroupCallPeers]);
+  const connectGroupCallPeers = useCallback(
+    (call: NormalizedCallRecord, acceptedOnly: boolean) => {
+      call.participants
+        .filter(
+          (item) =>
+            item.firebaseUid !== currentUid && (!acceptedOnly || item.status === 'accepted')
+        )
+        .forEach((participant) => {
+          if (peerConnectionsRef.current.has(participant.firebaseUid)) return;
+          const shouldOffer = currentUid.localeCompare(participant.firebaseUid) < 0;
+          createPeerConnection(participant.firebaseUid, shouldOffer).catch((error) => {
+            console.error('Unable to establish group call connection:', error);
+            setCallError('Unable to establish the call connection. Please try again.');
+          });
+        });
+    },
+    [createPeerConnection, currentUid]
+  );
+
+  const connectCallPeers = useCallback(
+    (call: NormalizedCallRecord, acceptedOnly: boolean, directShouldOffer = true) => {
+      if (isMultiPartyCall(call)) {
+        connectGroupCallPeers(call, acceptedOnly);
+      } else {
+        connectDirectCallPeer(call, acceptedOnly, directShouldOffer);
+      }
+    },
+    [connectDirectCallPeer, connectGroupCallPeers]
+  );
 
   const acquireLocalMedia = useCallback(async (callType: 'audio' | 'video'): Promise<MediaStream> => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -1736,37 +1583,48 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             }
           : false
     });
-    setLocalStream(stream);
     localStreamRef.current = stream;
+    setLocalStream(stream);
     return stream;
   }, []);
 
-  const joinCallRoomSocket = useCallback((callId: string) => {
-    return new Promise<{
-      participants: NormalizedCallParticipant[];
-      iceServers: RTCIceServer[];
-    }>((resolve, reject) => {
-      const socket = socketRef.current;
-      if (!socket) {
-        reject(new Error('Call signaling is unavailable.'));
-        return;
-      }
-      const timeout = window.setTimeout(() => {
-        reject(new Error('Unable to connect to the call. Please try again.'));
-      }, 10000);
-      socket.emit('call:join', callId, (response: any) => {
-        window.clearTimeout(timeout);
-        if (response?.success) {
-          resolve({
-            participants: normalizeCallRecord({ callId, participants: response.participants }).participants,
-            iceServers: Array.isArray(response.iceServers) ? response.iceServers : []
-          });
-        } else {
-          reject(new Error(response?.message || 'Unable to join the call.'));
-        }
+  const joinCallRoomSocket = useCallback(
+    async (callId: string) => {
+      const socket = socketRef.current?.connected
+        ? socketRef.current
+        : await waitForConnectedSocket(6000);
+      return new Promise<{
+        participants: NormalizedCallParticipant[];
+        iceServers: RTCIceServer[];
+      }>((resolve, reject) => {
+        const timeout = window.setTimeout(() => {
+          reject(new Error('Unable to connect to the call. Please try again.'));
+        }, 10000);
+        socket.emit('call:join', callId, (rawResponse: unknown) => {
+          window.clearTimeout(timeout);
+          const response = toRecord(rawResponse);
+          if (response.success) {
+            resolve({
+              participants: enrichCallRecord({ callId, participants: response.participants })
+                .participants,
+              iceServers: Array.isArray(response.iceServers)
+                ? (response.iceServers as RTCIceServer[])
+                : []
+            });
+          } else {
+            reject(
+              new Error(
+                typeof response.message === 'string'
+                  ? response.message
+                  : 'Unable to join the call.'
+              )
+            );
+          }
+        });
       });
-    });
-  }, []);
+    },
+    [enrichCallRecord, waitForConnectedSocket]
+  );
 
   const startCall = useCallback(
     async (callType: 'audio' | 'video', targetConv?: Conversation | null) => {
@@ -1775,24 +1633,65 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setCallError('Select a conversation before starting a call.');
         return;
       }
-      if (activeCallRef.current || startingCall) return;
+      if (activeCallRef.current || startingCallRef.current || incomingCallRef.current) return;
+
+      const seq = startCallSeqRef.current + 1;
+      startCallSeqRef.current = seq;
+      startCallCancelledRef.current = false;
+
+      const remoteParticipants = (conv.participants || [])
+        .filter((participant) => participant.firebaseUid && participant.firebaseUid !== currentUid)
+        .map((participant) => {
+          const name = participant.name || 'Teammate';
+          return {
+            firebaseUid: participant.firebaseUid || '',
+            name,
+            initials: participant.initials || getUserInitials(name),
+            profileImage: resolvePersonProfileImage(
+              participant.firebaseUid,
+              getAvatarSource(participant),
+              conv.id
+            )
+          };
+        });
+      const isGroupConv =
+        String(conv.type || '').toLowerCase() === 'group' || remoteParticipants.length > 1;
+      const primaryPartner = remoteParticipants[0];
+
       setCallError('');
       setIncomingCall(null);
-      setStartingCall({ callType, conversationName: conv.name || 'Team call' });
-      startRingback();
+      setStartingCall({
+        callType,
+        conversationName: (!isGroupConv && primaryPartner?.name) || conv.name || 'Team call',
+        profileImage: !isGroupConv ? primaryPartner?.profileImage : undefined,
+        initials: !isGroupConv
+          ? primaryPartner?.initials || getUserInitials(conv.name || 'TC')
+          : getUserInitials(conv.name || 'GC'),
+        isGroup: isGroupConv,
+        participants: remoteParticipants.slice(0, 4)
+      });
+      // Start ringing synchronously on user gesture BEFORE async getUserMedia/API calls
+      startRingtone({ restart: true });
 
       let createdCall: NormalizedCallRecord | null = null;
       try {
         await acquireLocalMedia(callType);
+        if (startCallCancelledRef.current || startCallSeqRef.current !== seq) {
+          cleanupWebRtc();
+          setStartingCall(null);
+          return;
+        }
+
         let targetConvId = conv.id;
-        let res: any;
+        let res: UnknownRecord | null = null;
         try {
-          res = await api.post(
+          res = (await api.post(
             `/messages/conversations/${encodeURIComponent(targetConvId)}/calls`,
             { callType }
-          );
-        } catch (err: any) {
-          if (err?.status === 404 && (conv.type === 'direct' || conv.type === 'dm')) {
+          )) as UnknownRecord;
+        } catch (err: unknown) {
+          const apiErr = err instanceof ApiError ? err : null;
+          if (apiErr?.status === 404 && (conv.type === 'direct' || conv.type === 'dm')) {
             const partner = (conv.participants || []).find((p) => p.firebaseUid !== currentUid);
             if (partner?.firebaseUid) {
               const recreated = await api.post('/messages/conversations', {
@@ -1800,13 +1699,14 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 projectId: conv.projectId || null,
                 memberFirebaseUids: [partner.firebaseUid]
               });
-              const nextConv = recreated?.data?.conversation;
-              if (nextConv?.conversation_id || nextConv?.id) {
-                targetConvId = String(nextConv.conversation_id || nextConv.id);
-                res = await api.post(
+              const nextConv = toRecord(recreated?.data?.conversation);
+              const nextId = nextConv.conversation_id || nextConv.id;
+              if (nextId) {
+                targetConvId = String(nextId);
+                res = (await api.post(
                   `/messages/conversations/${encodeURIComponent(targetConvId)}/calls`,
                   { callType }
-                );
+                )) as UnknownRecord;
                 await refreshConversations();
                 selectConversation(targetConvId);
               } else {
@@ -1820,9 +1720,31 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         }
 
-        createdCall = normalizeCallRecord(res?.data?.call || res?.call || {});
+        const resData = toRecord(res?.data);
+        createdCall = enrichCallRecord(resData.call || res?.call || {});
+        if (!createdCall.conversationType && conv.type) {
+          createdCall.conversationType = String(conv.type).toLowerCase();
+        }
+        if (!createdCall.conversationName && (conv.name || conv.title)) {
+          createdCall.conversationName = String(conv.name || conv.title);
+        }
+
+        if (startCallCancelledRef.current || startCallSeqRef.current !== seq) {
+          cleanupWebRtc();
+          setStartingCall(null);
+          if (createdCall.callId) {
+            await api
+              .post(
+                `/messages/conversations/${encodeURIComponent(createdCall.conversationId)}/calls/${encodeURIComponent(createdCall.callId)}/end`,
+                {}
+              )
+              .catch(() => {});
+          }
+          return;
+        }
+
         setStartingCall(null);
-        setActiveCall({
+        const initialActiveSession: ActiveCallSession = {
           call: createdCall,
           isOutgoing: true,
           startedAtMs: null,
@@ -1831,22 +1753,54 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           isCameraOff: callType !== 'video',
           statusText: 'Ringing…',
           canInvite: createdCall.participants.length < 4
-        });
+        };
+        activeCallRef.current = initialActiveSession;
+        setActiveCall(initialActiveSession);
+
         const joined = await joinCallRoomSocket(createdCall.callId);
-        const refreshedCall = {
+        const currentSession = activeCallRef.current as ActiveCallSession | null;
+        if (!currentSession || currentSession.call.callId !== createdCall.callId) {
+          return;
+        }
+
+        setActiveCall((previous) => {
+          if (!previous || previous.call.callId !== createdCall?.callId) return previous;
+          const keepAccepted = isCallStatusConnected(previous.call.status);
+          const mergedParticipants =
+            joined.participants.length >= previous.call.participants.length
+              ? joined.participants
+              : previous.call.participants;
+          const refreshedCall: NormalizedCallRecord = {
+            ...createdCall,
+            ...previous.call,
+            status: keepAccepted ? previous.call.status : createdCall.status,
+            participants: mergedParticipants,
+            iceServers: createdCall.iceServers?.length
+              ? createdCall.iceServers
+              : joined.iceServers
+          };
+          return {
+            ...previous,
+            call: refreshedCall
+          };
+        });
+
+        const latestCall: NormalizedCallRecord = {
           ...createdCall,
-          participants: joined.participants,
+          ...(currentSession?.call || {}),
+          participants:
+            joined.participants.length >= (currentSession?.call.participants.length || 0)
+              ? joined.participants
+              : currentSession?.call.participants || createdCall.participants,
           iceServers: createdCall.iceServers?.length ? createdCall.iceServers : joined.iceServers
         };
-        setActiveCall((previous) => previous
-          ? { ...previous, call: refreshedCall }
-          : null);
-        connectCallPeers(refreshedCall, true, true);
-      } catch (err: any) {
+        connectCallPeers(latestCall, true, true);
+      } catch (err: unknown) {
+        const wasCancelled = startCallCancelledRef.current || startCallSeqRef.current !== seq;
         cleanupWebRtc();
         setActiveCall(null);
         setStartingCall(null);
-        if (createdCall) {
+        if (createdCall?.callId) {
           try {
             await api.post(
               `/messages/conversations/${encodeURIComponent(createdCall.conversationId)}/calls/${encodeURIComponent(createdCall.callId)}/end`,
@@ -1856,26 +1810,30 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             console.error('Unable to cancel call after signaling setup failed:', cleanupError);
           }
         }
-        setCallError(err?.message || 'Unable to start the call.');
+        if (!wasCancelled) {
+          setCallError(getErrorMessage(err, 'Unable to start the call.'));
+        }
       }
     },
     [
       acquireLocalMedia,
       activeConversation,
       cleanupWebRtc,
-      currentUid,
       connectCallPeers,
+      currentUid,
+      enrichCallRecord,
       joinCallRoomSocket,
       refreshConversations,
+      resolvePersonProfileImage,
       selectConversation,
-      startRingback,
-      startingCall
+      startRingtone
     ]
   );
 
   const acceptIncomingCall = useCallback(async () => {
     const incoming = incomingCallRef.current;
-    if (!incoming) return;
+    if (!incoming || acceptingCallRef.current) return;
+    acceptingCallRef.current = true;
     stopRingtone();
     setCallError('');
     let acceptedCallId: string | null = null;
@@ -1886,13 +1844,15 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         {}
       );
       acceptedCallId = incoming.callId;
-      const responseCall = res?.data?.call;
-      const call = normalizeCallRecord({
+      const responseCall = toRecord(res?.data?.call);
+      const call = enrichCallRecord({
         ...incoming,
-        ...(responseCall || {}),
-        ice_servers: responseCall?.ice_servers || res?.data?.ice_servers,
+        ...responseCall,
+        conversation_type:
+          responseCall.conversation_type || incoming.conversationType || undefined,
+        ice_servers: responseCall.ice_servers || res?.data?.ice_servers,
         status: 'accepted',
-        participants: responseCall?.participants || res?.data?.participants || incoming.participants
+        participants: responseCall.participants || res?.data?.participants || incoming.participants
       });
       setIncomingCall(null);
       setActiveCall({
@@ -1906,18 +1866,17 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         canInvite: call.participants.length < 4
       });
       const joined = await joinCallRoomSocket(call.callId);
-      const connectedCall = {
+      const connectedCall: NormalizedCallRecord = {
         ...call,
         iceServers: call.iceServers?.length ? call.iceServers : joined.iceServers,
         participants: joined.participants.length ? joined.participants : call.participants
       };
-      setActiveCall((previous) => previous
-        ? { ...previous, call: connectedCall }
-        : null);
+      setActiveCall((previous) => (previous ? { ...previous, call: connectedCall } : null));
       connectCallPeers(connectedCall, true, false);
-    } catch (err: any) {
+    } catch (err: unknown) {
       cleanupWebRtc();
       setIncomingCall(null);
+      setActiveCall(null);
       try {
         await api.post(`/messages/calls/${encodeURIComponent(incoming.callId)}/leave`, {});
       } catch (leaveError) {
@@ -1940,9 +1899,18 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           });
         }
       }
-      setCallError(err?.message || 'Unable to answer the call.');
+      setCallError(getErrorMessage(err, 'Unable to answer the call.'));
+    } finally {
+      acceptingCallRef.current = false;
     }
-  }, [acquireLocalMedia, cleanupWebRtc, connectCallPeers, joinCallRoomSocket, stopRingtone]);
+  }, [
+    acquireLocalMedia,
+    cleanupWebRtc,
+    connectCallPeers,
+    enrichCallRecord,
+    joinCallRoomSocket,
+    stopRingtone
+  ]);
 
   const declineIncomingCall = useCallback(async () => {
     const incoming = incomingCallRef.current;
@@ -1959,7 +1927,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     } catch (error: unknown) {
       if (isInactiveCallError(error)) return;
       showDashboardToast(
-        error instanceof Error ? error.message : 'Unable to tell other participants you declined.',
+        getErrorMessage(error, 'Unable to tell other participants you declined.'),
         'error'
       );
     }
@@ -1967,7 +1935,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const joinOngoingCall = useCallback(
     async (targetCall: NormalizedCallRecord) => {
-      if (activeCallRef.current) return;
+      if (activeCallRef.current || joiningCallRef.current) return;
+      joiningCallRef.current = true;
+      stopRingtone();
       setCallError('');
       let joinedCallId: string | null = null;
       try {
@@ -1977,11 +1947,15 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           {}
         );
         joinedCallId = targetCall.callId;
-        const call = normalizeCallRecord({
+        const responseCall = toRecord(res?.data?.call);
+        const call = enrichCallRecord({
           ...targetCall,
-          ...(res?.data?.call || {}),
-          ice_servers: res?.data?.ice_servers || res?.data?.call?.ice_servers,
-          participants: res?.data?.participants || res?.data?.call?.participants || targetCall.participants
+          ...responseCall,
+          conversation_type:
+            responseCall.conversation_type || targetCall.conversationType || undefined,
+          ice_servers: res?.data?.ice_servers || responseCall.ice_servers,
+          participants:
+            res?.data?.participants || responseCall.participants || targetCall.participants
         });
         setIncomingCall(null);
         setActiveCall({
@@ -1991,20 +1965,18 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           elapsedSeconds: 0,
           isMuted: false,
           isCameraOff: call.callType !== 'video',
-          statusText: 'Connected',
+          statusText: 'Connecting…',
           canInvite: call.participants.length < 4
         });
         const joined = await joinCallRoomSocket(call.callId);
-        const connectedCall = {
+        const connectedCall: NormalizedCallRecord = {
           ...call,
           iceServers: call.iceServers?.length ? call.iceServers : joined.iceServers,
           participants: joined.participants.length ? joined.participants : call.participants
         };
-        setActiveCall((previous) => previous
-          ? { ...previous, call: connectedCall }
-          : null);
+        setActiveCall((previous) => (previous ? { ...previous, call: connectedCall } : null));
         connectCallPeers(connectedCall, true, connectedCall.initiatorUid === currentUid);
-      } catch (err: any) {
+      } catch (err: unknown) {
         cleanupWebRtc();
         setActiveCall(null);
         try {
@@ -2030,23 +2002,42 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             });
           }
         }
-        setCallError(err?.message || 'Unable to join the call.');
+        setCallError(getErrorMessage(err, 'Unable to join the call.'));
+      } finally {
+        joiningCallRef.current = false;
       }
     },
-    [acquireLocalMedia, cleanupWebRtc, connectCallPeers, currentUid, joinCallRoomSocket]
+    [
+      acquireLocalMedia,
+      cleanupWebRtc,
+      connectCallPeers,
+      currentUid,
+      enrichCallRecord,
+      joinCallRoomSocket,
+      stopRingtone
+    ]
   );
 
   const hangUpCall = useCallback(async () => {
     const cur = activeCallRef.current;
-    if (!cur) return;
+    if (!cur) {
+      // Handle cancelling while still acquiring media / starting outgoing call
+      startCallCancelledRef.current = true;
+      startCallSeqRef.current += 1;
+      cleanupWebRtc();
+      setStartingCall(null);
+      return;
+    }
     const { call } = cur;
     socketRef.current?.emit('call:leave', call.callId);
     cleanupWebRtc();
     setActiveCall(null);
+    setStartingCall(null);
     try {
-      const otherCount = call.participants.filter((participant) =>
-        participant.firebaseUid !== currentUid &&
-        ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
+      const otherCount = call.participants.filter(
+        (participant) =>
+          participant.firebaseUid !== currentUid &&
+          ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
       ).length;
       if (call.status === 'ringing' || otherCount <= 1) {
         await api.post(
@@ -2057,7 +2048,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         await api.post(`/messages/calls/${encodeURIComponent(call.callId)}/leave`, {});
       }
       if (activeConversationIdRef.current === call.conversationId) {
-        fetchConversationThread(call.conversationId);
+        void fetchConversationThread(call.conversationId);
       }
     } catch (error: unknown) {
       if (isInactiveCallError(error)) {
@@ -2067,9 +2058,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         return;
       }
       showDashboardToast(
-        error instanceof Error
-          ? error.message
-          : 'Could not notify other participants that you left the call.',
+        getErrorMessage(error, 'Could not notify other participants that you left the call.'),
         'error'
       );
     }
@@ -2101,12 +2090,21 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setActiveCall((prev) => (prev ? { ...prev, isCameraOff: nextOff } : null));
     } else if (prevSession.isCameraOff) {
       try {
-        const camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+        const camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 360 } }
+        });
         const newTrack = camStream.getVideoTracks()[0];
         if (newTrack) {
           stream.addTrack(newTrack);
-          peerConnectionsRef.current.forEach((pc) => {
-            pc.addTrack(newTrack, stream);
+          peerConnectionsRef.current.forEach((pc, remoteUid) => {
+            const sender = pc.addTrack(newTrack, stream);
+            const parameters = sender.getParameters();
+            parameters.encodings = [{ ...(parameters.encodings?.[0] || {}), maxBitrate: 700_000 }];
+            void sender.setParameters(parameters).catch(() => {});
+            const call = activeCallRef.current?.call;
+            if (call && isCallStatusConnected(call.status) && pc.signalingState === 'stable') {
+              void sendPeerOffer(pc, remoteUid).catch(() => {});
+            }
           });
           setLocalStream(new MediaStream(stream.getTracks()));
           setActiveCall((prev) => (prev ? { ...prev, isCameraOff: false } : null));
@@ -2115,7 +2113,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         showDashboardToast('Unable to access camera.', 'error');
       }
     }
-  }, [showDashboardToast]);
+  }, [sendPeerOffer, showDashboardToast]);
 
   const inviteToCall = useCallback(
     async (participantUids: string[]) => {
@@ -2129,7 +2127,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             participantFirebaseUids: participantUids
           }
         );
-        const updatedCall = res?.data?.call ? normalizeCallRecord(res.data.call) : null;
+        const updatedCall = res?.data?.call ? enrichCallRecord(res.data.call) : null;
         if (updatedCall) {
           setActiveCall((prev) =>
             prev
@@ -2142,13 +2140,14 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           );
         }
         showDashboardToast('Call invitation sent.', 'success');
-      } catch (err: any) {
-        showDashboardToast(err?.message || 'Unable to invite teammates.', 'error');
+      } catch (err: unknown) {
+        showDashboardToast(getErrorMessage(err, 'Unable to invite teammates.'), 'error');
       }
     },
-    [showDashboardToast]
+    [enrichCallRecord, showDashboardToast]
   );
 
+  // Expiry timer for outgoing / incoming ringing calls
   useEffect(() => {
     const expiringCall = incomingCall || activeCall?.call;
     if (!expiringCall) return;
@@ -2158,13 +2157,19 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const personalInvite = ringingParticipants.find(
       (participant) => participant.firebaseUid === currentUid
     );
-    const pendingInvite = personalInvite || ringingParticipants
-      .filter((participant) => participant.invitedAt)
-      .sort((a, b) => new Date(a.invitedAt || '').getTime() - new Date(b.invitedAt || '').getTime())[0];
+    const pendingInvite =
+      personalInvite ||
+      ringingParticipants
+        .filter((participant) => participant.invitedAt)
+        .sort(
+          (a, b) => new Date(a.invitedAt || '').getTime() - new Date(b.invitedAt || '').getTime()
+        )[0];
     const invitedAt = pendingInvite?.invitedAt || expiringCall.participantInvitedAt;
     const expiresAt = invitedAt
       ? new Date(invitedAt).getTime() + CALL_RING_DURATION_MS
-      : new Date(expiringCall.status === 'ringing' ? expiringCall.ringExpiresAt || '' : '').getTime();
+      : new Date(
+          expiringCall.status === 'ringing' ? expiringCall.ringExpiresAt || '' : ''
+        ).getTime();
     if (!ringingParticipants.length && expiringCall.participantStatus !== 'ringing') return;
     if (!Number.isFinite(expiresAt)) return;
 
@@ -2172,10 +2177,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const conversationId = expiringCall.conversationId;
     const timer = window.setTimeout(() => {
       stopRingtone();
-      api.get(`/messages/conversations/${encodeURIComponent(conversationId)}/calls?limit=100`)
+      api
+        .get(`/messages/conversations/${encodeURIComponent(conversationId)}/calls?limit=100`)
         .then((response) => {
           const calls: NormalizedCallRecord[] = Array.isArray(response?.data?.calls)
-            ? response.data.calls.map(normalizeCallRecord)
+            ? response.data.calls.map(enrichCallRecord)
             : [];
           const refreshedCall = calls.find((call) => call.callId === callId);
           if (activeConversationIdRef.current === conversationId) {
@@ -2184,9 +2190,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           const currentParticipant = refreshedCall?.participants.find(
             (participant) => participant.firebaseUid === currentUid
           );
-          if (incomingCallRef.current?.callId === callId &&
+          if (
+            incomingCallRef.current?.callId === callId &&
             refreshedCall?.participantStatus !== 'ringing' &&
-            currentParticipant?.status !== 'ringing') {
+            currentParticipant?.status !== 'ringing'
+          ) {
             setIncomingCall(null);
           }
           if (activeCallRef.current?.call.callId === callId && refreshedCall) {
@@ -2194,17 +2202,19 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               cleanupWebRtc();
               setActiveCall(null);
             } else {
-              setActiveCall((previous) => previous
-                ? { ...previous, call: refreshedCall }
-                : null);
+              setActiveCall((previous) =>
+                previous ? { ...previous, call: refreshedCall } : null
+              );
             }
           }
         })
         .catch((error) => {
           console.error('Unable to verify call expiry:', error);
           if (incomingCallRef.current?.callId === callId) setIncomingCall(null);
-          if (activeCallRef.current?.call.callId === callId &&
-            activeCallRef.current.call.status === 'ringing') {
+          if (
+            activeCallRef.current?.call.callId === callId &&
+            activeCallRef.current.call.status === 'ringing'
+          ) {
             cleanupWebRtc();
             setActiveCall(null);
             setCallError('The call timed out, but the server could not confirm its final status.');
@@ -2213,17 +2223,17 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }, Math.max(0, expiresAt - Date.now()) + 50);
 
     return () => window.clearTimeout(timer);
-  }, [
-    activeCall?.call,
-    cleanupWebRtc,
-    currentUid,
-    incomingCall,
-    stopRingtone
-  ]);
+  }, [activeCall?.call, cleanupWebRtc, currentUid, enrichCallRecord, incomingCall, stopRingtone]);
 
   // Elapsed timer for active call
+  const activeCallStatus = activeCall?.call.status;
+  const activeCallStartedAtMs = activeCall?.startedAtMs;
+  const hasActiveCall = Boolean(activeCall);
+
   useEffect(() => {
-    if (!activeCall || !['active', 'accepted'].includes(activeCall.call.status) || !activeCall.startedAtMs) return;
+    if (!hasActiveCall || !isCallStatusConnected(activeCallStatus || '') || !activeCallStartedAtMs) {
+      return;
+    }
     const timer = window.setInterval(() => {
       setActiveCall((prev) => {
         if (!prev || !prev.startedAtMs) return prev;
@@ -2234,7 +2244,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [activeCall?.call.status, activeCall?.startedAtMs]);
+  }, [hasActiveCall, activeCallStatus, activeCallStartedAtMs]);
 
   // Initial load + Presence Heartbeat + Socket.IO connection
   useEffect(() => {
@@ -2243,7 +2253,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     let presenceTimer: number | null = null;
     let tokenRefreshedOnce = false;
 
-    refreshConversations({ selectLatest: true }).catch(() => {});
+    void Promise.resolve().then(() => {
+      if (!cancelled) {
+        return refreshConversations({ selectLatest: true });
+      }
+      return undefined;
+    }).catch(() => {});
 
     const sendPresence = (isOnline: boolean) => {
       if (!firebaseUser) return;
@@ -2278,22 +2293,25 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           const conversationId = activeConversationIdRef.current;
           if (conversationId) socket.emit('conversation:join', conversationId);
           const currentCall = activeCallRef.current;
-          if (currentCall?.call.participants.some((participant) =>
-            participant.firebaseUid === firebaseUser.uid && participant.status === 'accepted'
-          )) {
+          if (
+            currentCall?.call.participants.some(
+              (participant) =>
+                participant.firebaseUid === firebaseUser.uid && participant.status === 'accepted'
+            )
+          ) {
             joinCallRoomSocket(currentCall.call.callId)
               .then((joined) => {
                 if (activeCallRef.current?.call.callId !== currentCall.call.callId) return;
-                const refreshedCall = {
+                const refreshedCall: NormalizedCallRecord = {
                   ...currentCall.call,
                   participants: joined.participants,
                   iceServers: currentCall.call.iceServers?.length
                     ? currentCall.call.iceServers
                     : joined.iceServers
                 };
-                setActiveCall((previous) => previous
-                  ? { ...previous, call: refreshedCall }
-                  : null);
+                setActiveCall((previous) =>
+                  previous ? { ...previous, call: refreshedCall } : null
+                );
                 connectCallPeers(
                   refreshedCall,
                   true,
@@ -2306,8 +2324,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         });
 
-        socket.on('connect_error', async (err: any) => {
-          if (!tokenRefreshedOnce && /auth|token|expired/i.test(String(err?.message || ''))) {
+        socket.on('connect_error', async (rawErr: unknown) => {
+          const err = toRecord(rawErr);
+          if (!tokenRefreshedOnce && /auth|token|expired/i.test(String(err.message || ''))) {
             tokenRefreshedOnce = true;
             try {
               const freshToken = await firebaseUser.getIdToken(true);
@@ -2319,34 +2338,45 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         });
 
-        socket.on('presence:updated', (payload: any) => {
-          const uid = String(payload?.firebaseUid || payload?.firebase_uid || '');
+        socket.on('presence:updated', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const uid = String(payload.firebaseUid || payload.firebase_uid || '');
           if (!uid) return;
           const incomingOnline = payload.isOnline ?? payload.is_online;
           setPresenceMap((prev) => ({
             ...prev,
             [uid]: {
-              isOnline: typeof incomingOnline === 'boolean'
-                ? incomingOnline
-                : Boolean(prev[uid]?.isOnline),
-              lastSeenAt: payload.lastSeenAt ?? payload.last_seen_at ?? prev[uid]?.lastSeenAt ?? null
+              isOnline:
+                typeof incomingOnline === 'boolean'
+                  ? incomingOnline
+                  : Boolean(prev[uid]?.isOnline),
+              lastSeenAt:
+                typeof payload.lastSeenAt === 'string'
+                  ? payload.lastSeenAt
+                  : typeof payload.last_seen_at === 'string'
+                    ? payload.last_seen_at
+                    : prev[uid]?.lastSeenAt ?? null
             }
           }));
         });
 
-        socket.on('conversation:created', (payload: any) => {
-          const raw = payload?.conversation || payload;
+        socket.on('conversation:created', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const raw = payload.conversation || payload;
           if (!raw) return;
           const conv = normalizeConversation(raw);
+          if (!conv.id) return;
           setConversations((prev) =>
             prev.some((c) => c.id === conv.id) ? prev : [conv, ...prev]
           );
         });
 
-        socket.on('conversation:updated', (payload: any) => {
-          const raw = payload?.conversation || payload;
+        socket.on('conversation:updated', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const raw = payload.conversation || payload;
           if (!raw) return;
           const conv = normalizeConversation(raw);
+          if (!conv.id) return;
           setConversations((prev) => {
             const exists = prev.some((c) => c.id === conv.id);
             const updated = exists ? prev.map((c) => (c.id === conv.id ? conv : c)) : [conv, ...prev];
@@ -2357,8 +2387,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           });
         });
 
-        socket.on('conversation:deleted', (payload: any) => {
-          const cid = String(payload?.conversationId || payload?.conversation_id || '');
+        socket.on('conversation:deleted', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const cid = String(payload.conversationId || payload.conversation_id || '');
           if (!cid) return;
           setConversations((prev) => prev.filter((c) => c.id !== cid));
           if (activeConversationIdRef.current === cid) {
@@ -2366,8 +2397,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         });
 
-        socket.on('conversation:cleared', (payload: any) => {
-          const cid = String(payload?.conversationId || payload?.conversation_id || '');
+        socket.on('conversation:cleared', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const cid = String(payload.conversationId || payload.conversation_id || '');
           if (cid && activeConversationIdRef.current === cid) {
             setMessages([]);
             setCallHistory([]);
@@ -2376,10 +2408,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         });
 
-        socket.on('message:unread', (payload: any) => {
-          const conversationId = String(payload?.conversation_id || payload?.conversationId || '');
-          const senderUid = String(payload?.sender_firebase_uid || payload?.senderFirebaseUid || '');
-          const messageKey = String(payload?.client_message_id || payload?.message_id || '');
+        socket.on('message:unread', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const conversationId = String(payload.conversation_id || payload.conversationId || '');
+          const senderUid = String(
+            payload.sender_firebase_uid || payload.senderFirebaseUid || ''
+          );
+          const messageKey = String(payload.client_message_id || payload.message_id || '');
           if (!conversationId || !messageKey || senderUid === firebaseUser.uid) return;
 
           const viewingThisThread =
@@ -2394,8 +2429,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               foundConversation = true;
               return {
                 ...conversation,
-                lastMessageText: String(payload?.body || (payload?.has_attachments ? 'Attachment' : '')),
-                lastMessageAt: String(payload?.created_at || new Date().toISOString()),
+                lastMessageText: String(
+                  payload.body || (payload.has_attachments ? 'Attachment' : '')
+                ),
+                lastMessageAt: String(payload.created_at || new Date().toISOString()),
                 unreadCount: (Number(conversation.unreadCount) || 0) + 1
               };
             });
@@ -2409,13 +2446,14 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           });
         });
 
-        socket.on('message:created', (payload: any) => {
-          const msg = normalizeChatMessage(payload?.message || payload);
+        socket.on('message:created', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const msg = normalizeChatMessage(payload.message || payload);
           const convId = msg.conversationId;
           const viewingThisThread =
             activeViewRef.current === 'Messages' && activeConversationIdRef.current === convId;
 
-          if (activeConversationIdRef.current === convId) {
+          if (activeConversationIdRef.current === convId && msg.id) {
             setMessages((prev) => {
               const filtered = prev.filter(
                 (m) =>
@@ -2464,22 +2502,24 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           });
 
           if (viewingThisThread && msg.senderFirebaseUid !== firebaseUser.uid) {
-            markConversationRead(convId);
+            void markConversationRead(convId);
           }
         });
 
-        socket.on('message:updated', (payload: any) => {
-          const msg = normalizeChatMessage(payload?.message || payload);
+        socket.on('message:updated', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const msg = normalizeChatMessage(payload.message || payload);
           if (activeConversationIdRef.current === msg.conversationId) {
             setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
           }
         });
 
-        socket.on('message:read', (payload: any) => {
-          const conversationId = String(payload?.conversation_id || payload?.conversationId || '');
-          const readerUid = String(payload?.firebase_uid || payload?.firebaseUid || '');
+        socket.on('message:read', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const conversationId = String(payload.conversation_id || payload.conversationId || '');
+          const readerUid = String(payload.firebase_uid || payload.firebaseUid || '');
           if (!conversationId || !readerUid || readerUid === firebaseUser.uid) return;
-          const readAt = String(payload?.read_at || payload?.readAt || new Date().toISOString());
+          const readAt = String(payload.read_at || payload.readAt || new Date().toISOString());
           setMessages((prev) =>
             prev.map((message) => {
               if (
@@ -2497,8 +2537,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           );
         });
 
-        socket.on('call:updated', (payload: any) => {
-          const call = normalizeCallRecord(payload?.call || payload);
+        socket.on('call:updated', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const call = enrichCallRecord(payload.call || payload);
+          if (!call.callId) return;
+
           if (
             ['declined', 'missed', 'ended'].includes(call.status) ||
             (call.status === 'accepted' && Boolean(call.endedAt))
@@ -2512,9 +2555,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               console.error('Unable to refresh unread call counts.', error);
             });
           }
+
           const receivingParticipant = call.participants.find(
             (participant) => participant.firebaseUid === firebaseUser.uid
           );
+
           if (activeConversationIdRef.current === call.conversationId) {
             setCallHistory((prev) => {
               const idx = prev.findIndex((c) => c.callId === call.callId);
@@ -2527,21 +2572,23 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             });
           }
 
+          const isCurrentUserRinging = receivingParticipant
+            ? String(receivingParticipant.status || 'ringing') === 'ringing'
+            : !call.participants.length &&
+              !['accepted', 'declined', 'left', 'missed'].includes(
+                String(call.participantStatus || '')
+              );
+
           if (
             ['ringing', 'accepted'].includes(call.status) &&
+            !call.endedAt &&
             call.initiatorUid !== firebaseUser.uid &&
-            !activeCallRef.current
+            !activeCallRef.current &&
+            isCurrentUserRinging
           ) {
-            if (
-              receivingParticipant &&
-              String(receivingParticipant.status || 'ringing') === 'ringing'
-            ) {
-              setIncomingCall(call);
-              startRingtone();
-            } else if (!call.participants.length) {
-              setIncomingCall(call);
-              startRingtone();
-            }
+            const isNewIncomingCall = incomingCallRef.current?.callId !== call.callId;
+            setIncomingCall(call);
+            startRingtone({ restart: isNewIncomingCall });
           } else if (call.initiatorUid === firebaseUser.uid) {
             setIncomingCall(null);
           }
@@ -2549,32 +2596,44 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           if (
             incomingCallRef.current?.callId === call.callId &&
             (!['ringing', 'accepted'].includes(call.status) ||
-              (call.status === 'accepted' && receivingParticipant &&
-                receivingParticipant.status !== 'ringing'))
+              Boolean(call.endedAt) ||
+              !isCurrentUserRinging)
           ) {
-            api.get(
-              `/messages/conversations/${encodeURIComponent(call.conversationId)}/calls?limit=100`
-            ).then((response) => {
-              if (incomingCallRef.current?.callId !== call.callId) return;
-              const calls: NormalizedCallRecord[] = Array.isArray(response?.data?.calls)
-                ? response.data.calls.map(normalizeCallRecord)
-                : [];
-              const currentCall = calls.find((item) => item.callId === call.callId);
-              const currentParticipant = currentCall?.participants.find(
-                (participant) => participant.firebaseUid === firebaseUser.uid
-              );
-              if (
-                currentCall &&
-                ['ringing', 'accepted'].includes(currentCall.status) &&
-                (!currentCall.participants.length || currentParticipant?.status === 'ringing')
-              ) {
-                setIncomingCall(currentCall);
-                startRingtone();
-                return;
-              }
-              stopRingtone();
-              setIncomingCall(null);
-            }).catch(() => {});
+            api
+              .get(
+                `/messages/conversations/${encodeURIComponent(call.conversationId)}/calls?limit=100`
+              )
+              .then((response) => {
+                if (incomingCallRef.current?.callId !== call.callId) return;
+                const calls: NormalizedCallRecord[] = Array.isArray(response?.data?.calls)
+                  ? response.data.calls.map(enrichCallRecord)
+                  : [];
+                const currentCall = calls.find((item) => item.callId === call.callId);
+                const currentParticipant = currentCall?.participants.find(
+                  (participant) => participant.firebaseUid === firebaseUser.uid
+                );
+                const stillRinging =
+                  currentCall &&
+                  !currentCall.endedAt &&
+                  ['ringing', 'accepted'].includes(currentCall.status) &&
+                  (currentParticipant
+                    ? currentParticipant.status === 'ringing'
+                    : !currentCall.participants.length &&
+                      !['accepted', 'declined', 'left', 'missed'].includes(
+                        String(currentCall.participantStatus || '')
+                      ));
+                if (stillRinging) {
+                  setIncomingCall(currentCall);
+                  startRingtone({ restart: false });
+                  return;
+                }
+                stopRingtone();
+                setIncomingCall(null);
+              })
+              .catch(() => {
+                stopRingtone();
+                setIncomingCall(null);
+              });
           }
 
           if (activeCallRef.current?.call.callId === call.callId) {
@@ -2582,26 +2641,37 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               cleanupWebRtc();
               setActiveCall(null);
             } else {
-              if (call.status === 'active' || call.status === 'accepted') {
+              if (isCallStatusConnected(call.status)) {
                 stopRingtone();
               }
               setActiveCall((prev) =>
                 prev
                   ? {
                       ...prev,
-                      call,
+                      call: {
+                        ...prev.call,
+                        ...call,
+                        participants: call.participants.length
+                          ? call.participants
+                          : prev.call.participants
+                      },
                       startedAtMs:
-                        prev.startedAtMs ||
-                        (['active', 'accepted'].includes(call.status) ? Date.now() : null),
+                        prev.startedAtMs || (isCallStatusConnected(call.status) ? Date.now() : null),
                       statusText:
                         call.status === 'active'
                           ? 'Connected'
                           : call.status === 'accepted'
-                            ? 'Connecting…'
+                            ? peerConnectionsRef.current.size > 0 &&
+                              Array.from(peerConnectionsRef.current.values()).some(
+                                (p) => p.connectionState === 'connected'
+                              )
+                              ? 'Connected'
+                              : 'Connecting…'
                             : 'Ringing…',
-                      canInvite: call.participants.filter((participant) =>
-                        ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
-                      ).length < 4
+                      canInvite:
+                        call.participants.filter((participant) =>
+                          ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
+                        ).length < 4
                     }
                   : null
               );
@@ -2610,15 +2680,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         });
 
-        socket.on('call:participant-updated', (payload: any) => {
-          const callId = String(payload?.call_id || payload?.callId || '');
-          const callStatus = String(payload?.call_status || payload?.callStatus || '');
+        socket.on('call:participant-updated', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const callId = String(payload.call_id || payload.callId || '');
+          const callStatus = String(payload.call_status || payload.callStatus || '');
           if (callId !== activeCallRef.current?.call.callId) return;
 
-          const rawParticipants = Array.isArray(payload?.participants) ? payload.participants : null;
+          const rawParticipants = Array.isArray(payload.participants) ? payload.participants : null;
           if (rawParticipants) {
             const currentParticipants = activeCallRef.current?.call.participants || [];
-            const nextParticipants = normalizeCallRecord({
+            const nextParticipants = enrichCallRecord({
               callId,
               participants: rawParticipants
             }).participants;
@@ -2628,14 +2699,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 .map((participant) => participant.firebaseUid)
             );
             currentParticipants
-              .filter((participant) =>
-                participant.status === 'accepted' &&
-                participant.firebaseUid !== firebaseUser.uid &&
-                !acceptedUids.has(participant.firebaseUid)
+              .filter(
+                (participant) =>
+                  participant.status === 'accepted' &&
+                  participant.firebaseUid !== firebaseUser.uid &&
+                  !acceptedUids.has(participant.firebaseUid)
               )
               .forEach((participant) => {
                 peerConnectionsRef.current.get(participant.firebaseUid)?.close();
                 peerConnectionsRef.current.delete(participant.firebaseUid);
+                makingOfferRef.current.delete(participant.firebaseUid);
                 remoteStreamsRef.current.delete(participant.firebaseUid);
                 pendingIceCandidatesRef.current.delete(participant.firebaseUid);
                 iceRestartingRef.current.delete(participant.firebaseUid);
@@ -2644,11 +2717,18 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 );
               });
           }
+
+          let hasOtherAcceptedParticipant = false;
           setActiveCall((prev) => {
             if (!prev || prev.call.callId !== callId) return prev;
             const participants = rawParticipants
-              ? normalizeCallRecord({ ...prev.call, participants: rawParticipants }).participants
+              ? enrichCallRecord({ ...prev.call, participants: rawParticipants }).participants
               : prev.call.participants;
+            hasOtherAcceptedParticipant = participants.some(
+              (participant) =>
+                participant.firebaseUid !== firebaseUser.uid &&
+                participant.status === 'accepted'
+            );
             const isAccepted = callStatus === 'accepted';
             const activeParticipantCount = participants.filter((participant) =>
               ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
@@ -2657,20 +2737,30 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               ...prev,
               call: { ...prev.call, status: isAccepted ? 'accepted' : prev.call.status, participants },
               startedAtMs: isAccepted ? prev.startedAtMs || Date.now() : prev.startedAtMs,
-              statusText: isAccepted ? 'Connecting…' : prev.statusText,
+              statusText: isAccepted
+                ? Array.from(peerConnectionsRef.current.values()).some(
+                    (p) => p.connectionState === 'connected'
+                  )
+                  ? 'Connected'
+                  : 'Connecting…'
+                : prev.statusText,
               canInvite: activeParticipantCount < 4
             };
           });
-          if (callStatus === 'accepted') stopRingtone();
+          if (callStatus === 'accepted' || hasOtherAcceptedParticipant) {
+            stopRingtone();
+          }
+          syncRemotePeersState();
         });
 
-        socket.on('call:join', (payload: any) => {
-          const callId = String(payload?.callId || '');
-          const joinerUid = String(payload?.firebaseUid || payload?.firebase_uid || '');
+        socket.on('call:join', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const callId = String(payload.callId || payload.call_id || '');
+          const joinerUid = String(payload.firebaseUid || payload.firebase_uid || '');
           const currentCall = activeCallRef.current?.call;
           if (currentCall?.callId === callId && joinerUid && joinerUid !== firebaseUser.uid) {
-            const isGroupCall = String(currentCall.conversationType || '').toLowerCase() === 'group';
-            const shouldOffer = isGroupCall
+            stopRingtone();
+            const shouldOffer = isMultiPartyCall(currentCall)
               ? firebaseUser.uid.localeCompare(joinerUid) < 0
               : currentCall.initiatorUid === firebaseUser.uid;
             createPeerConnection(joinerUid, shouldOffer).catch((error) => {
@@ -2680,33 +2770,44 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         });
 
-        socket.on('call:leave', (payload: any) => {
-          const callId = String(payload?.callId || '');
-          const leaverUid = String(payload?.firebaseUid || payload?.firebase_uid || '');
+        socket.on('call:leave', (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
+          const callId = String(payload.callId || payload.call_id || '');
+          const leaverUid = String(payload.firebaseUid || payload.firebase_uid || '');
           if (activeCallRef.current?.call.callId === callId && leaverUid) {
             const pc = peerConnectionsRef.current.get(leaverUid);
             if (pc) {
               pc.close();
               peerConnectionsRef.current.delete(leaverUid);
             }
+            makingOfferRef.current.delete(leaverUid);
             remoteStreamsRef.current.delete(leaverUid);
             syncRemotePeersState();
           }
         });
 
-        socket.on('call:signal', async (payload: any) => {
+        socket.on('call:signal', async (rawPayload: unknown) => {
+          const payload = toRecord(rawPayload);
           const fromUid = String(
-            payload?.fromFirebaseUid || payload?.from_uid || payload?.from || ''
+            payload.fromFirebaseUid || payload.from_uid || payload.from || ''
           );
-          const callId = String(payload?.callId || payload?.call_id || '');
-          const signal = payload?.signal;
-          if (!fromUid || !signal || activeCallRef.current?.call.callId !== callId) return;
+          const callId = String(payload.callId || payload.call_id || '');
+          const signal = toRecord(payload.signal);
+          if (!fromUid || !payload.signal || activeCallRef.current?.call.callId !== callId) return;
 
           try {
             const pc = await createPeerConnection(fromUid, false);
-            if (signal.type === 'offer' && signal.sdp) {
+            const signalType = String(signal.type || '');
+            const signalSdp = typeof signal.sdp === 'string' ? signal.sdp : '';
+            if (signalType === 'offer' && signalSdp) {
+              const polite = firebaseUser.uid.localeCompare(fromUid) >= 0;
+              const offerCollision =
+                Boolean(makingOfferRef.current.get(fromUid)) || pc.signalingState !== 'stable';
+              if (offerCollision && !polite) {
+                return;
+              }
               await pc.setRemoteDescription(
-                new RTCSessionDescription({ type: 'offer', sdp: signal.sdp })
+                new RTCSessionDescription({ type: 'offer', sdp: signalSdp })
               );
               const queued = pendingIceCandidatesRef.current.get(fromUid) || [];
               for (const cand of queued) {
@@ -2717,30 +2818,33 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               await pc.setLocalDescription(answer);
               const call = activeCallRef.current?.call;
               const localDescription = pc.localDescription;
-              if (!call?.conversationId || !localDescription?.sdp) {
+              const targetConversationId =
+                call?.conversationId || String(payload.conversation_id || '');
+              if (!targetConversationId || !localDescription?.sdp) {
                 throw new Error('The WebRTC answer is incomplete.');
               }
               await emitCallSignal({
-                conversationId: call.conversationId || payload?.conversation_id,
+                conversationId: targetConversationId,
                 callId,
                 targetUid: fromUid,
                 signal: { type: 'answer', sdp: localDescription.sdp }
               });
-            } else if (signal.type === 'answer' && signal.sdp) {
+            } else if (signalType === 'answer' && signalSdp) {
               await pc.setRemoteDescription(
-                new RTCSessionDescription({ type: 'answer', sdp: signal.sdp })
+                new RTCSessionDescription({ type: 'answer', sdp: signalSdp })
               );
               const queued = pendingIceCandidatesRef.current.get(fromUid) || [];
               for (const cand of queued) {
                 await pc.addIceCandidate(new RTCIceCandidate(cand));
               }
               pendingIceCandidatesRef.current.delete(fromUid);
-            } else if (signal.type === 'candidate' && signal.candidate) {
+            } else if (signalType === 'candidate' && signal.candidate) {
+              const candidateInit = signal.candidate as RTCIceCandidateInit;
               if (pc.remoteDescription) {
-                await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+                await pc.addIceCandidate(new RTCIceCandidate(candidateInit));
               } else {
                 const list = pendingIceCandidatesRef.current.get(fromUid) || [];
-                list.push(signal.candidate);
+                list.push(candidateInit);
                 pendingIceCandidatesRef.current.set(fromUid, list);
               }
             }
@@ -2768,15 +2872,17 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, [
     authReady,
     cleanupWebRtc,
+    connectCallPeers,
     createPeerConnection,
     emitCallSignal,
-    connectCallPeers,
+    enrichCallRecord,
     firebaseUser,
     joinCallRoomSocket,
     markCallHistoryRead,
     markConversationRead,
     refreshConversations,
     selectConversation,
+    setMessagesUnreadCount,
     startRingtone,
     stopRingtone,
     syncRemotePeersState
@@ -2825,9 +2931,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // Mark active conversation read when switching into Messages view
   useEffect(() => {
-    if (activeView === 'Messages' && activeConversationId) {
-      markConversationRead(activeConversationId);
-    }
+    if (activeView !== 'Messages' || !activeConversationId) return;
+    const timer = window.setTimeout(() => {
+      void markConversationRead(activeConversationId);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [activeView, activeConversationId, markConversationRead]);
 
   const value: MessagesCallContextValue = {
@@ -2882,11 +2990,3 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   return <MessagesCallContext.Provider value={value}>{children}</MessagesCallContext.Provider>;
 };
-
-export function useMessagesCall(): MessagesCallContextValue {
-  const ctx = useContext(MessagesCallContext);
-  if (!ctx) {
-    throw new Error('useMessagesCall must be used within MessagesCallProvider');
-  }
-  return ctx;
-}

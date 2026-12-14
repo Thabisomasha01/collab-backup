@@ -448,7 +448,7 @@ export const ProjectStickyNotes: React.FC = () => {
     (note) =>
       !hiddenNoteIds.has(note.id) &&
       ((isStickyProjectView && note.projectId === activeProjectId) ||
-        note.recipients.some((recipient) => recipient.firebaseUid === currentUser?.uid))
+        (note.recipients || []).some((recipient) => recipient.firebaseUid === currentUser?.uid))
   );
 
   return (

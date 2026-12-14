@@ -411,14 +411,16 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     const descriptionFiles: TaskAttachment[] = Array.isArray(task?.descriptionAttachments)
       ? task.descriptionAttachments.map((file, index) => ({
           ...file,
-          attachmentSource: file.attachmentSource || 'description',
+          attachmentSource:
+            (file.attachmentSource as TaskAttachment['attachmentSource']) || 'description',
           attachmentIndex: Number(file.attachmentIndex ?? file.attachment_index ?? index)
         }))
       : [];
     const submissionFiles: TaskAttachment[] = Array.isArray(task?.taskSubmissionAttachments)
       ? task.taskSubmissionAttachments.map((file, index) => ({
           ...file,
-          attachmentSource: file.attachmentSource || 'submission',
+          attachmentSource:
+            (file.attachmentSource as TaskAttachment['attachmentSource']) || 'submission',
           attachmentIndex: Number(file.attachmentIndex ?? file.attachment_index ?? index)
         }))
       : [];
