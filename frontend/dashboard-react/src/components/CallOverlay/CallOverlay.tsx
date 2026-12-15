@@ -596,6 +596,24 @@ export const CallOverlay: React.FC = () => {
                 )}
               </header>
 
+              {callError && (
+                <div
+                  role="alert"
+                  className={cx('collab-call-inline-error')}
+                >
+                  <AlertCircle size={15} aria-hidden="true" />
+                  <span>{callError}</span>
+                  <button
+                    type="button"
+                    className={cx('collab-call-inline-error-close')}
+                    aria-label="Dismiss error"
+                    onClick={dismissCallError}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
               <div className={cx('collab-call-stage', isVideoCall ? 'is-video' : 'is-audio')}>
                 {isVideoCall ? (
                   isMultiPeer ? (

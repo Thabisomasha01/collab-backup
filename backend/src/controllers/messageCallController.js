@@ -100,6 +100,7 @@ const getMember = async (conversationId, firebaseUid) => {
 const toPublicCall = call => ({
     call_id: call.call_id,
     conversation_id: call.conversation_id,
+    conversation_type: call.conversation_type,
     caller_uid: call.caller_uid,
     caller_name: call.caller_name,
     initiator_uid: call.caller_uid,
@@ -755,43 +756,96 @@ const joinInvitedCall = async (req, res) => {
         await sweepExpiredMessageCalls(conversationId);
         client = await pool.connect();
         await client.query('BEGIN');
-        const callResult = await client.query(
-            `SELECT call.call_id, call.conversation_id::text AS conversation_id,
-                  conversation.conversation_type,
-                    call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
-                    call.call_type, call.status, call.ring_expires_at,
-                    participant.display_name
-             FROM message_calls call
-              JOIN message_conversations conversation
-             ON conversation.conversation_id = call.conversation_id
-             JOIN message_call_participants participant
-               ON participant.call_id = call.call_id
-             WHERE call.call_id = $1::uuid
-               AND call.conversation_id = $2::uuid
-               AND participant.firebase_uid = $3
-               AND participant.status IN ('ringing', 'accepted')
-               AND call.status IN ('ringing', 'accepted')
-               AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())
-               AND (
-                   participant.status <> 'ringing'
-                   OR participant.invited_at + ($4 * INTERVAL '1 second') > NOW()
-               )
-             FOR UPDATE OF call, participant`,
-            [callId, conversationId, req.firebaseUid, CALL_RING_DURATION_SECONDS]
-        );
-        const call = callResult.rows[0];
-        if (!call) {
+        const conversation = await getConversation(conversationId, req.firebaseUid, client);
+        if (!conversation) {
             await client.query('ROLLBACK');
             return res.status(404).json({
-                success: false, code: 'CALL_INVITE_NOT_FOUND',
-                message: 'This call invitation is no longer available.'
+                success: false, code: 'CONVERSATION_NOT_FOUND',
+                message: 'Conversation not found.'
             });
         }
-        await client.query(
-            `UPDATE message_call_participants
-             SET status = 'accepted', accepted_at = COALESCE(accepted_at, NOW()), left_at = NULL
-             WHERE call_id = $1::uuid AND firebase_uid = $2`,
+        if (conversation.conversation_type !== 'group') {
+            await client.query('ROLLBACK');
+            return res.status(400).json({
+                success: false, code: 'CALL_JOIN_GROUP_ONLY',
+                message: 'Joining an ongoing call is only available in group conversations.'
+            });
+        }
+
+        const callResult = await client.query(
+            `SELECT call.call_id, call.conversation_id::text AS conversation_id,
+                    'group'::text AS conversation_type,
+                    call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
+                    call.call_type, call.status, call.ended_at, call.ring_expires_at
+             FROM message_calls call
+             WHERE call.call_id = $1::uuid
+               AND call.conversation_id = $2::uuid
+             FOR UPDATE`,
+            [callId, conversationId]
+        );
+        const call = callResult.rows[0];
+        const ringExpired =
+            call?.status === 'ringing' &&
+            (!call.ring_expires_at || new Date(call.ring_expires_at).getTime() <= Date.now());
+        if (!call || call.ended_at || !['ringing', 'accepted'].includes(call.status) || ringExpired) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+                success: false, code: 'CALL_NOT_ACTIVE',
+                message: 'This group call has already ended.'
+            });
+        }
+
+        const participantStatsResult = await client.query(
+            `SELECT
+                 COUNT(*) FILTER (WHERE status = 'accepted')::integer AS total_accepted,
+                 COUNT(*) FILTER (WHERE firebase_uid <> $2 AND status = 'accepted')::integer AS other_accepted,
+                 MAX(CASE WHEN firebase_uid = $2 THEN status ELSE NULL END) AS self_status
+             FROM message_call_participants
+             WHERE call_id = $1::uuid`,
             [callId, req.firebaseUid]
+        );
+        const participantStats = participantStatsResult.rows[0] || {
+            total_accepted: 0,
+            other_accepted: 0,
+            self_status: null
+        };
+        if (participantStats.other_accepted < 1) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+                success: false, code: 'CALL_NOT_ACTIVE',
+                message: 'No active participants remain on this group call.'
+            });
+        }
+        if (
+            participantStats.self_status !== 'accepted' &&
+            participantStats.total_accepted >= MAX_CALL_PARTICIPANTS
+        ) {
+            await client.query('ROLLBACK');
+            return res.status(409).json({
+                success: false, code: 'CALL_PARTICIPANT_LIMIT',
+                message: `Group calls can have up to ${MAX_CALL_PARTICIPANTS} participants.`
+            });
+        }
+
+        const memberResult = await client.query(
+            `SELECT email, display_name FROM message_conversation_members
+             WHERE conversation_id = $1::uuid AND firebase_uid = $2`,
+            [conversationId, req.firebaseUid]
+        );
+        const member = memberResult.rows[0];
+        const displayName = member?.display_name || member?.email || 'Project member';
+
+        await client.query(
+            `INSERT INTO message_call_participants (
+                 call_id, firebase_uid, display_name, status, invited_by_uid,
+                 invited_at, accepted_at, left_at
+             ) VALUES ($1::uuid, $2, $3, 'accepted', $4, NOW(), NOW(), NULL)
+             ON CONFLICT (call_id, firebase_uid) DO UPDATE
+             SET display_name = COALESCE(NULLIF(message_call_participants.display_name, ''), EXCLUDED.display_name),
+                 status = 'accepted',
+                 accepted_at = COALESCE(message_call_participants.accepted_at, NOW()),
+                 left_at = NULL`,
+            [callId, req.firebaseUid, displayName, call.caller_uid]
         );
         await client.query(
             `UPDATE message_calls
@@ -800,9 +854,10 @@ const joinInvitedCall = async (req, res) => {
             [callId]
         );
         await client.query(
-            `UPDATE message_call_reads
-             SET seen_at = COALESCE(seen_at, NOW())
-             WHERE call_id = $1::uuid AND firebase_uid = $2`,
+            `INSERT INTO message_call_reads (call_id, firebase_uid, seen_at)
+             VALUES ($1::uuid, $2, NOW())
+             ON CONFLICT (call_id, firebase_uid)
+             DO UPDATE SET seen_at = COALESCE(message_call_reads.seen_at, NOW())`,
             [callId, req.firebaseUid]
         );
         const participants = await client.query(
@@ -813,12 +868,18 @@ const joinInvitedCall = async (req, res) => {
             [callId]
         );
         await client.query('COMMIT');
-        const acceptedCall = { ...call, status: 'accepted' };
+
+        const acceptedCall = {
+            ...call,
+            status: 'accepted',
+            participants: participants.rows
+        };
         const participantUpdate = {
             call_id: callId,
             call_status: 'accepted',
             participants: participants.rows
         };
+        emitToCallParticipants(acceptedCall, 'call:updated', { call: toPublicCall(acceptedCall) });
         participants.rows.forEach(participant =>
             emitToUser(participant.firebase_uid, 'call:participant-updated', participantUpdate)
         );
@@ -830,10 +891,11 @@ const joinInvitedCall = async (req, res) => {
                 });
             }
         });
+        res.set('Cache-Control', 'no-store');
         return res.json({
             success: true,
             data: {
-                call: acceptedCall,
+                call: toPublicCall(acceptedCall),
                 participants: participants.rows,
                 ice_servers: await getMessageCallIceServers(req.firebaseUid)
             }
@@ -901,10 +963,12 @@ const leaveCall = async (req, res) => {
         client = await pool.connect();
         await client.query('BEGIN');
         const callResult = await client.query(
-            `SELECT call_id, status
-             FROM message_calls
-             WHERE call_id = $1::uuid
-             FOR UPDATE`,
+            `SELECT call.call_id, call.status, conversation.conversation_type
+             FROM message_calls call
+             JOIN message_conversations conversation
+               ON conversation.conversation_id = call.conversation_id
+             WHERE call.call_id = $1::uuid
+             FOR UPDATE OF call`,
             [callId]
         );
         const call = callResult.rows[0];
@@ -947,7 +1011,7 @@ const leaveCall = async (req, res) => {
             [callId]
         );
         let endedCall = null;
-        if (remaining.rows[0].count <= 1) {
+        if (call.conversation_type === 'direct' || remaining.rows[0].count <= 1) {
             const ended = await client.query(
                 `UPDATE message_calls
                  SET status = 'ended', ended_at = NOW(), ended_by_uid = $2
@@ -958,7 +1022,12 @@ const leaveCall = async (req, res) => {
                            ended_by_uid, ring_expires_at`,
                 [callId, req.firebaseUid]
             );
-            endedCall = ended.rows[0] || null;
+            if (ended.rows[0]) {
+                endedCall = {
+                    ...ended.rows[0],
+                    conversation_type: call.conversation_type
+                };
+            }
             await client.query(
                 `UPDATE message_call_participants
                  SET status = CASE
@@ -974,11 +1043,27 @@ const leaveCall = async (req, res) => {
                 [callId]
             );
         }
+        const latestParticipants = await client.query(
+            `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
+             FROM message_call_participants
+             WHERE call_id = $1::uuid
+             ORDER BY invited_at, display_name`,
+            [callId]
+        );
         await client.query('COMMIT');
         if (endedCall) {
-            emitToCallParticipants(endedCall, 'call:updated', {
-                call: toPublicCall(endedCall)
-            });
+            emitToCallParticipants(
+                { ...endedCall, participants: latestParticipants.rows },
+                'call:updated',
+                { call: { ...toPublicCall(endedCall), participants: latestParticipants.rows } }
+            );
+        } else {
+            latestParticipants.rows
+                .filter(item => item.firebase_uid !== req.firebaseUid && item.status === 'accepted')
+                .forEach(item => emitToUser(item.firebase_uid, 'call:leave', {
+                    callId,
+                    firebaseUid: req.firebaseUid
+                }));
         }
         await emitCallParticipantsUpdate(callId);
         return res.json({ success: true });
@@ -1237,22 +1322,35 @@ const updateCall = async (req, res) => {
             await emitCallParticipantsUpdate(callId);
             return res.json({ success: true });
         }
-        if (action === 'end' && !isCaller) {
-            const remainingParticipants = await client.query(
+        if (action === 'end' && call.conversation_type !== 'direct' && call.status === 'accepted') {
+            const remainingAccepted = await client.query(
                 `SELECT COUNT(*)::integer AS count
                  FROM message_call_participants
                  WHERE call_id = $1::uuid AND firebase_uid <> $2
-                   AND status IN ('ringing', 'accepted')`,
+                   AND status = 'accepted'`,
                 [callId, req.firebaseUid]
             );
-            if (remainingParticipants.rows[0].count > 1) {
+            if (remainingAccepted.rows[0].count > 1) {
                 await client.query(
                     `UPDATE message_call_participants
                      SET status = 'left', left_at = NOW()
                      WHERE call_id = $1::uuid AND firebase_uid = $2`,
                     [callId, req.firebaseUid]
                 );
+                const latestParticipants = await client.query(
+                    `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
+                     FROM message_call_participants
+                     WHERE call_id = $1::uuid
+                     ORDER BY invited_at, display_name`,
+                    [callId]
+                );
                 await client.query('COMMIT');
+                latestParticipants.rows
+                    .filter(item => item.firebase_uid !== req.firebaseUid && item.status === 'accepted')
+                    .forEach(item => emitToUser(item.firebase_uid, 'call:leave', {
+                        callId,
+                        firebaseUid: req.firebaseUid
+                    }));
                 await emitCallParticipantsUpdate(callId);
                 return res.json({ success: true });
             }
@@ -1278,7 +1376,7 @@ const updateCall = async (req, res) => {
             [callId, req.firebaseUid, status, call.caller_uid]
         );
         await client.query('COMMIT');
-        const updatedCall = { ...call, status, ended_by_uid: req.firebaseUid };
+        const updatedCall = toPublicCall({ ...call, status, ended_at: new Date().toISOString(), ended_by_uid: req.firebaseUid });
         emitToCallParticipants(updatedCall, 'call:updated', { call: updatedCall });
         await emitCallParticipantsUpdate(callId);
         return res.json({ success: true });

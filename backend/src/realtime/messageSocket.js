@@ -46,43 +46,88 @@ const normalizeCallSignal = signal => {
     return null;
 };
 
-const setPresence = async (uid, isOnline) => {
-    const result = await query(
-        `INSERT INTO message_presence (firebase_uid, is_online, last_seen_at, updated_at)
-         VALUES ($1, $2, NOW(), NOW())
-         ON CONFLICT (firebase_uid) DO UPDATE
-         SET is_online = EXCLUDED.is_online,
-             last_seen_at = CASE WHEN EXCLUDED.is_online
-                 THEN message_presence.last_seen_at ELSE NOW() END,
-             updated_at = NOW()
-         WHERE message_presence.is_online IS DISTINCT FROM EXCLUDED.is_online
-         RETURNING firebase_uid`,
-        [uid, isOnline]
-    );
-    if (!result.rowCount) return
-    const presenceTimestamp = new Date().toISOString();
+const hasActiveSockets = (uid, exceptSocketId = null) => {
+    const active = socketsByUid.get(uid);
+    if (!active?.size) return false;
+    if (!exceptSocketId) return true;
+    for (const socketId of active) {
+        if (socketId !== exceptSocketId) return true;
+    }
+    return false;
+};
+
+const broadcastPresenceUpdate = async (uid, isOnline, timestampValue = new Date().toISOString()) => {
     const presence = {
         firebaseUid: uid,
         firebase_uid: uid,
-        isOnline: isOnline,
-        is_online: isOnline,
-        lastSeenAt: presenceTimestamp,
-        last_seen_at: presenceTimestamp
-    }
+        isOnline: Boolean(isOnline),
+        is_online: Boolean(isOnline),
+        lastSeenAt: timestampValue,
+        last_seen_at: timestampValue
+    };
     try {
-        io?.to(userRoom(uid)).emit('presence:updated', presence)
+        io?.to(userRoom(uid)).emit('presence:updated', presence);
         const conversations = await query(
             `SELECT conversation_id::text AS conversation_id
              FROM message_conversation_members WHERE firebase_uid = $1`,
             [uid]
-        )
+        );
         for (const row of conversations.rows) {
             if (await isConversationMember(row.conversation_id, uid)) {
-                await emitToConversation(row.conversation_id, 'presence:updated', presence)
+                await emitToConversation(row.conversation_id, 'presence:updated', presence);
             }
         }
     } catch (error) {
         console.error('Message presence was saved, but realtime broadcast failed:', error);
+    }
+};
+
+const setPresence = async (uid, isOnline, options = {}) => {
+    if (!uid) return;
+    if (!isOnline && options.onlyIfNoSockets && hasActiveSockets(uid, options.exceptSocketId || null)) {
+        return;
+    }
+    const result = await query(
+        `WITH prev AS (
+             SELECT is_online FROM message_presence WHERE firebase_uid = $1
+         ), upserted AS (
+             INSERT INTO message_presence (firebase_uid, is_online, last_seen_at, updated_at)
+             VALUES ($1, $2, NOW(), NOW())
+             ON CONFLICT (firebase_uid) DO UPDATE
+             SET is_online = EXCLUDED.is_online,
+                 last_seen_at = NOW(),
+                 updated_at = NOW()
+             RETURNING firebase_uid, is_online, last_seen_at
+         )
+         SELECT upserted.firebase_uid, upserted.is_online, upserted.last_seen_at,
+                prev.is_online AS previous_online
+         FROM upserted
+         LEFT JOIN prev ON TRUE`,
+        [uid, isOnline]
+    );
+    const row = result.rows[0];
+    if (!row) return;
+    if (row.previous_online === row.is_online) return;
+    const presenceTimestamp = row.last_seen_at
+        ? new Date(row.last_seen_at).toISOString()
+        : new Date().toISOString();
+    await broadcastPresenceUpdate(uid, row.is_online, presenceTimestamp);
+};
+
+const sweepStalePresence = async () => {
+    const staleRows = await query(
+        `SELECT firebase_uid
+         FROM message_presence
+         WHERE is_online = TRUE
+           AND updated_at < NOW() - INTERVAL '75 seconds'
+         LIMIT 200`
+    );
+    for (const { firebase_uid: uid } of staleRows.rows) {
+        if (hasActiveSockets(uid)) {
+            await setPresence(uid, true);
+            continue;
+        }
+        await setPresence(uid, false);
     }
 };
 
@@ -277,6 +322,15 @@ const endUnansweredCallsForCaller = async uid => {
         emitToCallParticipants(callWithParticipants, 'call:updated', {
             call: callWithParticipants
         });
+        participants.rows.forEach(participant => emitToUser(
+            participant.firebase_uid,
+            'call:participant-updated',
+            {
+                call_id: call.call_id,
+                call_status: call.status,
+                participants: participants.rows
+            }
+        ));
     }
 };
 
@@ -341,7 +395,7 @@ const leaveAcceptedCallsForDisconnectedUser = async uid => {
                  WHERE call_id = $1::uuid AND status = 'accepted'`,
                 [callId]
             );
-            if (remaining.rows[0].count <= 1) {
+            if (call.conversation_type === 'direct' || remaining.rows[0].count <= 1) {
                 const ended = await client.query(
                     `UPDATE message_calls
                      SET status = 'ended', ended_at = NOW(), ended_by_uid = $2
@@ -769,7 +823,9 @@ module.exports = {
     emitToConversationInbox,
     emitToCallParticipants,
     emitToUser,
+    hasActiveSockets,
     hasConnectedCallParticipants,
     reconcileUserConversationAccess,
-    setPresence
+    setPresence,
+    sweepStalePresence
 };

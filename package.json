@@ -6,7 +6,7 @@
     "frontend/dashboard-react"
   ],
   "scripts": {
-    "dev": "node backend/index.js",
+    "dev": "npm run build:frontend && node backend/index.js",
     "build": "npm run build:frontend",
     "build:frontend": "npm run build --workspace=frontend/dashboard-react",
     "start": "node backend/index.js",

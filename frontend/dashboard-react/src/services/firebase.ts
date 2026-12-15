@@ -29,19 +29,30 @@ const configuredApiBaseUrl =
 
 export const apiBaseUrl = (configuredApiBaseUrl || DEFAULT_RENDER_API_BASE_URL).replace(/\/+$/, '');
 
-export async function markCurrentUserOffline(): Promise<void> {
+export async function markCurrentUserOffline(options?: {
+  keepalive?: boolean;
+  socketId?: string | null;
+  token?: string | null;
+}): Promise<void> {
   const user = firebaseAuth.currentUser;
-  if (!user) return;
+  const authToken = options?.token || (user ? await user.getIdToken() : '');
+  if (!authToken) return;
+  const bodyPayload: { isOnline: false; socketId?: string } = { isOnline: false };
+  if (options?.socketId) {
+    bodyPayload.socketId = options.socketId;
+  }
   const response = await fetch(`${apiBaseUrl}/api/messages/presence`, {
     method: 'POST',
+    keepalive: options?.keepalive ?? true,
     headers: {
-      Authorization: `Bearer ${await user.getIdToken()}`,
+      Authorization: `Bearer ${authToken}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ isOnline: false })
+    body: JSON.stringify(bodyPayload)
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     throw new Error(payload?.message || 'Presence could not be updated.');
   }
 }
+

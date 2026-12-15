@@ -329,6 +329,7 @@ export const Messages: React.FC = () => {
     addConversationMembers,
     catchUpConversation,
     restorePendingCatchUpSummary,
+    activeCall,
     startCall,
     shareCatchUpSummary,
     joinOngoingCall
@@ -717,6 +718,18 @@ export const Messages: React.FC = () => {
     }
     return datedEntries;
   }, [messages, callHistory, activeConversation?.type]);
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const hasRingingCallCard = useMemo(
+    () => callHistory.some((c) => c.status === 'ringing' && !c.endedAt),
+    [callHistory]
+  );
+
+  useEffect(() => {
+    if (!hasRingingCallCard) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasRingingCallCard]);
 
   const activeConvDisplay = activeConversation ? getConversationDisplay(activeConversation) : null;
 
@@ -1476,7 +1489,7 @@ export const Messages: React.FC = () => {
               </span>
               <span className={cx('messages-person-details')}>
                 <strong>{currentUser.name} (You)</strong>
-                <small>Online</small>
+                <small>{currentUid && firebaseUser ? 'Online' : 'Offline'}</small>
               </span>
             </button>
 
@@ -1739,12 +1752,52 @@ export const Messages: React.FC = () => {
                 if (entry.kind === 'call') {
                   const call = entry.call;
                   const missed = Boolean(call.isMissed);
-                  const ongoing = ['active', 'ringing', 'accepted'].includes(call.status);
+                  const convType = String(
+                    call.conversationType || activeConversation?.type || ''
+                  ).toLowerCase();
+                  const isGroupCallCard = convType === 'group';
+                  const isDirectCallCard = convType === 'direct' || convType === 'dm';
+                  const isUnansweredRingExpired =
+                    call.status === 'ringing' &&
+                    (call.ringExpiresAt
+                      ? new Date(call.ringExpiresAt).getTime() <= nowMs
+                      : false);
+                  const effectiveMissed = missed || isUnansweredRingExpired;
+                  const ongoing =
+                    ['active', 'ringing', 'accepted'].includes(call.status) &&
+                    !call.endedAt &&
+                    !isUnansweredRingExpired;
                   const typeLabel = call.callType === 'video' ? 'Video call' : 'Voice call';
-                  const durationLabel = !missed && call.status === 'ended' && call.durationSeconds
-                    ? ` · ${formatClockSeconds(call.durationSeconds)}`
-                    : '';
+                  const durationLabel =
+                    !effectiveMissed && call.status === 'ended' && call.durationSeconds
+                      ? ` · ${formatClockSeconds(call.durationSeconds)}`
+                      : '';
                   const isOwnCall = Boolean(currentUid) && call.initiatorUid === currentUid;
+                  const acceptedParticipants = (call.participants || []).filter(
+                    (participant) =>
+                      String(participant.status || '').toLowerCase() === 'accepted'
+                  );
+                  const selfParticipant = (call.participants || []).find(
+                    (participant) => participant.firebaseUid === currentUid
+                  );
+                  const selfParticipantStatus = String(
+                    selfParticipant?.status || call.participantStatus || ''
+                  ).toLowerCase();
+                  const isAlreadyInCall =
+                    activeCall?.call.callId === call.callId ||
+                    selfParticipantStatus === 'accepted' ||
+                    (isOwnCall && call.status === 'ringing' && !selfParticipant);
+                  const hasOtherAcceptedParticipants = acceptedParticipants.some(
+                    (participant) => participant.firebaseUid !== currentUid
+                  );
+                  const canJoinGroupCall =
+                    !isDirectCallCard &&
+                    isGroupCallCard &&
+                    ongoing &&
+                    hasOtherAcceptedParticipants &&
+                    !isAlreadyInCall &&
+                    acceptedParticipants.length < 4 &&
+                    !activeCall;
                   const initiatorParticipant = activeConversation?.participants?.find(
                     (participant) =>
                       (participant.firebaseUid || participant.firebase_uid || participant.uid) ===
@@ -1774,9 +1827,9 @@ export const Messages: React.FC = () => {
                           {callAvatar ? <img src={callAvatar} alt="" /> : callInitials}
                         </span>
                       )}
-                      <div className={cx('call-log-card', missed && 'is-missed')}>
+                      <div className={cx('call-log-card', effectiveMissed && 'is-missed')}>
                         <span className={cx('call-log-icon')} aria-hidden="true">
-                          {missed ? (
+                          {effectiveMissed ? (
                             call.callType === 'video' ? (
                               <svg viewBox="0 0 24 24">
                                 <path
@@ -1848,7 +1901,7 @@ export const Messages: React.FC = () => {
                         </span>
                         <div className={cx('call-log-copy')}>
                           <strong className={cx('call-log-label')}>
-                            {missed
+                            {effectiveMissed
                               ? isOwnCall
                                 ? `No answer · ${typeLabel}`
                                 : `Missed ${typeLabel.toLowerCase()}`
@@ -1864,7 +1917,7 @@ export const Messages: React.FC = () => {
                             {formatMessageTime(call.startedAt)}
                           </span>
                         </div>
-                        {ongoing && (!call.participantStatus || ['accepted', 'ringing'].includes(call.participantStatus)) && (
+                        {canJoinGroupCall && (
                           <button
                             type="button"
                             className="primary-button"

@@ -9,7 +9,8 @@ const migrationLockId = 721946381;
 
 async function runMigrations() {
     if (!isDatabaseConnected()) {
-        throw new Error('PostgreSQL is not connected; migrations were not run.');
+        console.warn('[AI Studio] PostgreSQL is not connected; skipping migrations (mock active).');
+        return;
     }
     const client = await pool.connect();
     try {

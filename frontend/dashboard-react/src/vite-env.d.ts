@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 export interface SocketIoClient {
+  id?: string;
   connected: boolean;
   auth: Record<string, unknown>;
   connect: () => void;

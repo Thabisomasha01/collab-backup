@@ -301,7 +301,10 @@ const getConversations = async (req, res) => {
                             'role', COALESCE(up.role, ''),
                             'industry', COALESCE(up.industry, ''),
                             'last_seen_at', presence.last_seen_at,
-                            'is_online', COALESCE(presence.is_online, FALSE),
+                            'is_online', (
+                                COALESCE(presence.is_online, FALSE)
+                                AND presence.updated_at >= NOW() - INTERVAL '75 seconds'
+                            ),
                             'last_read_at', m.last_read_at
                         ) ORDER BY m.display_name) AS items,
                         array_agg(m.firebase_uid ORDER BY m.firebase_uid) AS member_uids
@@ -903,7 +906,12 @@ const updateOwnPresence = async (req, res) => {
         });
     }
     try {
-        await setPresence(req.firebaseUid, req.body.isOnline);
+        const socketId = typeof req.body?.socketId === 'string' && req.body.socketId.trim()
+            ? req.body.socketId.trim()
+            : null;
+        await setPresence(req.firebaseUid, req.body.isOnline, socketId
+            ? { onlyIfNoSockets: true, exceptSocketId: socketId }
+            : {});
         return res.json({ success: true });
     } catch (error) {
         console.error('Update PostgreSQL message presence failed:', error);

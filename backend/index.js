@@ -11,12 +11,12 @@ const {
 const { initializeFirebaseAdmin } = require('./src/config/firebaseAdmin');
 const { runMigrations } = require('./src/config/runMigrations');
 const { createServer } = require('node:http');
-const { attachMessageSocket } = require('./src/realtime/messageSocket');
+const { attachMessageSocket, sweepStalePresence } = require('./src/realtime/messageSocket');
 const { sweepExpiredMessageCalls } = require('./src/controllers/messageCallController');
 const { sweepTaskDeadlines } = require('./src/services/taskDeadlineService');
 const { syncAllConnectedGoogleCalendars } = require('./src/services/googleCalendarService');
 
-const PORT = Number(process.env.PORT) || 3001;
+const PORT = Number(process.env.PORT) || 3000;
 let migrationsReady = false;
 let initPromise = null;
 
@@ -27,8 +27,10 @@ const initServices = async () => {
         initializeFirebaseAdmin();
         try {
             await connectDB();
-            await runMigrations();
-            migrationsReady = true;
+            if (isDatabaseConnected()) {
+                await runMigrations();
+                migrationsReady = true;
+            }
         } catch (error) {
             console.error('PostgreSQL initialization error:', error.message || error);
         }
@@ -84,6 +86,19 @@ if (!process.env.VERCEL) {
         }
     };
 
+    let presenceSweepRunning = false;
+    const runPresenceSweep = async () => {
+        if (presenceSweepRunning || !isDatabaseConnected() || !migrationsReady) return;
+        presenceSweepRunning = true;
+        try {
+            await sweepStalePresence();
+        } catch (error) {
+            console.error('Message presence sweep failed:', error.message || error);
+        } finally {
+            presenceSweepRunning = false;
+        }
+    };
+
     const startServer = () => {
         console.log('🚀 Starting backend...');
 
@@ -99,6 +114,7 @@ if (!process.env.VERCEL) {
             if (migrationsReady) {
                 runTaskDeadlineSweep();
                 runMessageCallSweep();
+                runPresenceSweep();
                 runGoogleCalendarSweep();
             }
         });
@@ -120,12 +136,16 @@ if (!process.env.VERCEL) {
         const messageCallSweepTimer = isDatabaseConfigured()
             ? setInterval(runMessageCallSweep, 1000)
             : null;
+        const messagePresenceSweepTimer = isDatabaseConfigured()
+            ? setInterval(runPresenceSweep, 30 * 1000)
+            : null;
 
         const shutdown = async (signal) => {
             console.log(`${signal} received. Shutting down...`);
             if (deadlineSweepTimer) clearInterval(deadlineSweepTimer);
             if (googleCalendarSyncTimer) clearInterval(googleCalendarSyncTimer);
             if (messageCallSweepTimer) clearInterval(messageCallSweepTimer);
+            if (messagePresenceSweepTimer) clearInterval(messagePresenceSweepTimer);
             io.close(async () => {
                 try {
                     await closeDB();

@@ -10,17 +10,23 @@ const databaseUrl =
         ? `postgresql://${encodeURIComponent(process.env.DB_USER)}:${encodeURIComponent(process.env.DB_PASSWORD)}@${process.env.DB_HOST}:${process.env.DB_PORT}/${process.env.DB_NAME}?sslmode=require`
         : null);
 
-const realPool = databaseUrl
-    ? new Pool({
-        connectionString: databaseUrl,
-        ssl: {
-            rejectUnauthorized: false
-        },
-        max: 10,
-        idleTimeoutMillis: 30000,
-        connectionTimeoutMillis: 15000
-    })
-    : null;
+let realPool = null;
+if (databaseUrl) {
+    try {
+        realPool = new Pool({
+            connectionString: databaseUrl,
+            ssl: {
+                rejectUnauthorized: false
+            },
+            max: 10,
+            idleTimeoutMillis: 30000,
+            connectionTimeoutMillis: 15000
+        });
+    } catch (error) {
+        console.warn('[AI Studio] PostgreSQL pool setup failed — mock active:', error.message || error);
+        realPool = null;
+    }
+}
 
 let dbConnected = false;
 
@@ -34,30 +40,31 @@ if (realPool) {
     });
 }
 
-const requireConfiguredPool = () => {
-    if (!realPool) {
-        throw new Error('PostgreSQL is not configured. Set DATABASE_URL or the DB_* variables.');
-    }
-    return realPool;
+const mockResult = () => ({ rows: [], rowCount: 0 });
+const mockClient = {
+    query: async () => mockResult(),
+    release: () => {}
 };
 
 const pool = {
     query: async (text, params = []) => {
-        if (!dbConnected) {
-            throw new Error('PostgreSQL is not connected.');
+        if (!dbConnected || !realPool) {
+            return mockResult();
         }
-        return requireConfiguredPool().query(text, params);
+        return realPool.query(text, params);
     },
     connect: async () => {
-        if (!dbConnected) {
-            throw new Error('PostgreSQL is not connected.');
+        if (!dbConnected || !realPool) {
+            return mockClient;
         }
-        return requireConfiguredPool().connect();
+        return realPool.connect();
     },
     end: async () => {
         if (realPool) await realPool.end();
     },
-    on: (...args) => requireConfiguredPool().on(...args)
+    on: (...args) => {
+        if (realPool) realPool.on(...args);
+    }
 };
 
 const isDatabaseConnected = () => dbConnected;
@@ -65,7 +72,9 @@ const isDatabaseConfigured = () => Boolean(realPool);
 
 const connectDB = async () => {
     if (!realPool) {
-        throw new Error('PostgreSQL is not configured. Set DATABASE_URL or the DB_* variables.');
+        dbConnected = false;
+        console.warn('[AI Studio] DB not configured — mock active');
+        return;
     }
 
     let client;
@@ -87,8 +96,7 @@ const connectDB = async () => {
         console.log(`Server time: ${result.rows[0].server_time}`);
     } catch (error) {
         dbConnected = false;
-        console.error('PostgreSQL connection failed:', error.message || error);
-        throw error;
+        console.warn('[AI Studio] PostgreSQL connection failed — mock active:', error.message || error);
     } finally {
         if (client) {
             client.release();
@@ -97,8 +105,8 @@ const connectDB = async () => {
 };
 
 const query = async (text, params = []) => {
-    if (!dbConnected) {
-        throw new Error('PostgreSQL is not connected.');
+    if (!dbConnected || !realPool) {
+        return mockResult();
     }
     try {
         return await realPool.query(text, params);

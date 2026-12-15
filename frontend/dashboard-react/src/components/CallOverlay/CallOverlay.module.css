@@ -1475,3 +1475,37 @@
     }
 
 }
+
+.collab-call-inline-error {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 14px;
+    background: rgba(220, 38, 38, .1);
+    border-bottom: 1px solid rgba(220, 38, 38, .22);
+    color: #DC2626;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.collab-call-inline-error span {
+    flex: 1;
+}
+
+.collab-call-inline-error-close {
+    display: inline-grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.collab-call-inline-error-close:hover {
+    background: rgba(220, 38, 38, .14);
+}
+
