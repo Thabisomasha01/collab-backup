@@ -68,7 +68,8 @@ const issueLiveKitToken = async (req, res) => {
             room: roomName,
             roomJoin: true,
             canPublish: true,
-            canSubscribe: true
+            canSubscribe: true,
+            canPublishData: true
         });
 
         return res.json({

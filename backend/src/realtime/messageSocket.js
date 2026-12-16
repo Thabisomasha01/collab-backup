@@ -258,6 +258,30 @@ const emitToCallParticipants = (call, event, payload) => {
     });
 };
 
+const callSignalPayload = (call, extra = {}) => {
+    const roomName = call.call_id || call.callId || call.roomName;
+    return {
+        roomName,
+        callId: roomName,
+        callerId: call.caller_uid || call.initiator_uid || call.initiatorUid,
+        callerName: call.caller_name || call.initiator_name || call.initiatorName,
+        callType: call.call_type || call.callType,
+        conversationId: call.conversation_id || call.conversationId,
+        ...extra,
+        call
+    };
+};
+
+const emitCallSignalToUser = (uid, event, call, extra = {}) => {
+    if (!uid || !call) return;
+    emitToUser(uid, event, callSignalPayload(call, extra));
+};
+
+const emitCallSignalToParticipants = (call, event, extra = {}) => {
+    if (!call) return;
+    emitToCallParticipants(call, event, callSignalPayload(call, extra));
+};
+
 const endUnansweredCallsForCaller = async uid => {
     const calls = await query(
         `UPDATE message_calls
@@ -596,6 +620,39 @@ const attachMessageSocket = server => {
             }
         });
 
+        socket.on('call:busy', async (payload = {}) => {
+            const callId = payload.callId || payload.roomName;
+            if (typeof callId !== 'string' || !roomPattern.test(callId)) return;
+            try {
+                const result = await query(
+                    `SELECT call.call_id, call.conversation_id::text AS conversation_id,
+                            call.conversation_type, call.caller_uid, call.caller_name,
+                            call.callee_uid, call.callee_name, call.call_type, call.status,
+                            call.ring_expires_at
+                     FROM message_calls call
+                     JOIN message_call_participants participant
+                       ON participant.call_id = call.call_id
+                     WHERE call.call_id = $1::uuid
+                       AND participant.firebase_uid = $2
+                       AND participant.status = 'ringing'
+                       AND call.status IN ('ringing', 'accepted')
+                       AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())`,
+                    [callId, uid]
+                );
+                const call = result.rows[0];
+                if (!call) return;
+                emitCallSignalToUser(call.caller_uid, 'call:busy', call, {
+                    busyParticipantId: uid
+                });
+            } catch (error) {
+                console.error('Unable to deliver call busy signal:', {
+                    callId,
+                    uid,
+                    message: error.message
+                });
+            }
+        });
+
         socket.on('typing:update', async ({ conversationId, isTyping } = {}) => {
             if (typeof conversationId !== 'string' || !roomPattern.test(conversationId) ||
                 typeof isTyping !== 'boolean') return;
@@ -688,15 +745,15 @@ const attachMessageSocket = server => {
                     [uid, CALL_RING_DURATION_SECONDS]
                 );
                 pendingCallInvites.rows.forEach(call => {
-                    socket.emit('call:updated', {
-                        call: {
-                            ...call,
-                            callee_uid: call.invited_uid,
-                            added_participant: call.invited_uid !== call.callee_uid,
-                            participant_status: call.participant_status,
-                            participant_invited_at: call.participant_invited_at
-                        }
-                    });
+                    const inviteCall = {
+                        ...call,
+                        callee_uid: call.invited_uid,
+                        added_participant: call.invited_uid !== call.callee_uid,
+                        participant_status: call.participant_status,
+                        participant_invited_at: call.participant_invited_at
+                    };
+                    socket.emit('call:invite', callSignalPayload(inviteCall));
+                    socket.emit('call:updated', { call: inviteCall });
                 });
             } catch (error) {
                 console.error('Unable to restore pending call invitations:', {
@@ -715,6 +772,8 @@ module.exports = {
     emitToConversation,
     emitToConversationInbox,
     emitToCallParticipants,
+    emitCallSignalToUser,
+    emitCallSignalToParticipants,
     emitToUser,
     hasActiveSockets,
     hasConnectedCallParticipants,

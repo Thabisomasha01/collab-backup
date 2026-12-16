@@ -2,6 +2,8 @@ const { randomUUID } = require('node:crypto');
 const { pool, query } = require('../config/db');
 const {
     emitToCallParticipants,
+    emitCallSignalToUser,
+    emitCallSignalToParticipants,
     emitToUser,
     hasConnectedCallParticipants
 } = require('../realtime/messageSocket');
@@ -523,6 +525,7 @@ const startCall = async (req, res) => {
         const participants = await getCallParticipants(callId);
         const callWithParticipants = { ...call, participants };
         for (const { firebaseUid, member } of callees) {
+            emitCallSignalToUser(firebaseUid, 'call:invite', callWithParticipants);
             queueCallNotification(
                 firebaseUid,
                 {
@@ -878,6 +881,14 @@ const joinInvitedCall = async (req, res) => {
             participants: participants.rows
         };
         emitToCallParticipants(acceptedCall, 'call:updated', { call: toPublicCall(acceptedCall) });
+        participants.rows
+            .filter(participant => participant.firebase_uid !== req.firebaseUid && participant.status === 'accepted')
+            .forEach(participant => emitCallSignalToUser(
+                participant.firebase_uid,
+                'call:accept',
+                acceptedCall,
+                { acceptedByUid: req.firebaseUid }
+            ));
         participants.rows.forEach(participant =>
             emitToUser(participant.firebase_uid, 'call:participant-updated', participantUpdate)
         );
@@ -926,6 +937,12 @@ const declineInvitedCall = async (req, res) => {
             [callId]
         );
         const call = invitedCall.rows[0];
+        emitCallSignalToUser(call.caller_uid, 'call:decline', {
+            ...call,
+            call_id: callId,
+            status: 'declined',
+            callee_uid: req.firebaseUid
+        }, { declinedByUid: req.firebaseUid });
         emitToUser(req.firebaseUid, 'call:updated', {
             call: {
                 ...call,
@@ -1249,6 +1266,9 @@ const updateCall = async (req, res) => {
             await client.query('COMMIT');
             const updatedCall = { ...call, status: 'accepted' };
             emitToCallParticipants(updatedCall, 'call:updated', { call: updatedCall });
+            emitCallSignalToUser(call.caller_uid, 'call:accept', updatedCall, {
+                acceptedByUid: req.firebaseUid
+            });
             await emitCallParticipantsUpdate(callId);
             const participants = await getCallParticipants(callId);
             res.set('Cache-Control', 'no-store');
@@ -1294,6 +1314,13 @@ const updateCall = async (req, res) => {
                 updatedCall = updated.rows[0];
             }
             await client.query('COMMIT');
+            emitCallSignalToUser(call.caller_uid, 'call:decline', {
+                ...call,
+                status: !remaining.rowCount && call.status === 'ringing' ? 'declined' : call.status,
+                ended_at: !remaining.rowCount && call.status === 'ringing'
+                    ? new Date().toISOString()
+                    : call.ended_at
+            }, { declinedByUid: req.firebaseUid });
             if (!remaining.rowCount && call.status === 'ringing') {
                 emitToCallParticipants(updatedCall, 'call:updated', { call: updatedCall });
             }
@@ -1356,6 +1383,11 @@ const updateCall = async (req, res) => {
         await client.query('COMMIT');
         const updatedCall = toPublicCall({ ...call, status, ended_at: new Date().toISOString(), ended_by_uid: req.firebaseUid });
         emitToCallParticipants(updatedCall, 'call:updated', { call: updatedCall });
+        emitCallSignalToParticipants(
+            updatedCall,
+            call.status === 'ringing' && isCaller ? 'call:cancel' : 'call:end',
+            { endedByUid: req.firebaseUid, finalStatus: status }
+        );
         await emitCallParticipantsUpdate(callId);
         return res.json({ success: true });
     } catch (error) {

@@ -49,6 +49,7 @@ const CallAvatar: React.FC<{ src?: string; initials: string }> = ({ src, initial
 export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
   const [token, setToken] = useState('');
   const [tokenError, setTokenError] = useState('');
+  const leavingRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -107,19 +108,26 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
     <LiveKitRoom
       serverUrl={import.meta.env.VITE_LIVEKIT_URL || 'wss://collab-5qbdd0de.livekit.cloud'}
       token={token}
-      connect
-      audio
+      connect={true}
+      audio={true}
       video={props.callType === 'video'}
+      options={{ adaptiveStream: true, dynacast: true }}
+      onDisconnected={() => {
+        if (!leavingRef.current) {
+          leavingRef.current = true;
+          void props.onEndCall();
+        }
+      }}
       onError={(error) => setTokenError(error.message)}
       style={{ display: 'contents' }}
     >
       <RoomAudioRenderer />
-      <ConnectedCallMedia {...props} />
+      <ConnectedCallMedia {...props} leavingRef={leavingRef} />
     </LiveKitRoom>
   );
 };
 
-const ConnectedCallMedia: React.FC<CallMediaRoomProps> = ({
+const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.MutableRefObject<boolean> }> = ({
   callType,
   isGroup,
   currentUid,
@@ -129,26 +137,16 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps> = ({
   canInvite,
   onEndCall,
   onOpenInvite,
-  resolveAvatar
+  resolveAvatar,
+  leavingRef
 }) => {
   const room = useRoomContext();
   const connectionState = useConnectionState();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
   const roomParticipants = useParticipants();
   const cameraTracks = useTracks([Track.Source.Camera]);
-  const leavingRef = useRef(false);
-  const connectedRef = useRef(false);
   const isMuted = !isMicrophoneEnabled;
   const isCameraOff = !isCameraEnabled;
-
-  useEffect(() => {
-    if (connectionState === ConnectionState.Connected) {
-      connectedRef.current = true;
-    } else if (connectionState === ConnectionState.Disconnected && connectedRef.current && !leavingRef.current) {
-      leavingRef.current = true;
-      void onEndCall();
-    }
-  }, [connectionState, onEndCall]);
 
   const statusLabel = useMemo(() => {
     switch (connectionState) {
