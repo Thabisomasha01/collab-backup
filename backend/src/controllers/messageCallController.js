@@ -6,7 +6,6 @@ const {
     hasConnectedCallParticipants
 } = require('../realtime/messageSocket');
 const { getConversation } = require('./messageController');
-const { getMessageCallIceServers } = require('../services/messageCallIceConfig');
 const { sendPushNotification } = require('../services/pushNotificationService');
 const {
     CALL_RING_DURATION_SECONDS,
@@ -554,14 +553,13 @@ const startCall = async (req, res) => {
                     ...call,
                     peer_name: call.callee_name,
                     peer_uid: callees[0].firebaseUid,
-                    participants,
-                    ice_servers: await getMessageCallIceServers(req.firebaseUid)
+                    participants
                 }
             }
         });
     } catch (error) {
         await client?.query('ROLLBACK').catch(() => {});
-        return responseError(res, error, 'Start WebRTC call');
+        return responseError(res, error, 'Start message call');
     } finally {
         client?.release();
     }
@@ -883,21 +881,12 @@ const joinInvitedCall = async (req, res) => {
         participants.rows.forEach(participant =>
             emitToUser(participant.firebase_uid, 'call:participant-updated', participantUpdate)
         );
-        participants.rows.forEach(participant => {
-            if (participant.firebase_uid !== req.firebaseUid && participant.status === 'accepted') {
-                emitToUser(participant.firebase_uid, 'call:join', {
-                    callId,
-                    firebaseUid: req.firebaseUid
-                });
-            }
-        });
         res.set('Cache-Control', 'no-store');
         return res.json({
             success: true,
             data: {
                 call: toPublicCall(acceptedCall),
-                participants: participants.rows,
-                ice_servers: await getMessageCallIceServers(req.firebaseUid)
+                participants: participants.rows
             }
         });
     } catch (error) {
@@ -1262,22 +1251,11 @@ const updateCall = async (req, res) => {
             emitToCallParticipants(updatedCall, 'call:updated', { call: updatedCall });
             await emitCallParticipantsUpdate(callId);
             const participants = await getCallParticipants(callId);
-            participants.forEach(participant => {
-                if (participant.firebase_uid !== req.firebaseUid && participant.status === 'accepted') {
-                    emitToUser(participant.firebase_uid, 'call:join', {
-                        callId,
-                        firebaseUid: req.firebaseUid
-                    });
-                }
-            });
             res.set('Cache-Control', 'no-store');
             return res.json({
                 success: true,
                 data: {
-                    call: {
-                        ...toPublicCall(updatedCall),
-                        ice_servers: await getMessageCallIceServers(req.firebaseUid)
-                    },
+                    call: toPublicCall(updatedCall),
                     participants: await getCallParticipants(callId)
                 }
             });
@@ -1382,7 +1360,7 @@ const updateCall = async (req, res) => {
         return res.json({ success: true });
     } catch (error) {
         await client?.query('ROLLBACK').catch(() => {});
-        return responseError(res, error, `${action} WebRTC call`);
+        return responseError(res, error, `${action} message call`);
     } finally {
         client?.release();
     }

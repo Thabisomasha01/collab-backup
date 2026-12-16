@@ -1,7 +1,6 @@
 const { Server } = require('socket.io');
 const { pool, query } = require('../config/db');
 const { getFirebaseAdmin } = require('../config/firebaseAdmin');
-const { getMessageCallIceServers } = require('../services/messageCallIceConfig');
 const { isOriginAllowed } = require('../config/cors');
 const { CALL_RING_DURATION_SECONDS } = require('../config/messageCallConfig');
 
@@ -14,37 +13,6 @@ const conversationRoom = id => `conversation:${id}`;
 const callRoom = id => `call:${id}`;
 const hasConnectedCallParticipants = callId =>
     Boolean(io?.sockets.adapter.rooms.get(callRoom(callId))?.size);
-
-const normalizeCallSignal = signal => {
-    if (!signal || typeof signal !== 'object' || Array.isArray(signal)) return null;
-    if (signal.type === 'offer' || signal.type === 'answer') {
-        if (typeof signal.sdp !== 'string' || signal.sdp.length > 32768) return null;
-        return { type: signal.type, sdp: signal.sdp };
-    }
-    if (signal.candidate && typeof signal.candidate === 'object') {
-        const candidate = signal.candidate;
-        if (typeof candidate.candidate !== 'string' || candidate.candidate.length > 4096 ||
-            (candidate.sdpMid != null && (typeof candidate.sdpMid !== 'string' || candidate.sdpMid.length > 128)) ||
-            (candidate.sdpMLineIndex != null &&
-                (!Number.isInteger(candidate.sdpMLineIndex) || candidate.sdpMLineIndex < 0 ||
-                    candidate.sdpMLineIndex > 255)) ||
-            (candidate.usernameFragment != null &&
-                (typeof candidate.usernameFragment !== 'string' || candidate.usernameFragment.length > 256))) {
-            return null;
-        }
-        return {
-            type: 'candidate',
-            candidate: {
-                candidate: candidate.candidate,
-                sdpMid: candidate.sdpMid ?? null,
-                sdpMLineIndex: candidate.sdpMLineIndex ?? null,
-                ...(candidate.usernameFragment == null
-                    ? {} : { usernameFragment: candidate.usernameFragment })
-            }
-        };
-    }
-    return null;
-};
 
 const hasActiveSockets = (uid, exceptSocketId = null) => {
     const active = socketsByUid.get(uid);
@@ -107,11 +75,13 @@ const setPresence = async (uid, isOnline, options = {}) => {
     );
     const row = result.rows[0];
     if (!row) return;
-    if (row.previous_online === row.is_online) return;
     const presenceTimestamp = row.last_seen_at
         ? new Date(row.last_seen_at).toISOString()
         : new Date().toISOString();
-    await broadcastPresenceUpdate(uid, row.is_online, presenceTimestamp);
+
+    if (row.previous_online !== row.is_online || Boolean(options.forceBroadcast)) {
+        await broadcastPresenceUpdate(uid, row.is_online, presenceTimestamp);
+    }
 };
 
 const sweepStalePresence = async () => {
@@ -507,8 +477,6 @@ const attachMessageSocket = server => {
 
     io.on('connection', socket => {
         const uid = socket.data.firebaseUid;
-        let callSignalWindowStartedAt = Date.now();
-        let callSignalCount = 0;
         const authExpiryTimer = setTimeout(
             () => socket.disconnect(true),
             Math.max(0, socket.data.tokenExpiresAt - Date.now())
@@ -542,9 +510,6 @@ const attachMessageSocket = server => {
                      ORDER BY created_at DESC`,
                     [conversationId, uid]
                 );
-                const iceServers = activeCalls.rowCount
-                    ? await getMessageCallIceServers(uid)
-                    : null;
                 const pendingMessages = await query(
                     `INSERT INTO message_deliveries (message_id, firebase_uid)
                      SELECT m.message_id, $2
@@ -573,8 +538,7 @@ const attachMessageSocket = server => {
                         ring_expires_at: row.ring_expires_at instanceof Date
                             ? row.ring_expires_at.toISOString()
                             : null,
-                        peer_uid: row.caller_uid === uid ? row.callee_uid : row.caller_uid,
-                        ice_servers: iceServers
+                        peer_uid: row.caller_uid === uid ? row.callee_uid : row.caller_uid
                     }))
                 });
             } catch (error) {
@@ -615,20 +579,7 @@ const attachMessageSocket = server => {
                     return;
                 }
                 await socket.join(callRoom(callId));
-                const participants = await query(
-                    `SELECT firebase_uid, display_name, status, invited_at, accepted_at
-                     FROM message_call_participants
-                     WHERE call_id = $1::uuid
-                     ORDER BY invited_at, display_name`,
-                    [callId]
-                );
-                acknowledgeResult({
-                    success: true,
-                    conversationId: call.conversation_id,
-                    callType: call.call_type,
-                    participants: participants.rows,
-                    iceServers: await getMessageCallIceServers(uid)
-                });
+                acknowledgeResult({ success: true });
             } catch (error) {
                 console.error('Unable to join call room:', {
                     callId,
@@ -642,64 +593,6 @@ const attachMessageSocket = server => {
         socket.on('call:leave', callId => {
             if (typeof callId === 'string' && roomPattern.test(callId)) {
                 socket.leave(callRoom(callId));
-            }
-        });
-
-        socket.on('call:signal', async (payload = {}, acknowledge) => {
-            const acknowledgeResult = typeof acknowledge === 'function' ? acknowledge : () => {};
-            const { conversationId, callId, targetUid } = payload;
-            const signal = normalizeCallSignal(payload.signal);
-            if (typeof conversationId !== 'string' || !roomPattern.test(conversationId) ||
-                typeof callId !== 'string' || !roomPattern.test(callId) ||
-                typeof targetUid !== 'string' || targetUid.length > 128 || !signal ||
-                !socket.rooms.has(callRoom(callId))) {
-                acknowledgeResult({ success: false, message: 'Invalid call signaling payload.' });
-                return;
-            }
-            if (Date.now() - callSignalWindowStartedAt >= 60_000) {
-                callSignalWindowStartedAt = Date.now();
-                callSignalCount = 0;
-            }
-            callSignalCount += 1;
-            if (callSignalCount > 120) {
-                acknowledgeResult({ success: false, message: 'Call signaling rate limit exceeded.' });
-                return;
-            }
-            try {
-                const callResult = await query(
-                                        `SELECT call.conversation_id::text AS conversation_id,
-                                                        call.status,
-                                                        sender.status AS sender_status,
-                                                        recipient.status AS recipient_status
-                     FROM message_calls call
-                                         JOIN message_call_participants sender
-                                             ON sender.call_id = call.call_id AND sender.firebase_uid = $3
-                                         JOIN message_call_participants recipient
-                                             ON recipient.call_id = call.call_id AND recipient.firebase_uid = $4
-                     WHERE call.call_id = $1::uuid
-                       AND call.conversation_id = $2::uuid
-                                             AND call.status IN ('ringing', 'accepted')
-                                             AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())`,
-                                        [callId, conversationId, uid, targetUid]
-                );
-                const call = callResult.rows[0];
-                                if (!call || uid === targetUid || call.status !== 'accepted' ||
-                                        call.sender_status !== 'accepted' || call.recipient_status !== 'accepted') {
-                    acknowledgeResult({ success: false, message: 'Call signaling access denied.' });
-                    return;
-                }
-                emitToUser(targetUid, 'call:signal', {
-                    conversation_id: conversationId,
-                    call_id: callId,
-                    from_uid: uid,
-                    signal
-                });
-                acknowledgeResult({ success: true });
-            } catch (error) {
-                console.error('Unable to authorize WebRTC call signaling:', {
-                    conversationId, callId, message: error.message
-                });
-                acknowledgeResult({ success: false, message: 'Call signaling failed.' });
             }
         });
 

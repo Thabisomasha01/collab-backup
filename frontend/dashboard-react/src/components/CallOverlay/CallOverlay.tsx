@@ -1,20 +1,17 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   AlertCircle,
-  Mic,
-  MicOff,
   Phone,
   PhoneIncoming,
   PhoneOff,
   Search,
-  UserPlus,
   Video,
-  VideoOff,
   X
 } from 'lucide-react';
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
-import { type RemotePeerMedia, useMessagesCall } from '../../context/messagesCallShared';
+import { useMessagesCall } from '../../context/messagesCallShared';
 import { createClassNames } from '../../utils/cx';
+import { CallMediaRoom } from './CallMediaRoom';
 import styles from './CallOverlay.module.css';
 
 const cx = createClassNames(styles);
@@ -26,17 +23,6 @@ type InviteMemberRef =
   | { firebaseUid?: string; firebase_uid?: string; uid?: string }
   | null
   | undefined;
-
-interface StageParticipant {
-  firebaseUid: string;
-  name: string;
-  initials: string;
-  profileImage?: string;
-  status: 'ringing' | 'accepted';
-  stream: MediaStream | null;
-  isMuted?: boolean;
-  isCameraOff?: boolean;
-}
 
 function formatCallDuration(totalSeconds = 0): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -70,42 +56,6 @@ const CallAvatarMedia: React.FC<{
   return <span className={cx('collab-call-avatar-initials')}>{initials}</span>;
 };
 
-const StreamVideo: React.FC<{
-  stream: MediaStream | null;
-  muted?: boolean;
-  className?: string;
-}> = ({ stream, muted = false, className }) => {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    if (el.srcObject !== stream) {
-      el.srcObject = stream;
-    }
-    if (stream) {
-      el.play().catch(() => {});
-    }
-  }, [stream]);
-
-  return <video ref={videoRef} autoPlay playsInline muted={muted} className={className} />;
-};
-
-const StreamAudio: React.FC<{ stream: MediaStream | null }> = ({ stream }) => {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => {
-    const el = audioRef.current;
-    if (!el) return;
-    if (el.srcObject !== stream) {
-      el.srcObject = stream;
-    }
-    if (stream) {
-      el.play().catch(() => {});
-    }
-  }, [stream]);
-
-  return <audio ref={audioRef} autoPlay playsInline className={cx('collab-call-audio')} />;
-};
-
 export const CallOverlay: React.FC = () => {
   const { currentUser, firebaseUser, projects, accessibleTasks } = useDashboard();
   const {
@@ -114,15 +64,11 @@ export const CallOverlay: React.FC = () => {
     startingCall,
     callError,
     dismissCallError,
-    localStream,
-    remotePeers,
     teammates,
     conversations,
     acceptIncomingCall,
     declineIncomingCall,
     hangUpCall,
-    toggleMute,
-    toggleCamera,
     inviteToCall
   } = useMessagesCall();
 
@@ -171,9 +117,8 @@ export const CallOverlay: React.FC = () => {
     (activeCall?.call.participants || [])
       .filter((participant) => ['ringing', 'accepted'].includes(String(participant.status || 'ringing')))
       .forEach((participant) => set.add(participant.firebaseUid));
-    remotePeers.forEach((p) => set.add(p.firebaseUid));
     return set;
-  }, [activeCall, currentUid, remotePeers]);
+  }, [activeCall, currentUid]);
 
   const inviteProjectMemberUids = useMemo(() => {
     if (inviteProjectFilter === 'all') return null;
@@ -242,68 +187,7 @@ export const CallOverlay: React.FC = () => {
   const isGroupCall =
     String(activeCall?.call.conversationType || '').toLowerCase() === 'group' ||
     (activeCall?.call.participants?.length || 0) > 2;
-  const acceptedGroupParticipants = (activeCall?.call.participants || []).filter(
-    (participant) => participant.status === 'accepted'
-  );
-  const visibleRemotePeers = isGroupCall
-    ? remotePeers.filter(
-        (peer) =>
-          peer.firebaseUid !== currentUid &&
-          acceptedGroupParticipants.some(
-            (participant) => participant.firebaseUid === peer.firebaseUid
-          )
-      )
-    : remotePeers.filter((peer) => peer.firebaseUid !== currentUid);
-
-  const stageParticipants = useMemo<StageParticipant[]>(() => {
-    const remoteByUid = new Map(remotePeers.map((peer) => [peer.firebaseUid, peer]));
-    const list: StageParticipant[] = [];
-    const seen = new Set<string>();
-    const conversationId = activeCall?.call.conversationId;
-
-    (activeCall?.call.participants || []).forEach((participant) => {
-      if (!participant.firebaseUid || participant.firebaseUid === currentUid) return;
-      const rawStatus = String(participant.status || 'ringing').toLowerCase();
-      if (['declined', 'missed', 'ended', 'left', 'rejected'].includes(rawStatus)) return;
-      seen.add(participant.firebaseUid);
-      const peer = remoteByUid.get(participant.firebaseUid);
-      const name = peer?.name || participant.name || 'Teammate';
-      list.push({
-        firebaseUid: participant.firebaseUid,
-        name,
-        initials: peer?.initials || participant.initials || getUserInitials(name),
-        profileImage: resolveAvatar(
-          participant.firebaseUid,
-          peer?.profileImage || participant.profileImage,
-          conversationId
-        ),
-        status: rawStatus === 'accepted' || Boolean(peer?.stream) ? 'accepted' : 'ringing',
-        stream: peer?.stream || null,
-        isMuted: peer?.isMuted ?? participant.isMuted,
-        isCameraOff: peer?.isCameraOff ?? participant.isCameraOff
-      });
-    });
-
-    remotePeers.forEach((peer) => {
-      if (!peer.firebaseUid || peer.firebaseUid === currentUid || seen.has(peer.firebaseUid)) return;
-      list.push({
-        firebaseUid: peer.firebaseUid,
-        name: peer.name,
-        initials: peer.initials,
-        profileImage: resolveAvatar(peer.firebaseUid, peer.profileImage, conversationId),
-        status: 'accepted',
-        stream: peer.stream,
-        isMuted: peer.isMuted,
-        isCameraOff: peer.isCameraOff
-      });
-    });
-
-    return list;
-  }, [activeCall?.call.conversationId, activeCall?.call.participants, currentUid, remotePeers, resolveAvatar]);
-
-  const isMultiPeer = isGroupCall || remotePeers.length > 1 || stageParticipants.length > 1;
   const isRingingStatus = String(activeCall?.statusText || '').toLowerCase().includes('ring');
-  const activeRemotePeer = visibleRemotePeers[0];
   const activeRemoteParticipant = activeCall?.call.participants.find(
     (participant) =>
       participant.firebaseUid &&
@@ -311,32 +195,25 @@ export const CallOverlay: React.FC = () => {
       (!isGroupCall || participant.status === 'accepted')
   );
   const activeRemoteUid =
-    activeRemotePeer?.firebaseUid ||
     activeRemoteParticipant?.firebaseUid ||
     (activeCall?.isOutgoing ? activeCall.call.calleeUid : activeCall?.call.initiatorUid) ||
     '';
   const activeRemoteName = isGroupCall
     ? activeCall?.call.conversationName ||
-      activeRemotePeer?.name ||
       activeRemoteParticipant?.name ||
       'Group call'
-    : activeRemotePeer?.name ||
-      activeRemoteParticipant?.name ||
+    : activeRemoteParticipant?.name ||
       (activeCall?.isOutgoing
         ? activeCall.call.calleeName || activeCall.call.conversationName
         : activeCall?.call.initiatorName || activeCall?.call.conversationName) ||
       'Connecting...';
   const activeRemoteAvatar = resolveAvatar(
     activeRemoteUid,
-    activeRemotePeer?.profileImage ||
-      activeRemoteParticipant?.profileImage ||
+    activeRemoteParticipant?.profileImage ||
       (activeCall?.isOutgoing ? activeCall.call.calleeAvatar : activeCall?.call.initiatorAvatar),
     activeCall?.call.conversationId
   );
-  const activeRemoteInitials =
-    activeRemotePeer?.initials ||
-    activeRemoteParticipant?.initials ||
-    getUserInitials(activeRemoteName);
+  const activeRemoteInitials = activeRemoteParticipant?.initials || getUserInitials(activeRemoteName);
 
   const incomingCallerAvatar = incomingCall
     ? resolveAvatar(
@@ -360,12 +237,18 @@ export const CallOverlay: React.FC = () => {
   }, [incomingCall, resolveAvatar]);
 
   const headerStackParticipants = useMemo(() => {
-    if (!isMultiPeer) return [];
-    return stageParticipants.slice(0, 3);
-  }, [isMultiPeer, stageParticipants]);
+    if (!isGroupCall) return [];
+    return (activeCall?.call.participants || [])
+      .filter((participant) => participant.firebaseUid !== currentUid && ['ringing', 'accepted'].includes(String(participant.status || 'ringing')))
+      .slice(0, 3)
+      .map((participant) => ({
+        ...participant,
+        profileImage: resolveAvatar(participant.firebaseUid, participant.profileImage, activeCall?.call.conversationId)
+      }));
+  }, [activeCall?.call.conversationId, activeCall?.call.participants, currentUid, isGroupCall, resolveAvatar]);
 
-  const participantCountLabel = isMultiPeer
-    ? `${stageParticipants.length + 1} participants`
+  const participantCountLabel = isGroupCall
+    ? `${(activeCall?.call.participants || []).filter((participant) => ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))).length} participants`
     : null;
 
   return (
@@ -546,7 +429,7 @@ export const CallOverlay: React.FC = () => {
             >
               <header className={cx('collab-call-header')}>
                 <div className={cx('collab-call-header-identity')}>
-                  {isMultiPeer && headerStackParticipants.length > 0 ? (
+                  {isGroupCall && headerStackParticipants.length > 0 ? (
                     <div className={cx('collab-call-header-stack')} aria-hidden="true">
                       {headerStackParticipants.map((participant) => (
                         <span key={participant.firebaseUid} className={cx('collab-call-header-stack-item')}>
@@ -614,265 +497,27 @@ export const CallOverlay: React.FC = () => {
                 </div>
               )}
 
-              <div className={cx('collab-call-stage', isVideoCall ? 'is-video' : 'is-audio')}>
-                {isVideoCall ? (
-                  isMultiPeer ? (
-                    <div className={cx('collab-call-participants', 'is-video')}>
-                      <div className={cx('collab-call-participant-tile')}>
-                        {!activeCall.isCameraOff && localStream ? (
-                          <StreamVideo
-                            stream={localStream}
-                            muted
-                            className={cx('collab-call-participant-video')}
-                          />
-                        ) : (
-                          <div className={cx('collab-call-participant-avatar')}>
-                            <CallAvatarMedia
-                              src={getAvatarSource(currentUser)}
-                              initials={getUserInitials(currentUser.name)}
-                            />
-                          </div>
-                        )}
-                        <div className={cx('collab-call-tile-scrim')}>
-                          <span className={cx('collab-call-participant-name')}>
-                            {currentUser.name} (You)
-                          </span>
-                          {activeCall.isMuted && (
-                            <span className={cx('collab-call-tile-status')}>Muted</span>
-                          )}
-                        </div>
-                      </div>
-
-                      {stageParticipants.map((participant) => {
-                        const hasVideo =
-                          Boolean(participant.stream?.getVideoTracks().some((t) => t.enabled)) &&
-                          !participant.isCameraOff;
-                        return (
-                          <div key={participant.firebaseUid} className={cx('collab-call-participant-tile')}>
-                            {hasVideo && participant.stream ? (
-                              <StreamVideo
-                                stream={participant.stream}
-                                className={cx('collab-call-participant-video')}
-                              />
-                            ) : (
-                              <>
-                                <StreamAudio stream={participant.stream} />
-                                <div
-                                  className={cx(
-                                    'collab-call-participant-avatar',
-                                    participant.status === 'ringing' && 'is-ringing'
-                                  )}
-                                >
-                                  <CallAvatarMedia
-                                    src={participant.profileImage}
-                                    initials={participant.initials}
-                                  />
-                                </div>
-                              </>
-                            )}
-                            <div className={cx('collab-call-tile-scrim')}>
-                              <span className={cx('collab-call-participant-name')}>
-                                {participant.name}
-                              </span>
-                              {participant.status === 'ringing' ? (
-                                <span className={cx('collab-call-tile-status')}>Ringing…</span>
-                              ) : !participant.stream ? (
-                                <span className={cx('collab-call-tile-status')}>Connecting…</span>
-                              ) : participant.isMuted ? (
-                                <span className={cx('collab-call-tile-status')}>Muted</span>
-                              ) : null}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <>
-                      <div className={cx('collab-call-remote')}>
-                        {visibleRemotePeers[0]?.stream &&
-                        visibleRemotePeers[0].stream.getVideoTracks().some((t) => t.enabled) &&
-                        !visibleRemotePeers[0].isCameraOff ? (
-                          <StreamVideo stream={visibleRemotePeers[0].stream} />
-                        ) : (
-                          <>
-                            <StreamAudio stream={visibleRemotePeers[0]?.stream || null} />
-                            <div className={cx('collab-call-video-placeholder')}>
-                              <div
-                                className={cx(
-                                  'collab-call-video-avatar',
-                                  isRingingStatus && 'is-ringing'
-                                )}
-                              >
-                                <CallAvatarMedia
-                                  src={activeRemoteAvatar}
-                                  initials={activeRemoteInitials}
-                                />
-                              </div>
-                              <strong className={cx('collab-call-placeholder-name')}>
-                                {activeRemoteName}
-                              </strong>
-                              <span className={cx('collab-call-ring-sublabel')}>
-                                {isRingingStatus
-                                  ? 'Ringing…'
-                                  : visibleRemotePeers[0]?.stream
-                                    ? 'Camera off'
-                                    : 'Connecting…'}
-                              </span>
-                            </div>
-                          </>
-                        )}
-                      </div>
-
-                      <div className={cx('collab-call-local')} hidden={activeCall.isCameraOff}>
-                        <StreamVideo stream={localStream} muted />
-                        <span className={cx('collab-call-local-label')}>You</span>
-                      </div>
-                    </>
-                  )
-                ) : (
-                  <div
-                    className={cx(
-                      'collab-call-participants',
-                      'is-audio',
-                      isMultiPeer && stageParticipants.length > 0 && 'is-group-grid'
-                    )}
-                  >
-                    {isMultiPeer && stageParticipants.length > 0 ? (
-                      stageParticipants.map((participant) => (
-                        <div key={participant.firebaseUid} className={cx('collab-call-audio-card')}>
-                          <StreamAudio stream={participant.stream} />
-                          <div
-                            className={cx(
-                              'collab-call-audio-avatar',
-                              participant.status === 'ringing' && 'is-ringing'
-                            )}
-                          >
-                            <CallAvatarMedia
-                              src={participant.profileImage}
-                              initials={participant.initials}
-                            />
-                          </div>
-                          <span className={cx('collab-call-participant-name')}>{participant.name}</span>
-                          <span className={cx('collab-call-participant-state')}>
-                            {participant.status === 'ringing'
-                              ? 'Ringing…'
-                              : !participant.stream
-                                ? 'Connecting…'
-                                : participant.isMuted
-                                  ? 'Muted'
-                                  : 'In call'}
-                          </span>
-                        </div>
-                      ))
-                    ) : visibleRemotePeers.length > 0 ? (
-                      visibleRemotePeers.map((peer: RemotePeerMedia) => (
-                        <div key={peer.firebaseUid} className={cx('collab-call-audio-participant')}>
-                          <StreamAudio stream={peer.stream} />
-                          <div className={cx('collab-call-avatar')}>
-                            <CallAvatarMedia
-                              src={resolveAvatar(
-                                peer.firebaseUid,
-                                peer.profileImage,
-                                activeCall.call.conversationId
-                              )}
-                              initials={peer.initials}
-                            />
-                          </div>
-                          <span className={cx('collab-call-audio-name')}>{peer.name}</span>
-                          <span className={cx('collab-call-participant-state')}>
-                            {peer.isMuted ? 'Muted' : 'Audio connected'}
-                          </span>
-                        </div>
-                      ))
-                    ) : (
-                      <div className={cx('collab-call-audio-participant')}>
-                        <div
-                          className={cx(
-                            'collab-call-avatar',
-                            isRingingStatus && 'is-ringing'
-                          )}
-                        >
-                          <CallAvatarMedia
-                            src={activeRemoteAvatar}
-                            initials={activeRemoteInitials}
-                          />
-                        </div>
-                        <span className={cx('collab-call-audio-name')}>{activeRemoteName}</span>
-                        <span className={cx('collab-call-participant-state')}>
-                          {isRingingStatus ? 'Ringing…' : activeCall.statusText}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <footer className={cx('collab-call-controls')}>
-                <button
-                  type="button"
-                  className={cx('collab-call-control', activeCall.isMuted && 'is-active')}
-                  aria-label={activeCall.isMuted ? 'Unmute microphone' : 'Mute microphone'}
-                  title={activeCall.isMuted ? 'Unmute' : 'Mute'}
-                  onClick={toggleMute}
-                >
-                  {activeCall.isMuted ? (
-                    <MicOff size={18} aria-hidden="true" />
-                  ) : (
-                    <Mic size={18} aria-hidden="true" />
-                  )}
-                  <span className={cx('collab-call-control-label')}>
-                    {activeCall.isMuted ? 'Unmute' : 'Mute'}
-                  </span>
-                </button>
-
-                {isVideoCall && (
-                  <button
-                    type="button"
-                    className={cx('collab-call-control', activeCall.isCameraOff && 'is-active')}
-                    aria-label={activeCall.isCameraOff ? 'Turn camera on' : 'Turn camera off'}
-                    title={activeCall.isCameraOff ? 'Camera on' : 'Camera off'}
-                    onClick={toggleCamera}
-                  >
-                    {activeCall.isCameraOff ? (
-                      <VideoOff size={18} aria-hidden="true" />
-                    ) : (
-                      <Video size={18} aria-hidden="true" />
-                    )}
-                    <span className={cx('collab-call-control-label')}>
-                      {activeCall.isCameraOff ? 'Camera off' : 'Camera'}
-                    </span>
-                  </button>
-                )}
-
-                {activeCall.canInvite && remainingSlots > 0 && (
-                  <button
-                    type="button"
-                    className={cx('collab-call-control')}
-                    aria-label="Add people to call"
-                    title="Add people to call"
-                    onClick={() => {
-                      setInviteSelectedUids([]);
-                      setInviteSearch('');
-                      setInviteProjectFilter(activeCall.call.projectId || 'all');
-                      setInviteOpenCallId(activeCall.call.callId);
-                    }}
-                  >
-                    <UserPlus size={18} aria-hidden="true" />
-                    <span className={cx('collab-call-control-label')}>Add</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  className={cx('collab-call-hangup')}
-                  aria-label="End call"
-                  title="End call"
-                  onClick={hangUpCall}
-                >
-                  <PhoneOff size={18} aria-hidden="true" />
-                  <span className={cx('collab-call-control-label')}>End call</span>
-                </button>
-              </footer>
+              <CallMediaRoom
+                key={activeCall.call.callId}
+                roomName={activeCall.call.callId}
+                callType={callType}
+                isGroup={isGroupCall}
+                currentUid={currentUid}
+                currentName={currentUser.name}
+                currentAvatar={getAvatarSource(currentUser)}
+                participants={activeCall.call.participants}
+                canInvite={activeCall.canInvite && remainingSlots > 0}
+                onEndCall={hangUpCall}
+                onOpenInvite={() => {
+                  setInviteSelectedUids([]);
+                  setInviteSearch('');
+                  setInviteProjectFilter(activeCall.call.projectId || 'all');
+                  setInviteOpenCallId(activeCall.call.callId);
+                }}
+                resolveAvatar={(uid, avatar) =>
+                  resolveAvatar(uid, avatar, activeCall.call.conversationId)
+                }
+              />
             </div>
           )}
 

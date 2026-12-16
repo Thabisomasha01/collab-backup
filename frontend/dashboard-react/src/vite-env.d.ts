@@ -25,6 +25,7 @@ export interface MeteredMeetingInstance {
 declare global {
   interface ImportMetaEnv {
     readonly VITE_API_BASE_URL?: string;
+    readonly VITE_LIVEKIT_URL?: string;
   }
 
   interface Window {

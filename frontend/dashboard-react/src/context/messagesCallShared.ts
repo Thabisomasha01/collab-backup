@@ -53,18 +53,6 @@ export interface NormalizedCallRecord {
   isMissed?: boolean;
   missedReason?: string;
   endReason?: string;
-  iceServers?: RTCIceServer[];
-}
-
-export interface RemotePeerMedia {
-  firebaseUid: string;
-  name: string;
-  initials: string;
-  profileImage?: string;
-  stream: MediaStream | null;
-  isMuted?: boolean;
-  isCameraOff?: boolean;
-  connectionState?: string;
 }
 
 export interface ActiveCallSession {
@@ -72,8 +60,6 @@ export interface ActiveCallSession {
   isOutgoing: boolean;
   startedAtMs: number | null;
   elapsedSeconds: number;
-  isMuted: boolean;
-  isCameraOff: boolean;
   statusText: string;
   canInvite: boolean;
 }
@@ -139,14 +125,10 @@ export interface MessagesCallContextValue {
   } | null;
   callError: string;
   dismissCallError: () => void;
-  localStream: MediaStream | null;
-  remotePeers: RemotePeerMedia[];
   startCall: (callType: 'audio' | 'video', targetConversation?: Conversation | null) => Promise<void>;
   acceptIncomingCall: () => Promise<void>;
   declineIncomingCall: () => Promise<void>;
   hangUpCall: () => Promise<void>;
-  toggleMute: () => void;
-  toggleCamera: () => Promise<void>;
   inviteToCall: (participantUids: string[]) => Promise<void>;
   joinOngoingCall: (call: NormalizedCallRecord) => Promise<void>;
 }
@@ -428,7 +410,6 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
       durationSeconds = Math.round((endMs - startMs) / 1000);
     }
   }
-  const iceServersRaw = raw.ice_servers ?? raw.iceServers;
   return {
     callId,
     conversationId: String(raw.conversation_id || raw.conversationId || ''),
@@ -476,7 +457,6 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
     durationSeconds,
     isMissed: status === 'missed' || status === 'declined',
     missedReason: asString(raw.missed_reason ?? raw.missedReason, ''),
-    endReason: asString(raw.end_reason ?? raw.endReason, ''),
-    iceServers: Array.isArray(iceServersRaw) ? (iceServersRaw as RTCIceServer[]) : undefined
+    endReason: asString(raw.end_reason ?? raw.endReason, '')
   };
 }

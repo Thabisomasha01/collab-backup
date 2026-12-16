@@ -910,8 +910,8 @@ const updateOwnPresence = async (req, res) => {
             ? req.body.socketId.trim()
             : null;
         await setPresence(req.firebaseUid, req.body.isOnline, socketId
-            ? { onlyIfNoSockets: true, exceptSocketId: socketId }
-            : {});
+            ? { onlyIfNoSockets: true, exceptSocketId: socketId, forceBroadcast: true }
+            : { forceBroadcast: true });
         return res.json({ success: true });
     } catch (error) {
         console.error('Update PostgreSQL message presence failed:', error);

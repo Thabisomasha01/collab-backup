@@ -15,9 +15,7 @@ import {
   type ActiveCallSession,
   MessagesCallContext,
   type MessagesCallContextValue,
-  type NormalizedCallParticipant,
   type NormalizedCallRecord,
-  type RemotePeerMedia,
   type TeammateRecord,
   normalizeCallRecord,
   normalizeChatMessage,
@@ -41,34 +39,6 @@ function isMissingCallParticipantError(error: unknown): boolean {
 function getErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
   return fallback;
-}
-
-function formatMediaAccessError(error: unknown, callType: 'audio' | 'video'): string {
-  const errName = error instanceof Error ? error.name : '';
-  if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
-    return callType === 'video'
-      ? 'Camera or microphone permission was denied. Allow access in your browser settings and try again.'
-      : 'Microphone permission was denied. Allow access in your browser settings and try again.';
-  }
-  if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
-    return callType === 'video'
-      ? 'No camera or microphone was detected on this device.'
-      : 'No working microphone was detected on this device.';
-  }
-  if (errName === 'NotReadableError' || errName === 'TrackStartError') {
-    return callType === 'video'
-      ? 'Your camera or microphone is currently in use by another application.'
-      : 'Your microphone is currently in use by another application.';
-  }
-  if (errName === 'OverconstrainedError') {
-    return 'Your device camera does not match the requested video settings.';
-  }
-  return getErrorMessage(
-    error,
-    callType === 'video'
-      ? 'Unable to access your camera or microphone.'
-      : 'Unable to access your microphone.'
-  );
 }
 
 function isMultiPartyCall(call?: NormalizedCallRecord | null): boolean {
@@ -103,11 +73,6 @@ function loadSocketIoClient(): Promise<void> {
   });
   return socketScriptPromise;
 }
-
-const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' }
-];
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -150,8 +115,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const [startingCall, setStartingCall] =
     useState<MessagesCallContextValue['startingCall']>(null);
   const [callError, setCallError] = useState('');
-  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
-  const [remotePeers, setRemotePeers] = useState<RemotePeerMedia[]>([]);
 
   const socketRef = useRef<SocketIoClient | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
@@ -161,14 +124,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const activeCallRef = useRef<ActiveCallSession | null>(null);
   const incomingCallRef = useRef<NormalizedCallRecord | null>(null);
   const startingCallRef = useRef<MessagesCallContextValue['startingCall']>(null);
-  const localStreamRef = useRef<MediaStream | null>(null);
   const reactionVersionRef = useRef(new Map<string, number>());
-
-  const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
-  const makingOfferRef = useRef<Map<string, boolean>>(new Map());
-  const iceRestartingRef = useRef<Set<string>>(new Set());
-  const pendingIceCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
-  const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map());
   const ringAudioRef = useRef<HTMLAudioElement | null>(null);
   const ringAudioBlockedRef = useRef(false);
   const ringAudioTimerRef = useRef<number | null>(null);
@@ -178,7 +134,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const soundNotifsRef = useRef(collabSettings.soundNotifs);
   const isActivelyRingingRef = useRef(false);
   const latestIdTokenRef = useRef('');
-  const disconnectTimersRef = useRef<Map<string, number>>(new Map());
   const seenUnreadMessageIdsRef = useRef<Set<string>>(new Set());
   const startCallSeqRef = useRef(0);
   const startCallCancelledRef = useRef(false);
@@ -214,10 +169,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   useEffect(() => {
     startingCallRef.current = startingCall;
   }, [startingCall]);
-
-  useEffect(() => {
-    localStreamRef.current = localStream;
-  }, [localStream]);
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) || null,
@@ -620,39 +571,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     };
   }, [collabSettings.soundNotifs, isActivelyRinging, startFallbackRing, startRingtone]);
 
-  // WebRTC cleanup helper
-  const cleanupWebRtc = useCallback(() => {
+  const cleanupCallState = useCallback(() => {
     stopRingtone();
-    disconnectTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
-    disconnectTimersRef.current.clear();
-    peerConnectionsRef.current.forEach((pc) => {
-      try {
-        pc.onnegotiationneeded = null;
-        pc.onicecandidate = null;
-        pc.ontrack = null;
-        pc.onconnectionstatechange = null;
-        pc.close();
-      } catch {
-        // ignore
-      }
-    });
-    peerConnectionsRef.current.clear();
-    makingOfferRef.current.clear();
-    iceRestartingRef.current.clear();
-    pendingIceCandidatesRef.current.clear();
-    remoteStreamsRef.current.clear();
-    setRemotePeers([]);
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((track) => {
-        try {
-          track.stop();
-        } catch {
-          // ignore
-        }
-      });
-      localStreamRef.current = null;
-      setLocalStream(null);
-    }
   }, [stopRingtone]);
 
   const markConversationRead = useCallback(async (conversationId: string) => {
@@ -1436,13 +1356,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     []
   );
 
-  // ==================== WEBRTC PEER SIGNALING ====================
-
-  const getIceServersForCall = useCallback((call?: NormalizedCallRecord | null) => {
-    if (call?.iceServers?.length) return call.iceServers;
-    return DEFAULT_ICE_SERVERS;
-  }, []);
-
+  // Socket.IO call-room membership is retained for call presence and stale-call cleanup.
   const waitForConnectedSocket = useCallback((timeoutMs = 8000) => {
     return new Promise<SocketIoClient>((resolve, reject) => {
       const startMs = Date.now();
@@ -1462,434 +1376,24 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     });
   }, []);
 
-  const emitCallSignal = useCallback(
-    async (payload: {
-      conversationId: string;
-      callId: string;
-      targetUid: string;
-      signal:
-        | { type: 'offer' | 'answer'; sdp: string }
-        | { type: 'candidate'; candidate: RTCIceCandidateInit };
-    }) => {
-      const socket = socketRef.current?.connected
-        ? socketRef.current
-        : await waitForConnectedSocket(5000);
-      await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => {
-          reject(new Error('Call signaling timed out.'));
-        }, 10000);
-        socket.emit('call:signal', payload, (rawResponse: unknown) => {
-          window.clearTimeout(timeout);
-          const response = toRecord(rawResponse);
-          if (response.success) {
-            resolve();
-          } else {
-            reject(
-              new Error(
-                typeof response.message === 'string'
-                  ? response.message
-                  : 'The call signal was rejected.'
-              )
-            );
-          }
-        });
-      });
-    },
-    [waitForConnectedSocket]
-  );
-
-  const syncRemotePeersState = useCallback(() => {
-    const call = activeCallRef.current?.call;
-    const peers: RemotePeerMedia[] = [];
-    const seen = new Set<string>();
-
-    (call?.participants || []).forEach((p) => {
-      if (!p.firebaseUid || p.firebaseUid === currentUid) return;
-      seen.add(p.firebaseUid);
-      const stream = remoteStreamsRef.current.get(p.firebaseUid) || null;
-      const videoTracks = stream?.getVideoTracks() || [];
-      const hasLiveUnmutedVideo = videoTracks.some(
-        (t) => t.readyState === 'live' && t.enabled && !t.muted
-      );
-      const audioTracks = stream?.getAudioTracks() || [];
-      const hasLiveUnmutedAudio = audioTracks.some(
-        (t) => t.readyState === 'live' && t.enabled && !t.muted
-      );
-      peers.push({
-        firebaseUid: p.firebaseUid,
-        name: p.name,
-        initials: p.initials,
-        profileImage: resolvePersonProfileImage(p.firebaseUid, p.profileImage, call?.conversationId),
-        stream,
-        isMuted: audioTracks.length ? !hasLiveUnmutedAudio : p.isMuted,
-        isCameraOff: videoTracks.length ? !hasLiveUnmutedVideo : p.isCameraOff,
-        connectionState: peerConnectionsRef.current.get(p.firebaseUid)?.connectionState
-      });
-    });
-
-    remoteStreamsRef.current.forEach((stream, uid) => {
-      if (uid === currentUid || seen.has(uid)) return;
-      const mate = teammatesRef.current.find((t) => t.firebaseUid === uid);
-      const videoTracks = stream.getVideoTracks();
-      const audioTracks = stream.getAudioTracks();
-      peers.push({
-        firebaseUid: uid,
-        name: mate?.name || 'Participant',
-        initials: mate?.initials || 'TM',
-        profileImage: resolvePersonProfileImage(uid, mate?.profileImage, call?.conversationId),
-        stream,
-        isMuted: audioTracks.length
-          ? !audioTracks.some((t) => t.readyState === 'live' && t.enabled && !t.muted)
-          : undefined,
-        isCameraOff: videoTracks.length
-          ? !videoTracks.some((t) => t.readyState === 'live' && t.enabled && !t.muted)
-          : undefined,
-        connectionState: peerConnectionsRef.current.get(uid)?.connectionState
-      });
-    });
-
-    setRemotePeers(peers);
-  }, [currentUid, resolvePersonProfileImage]);
-
-  const sendPeerOffer = useCallback(
-    async (pc: RTCPeerConnection, remoteUid: string, options?: { iceRestart?: boolean }) => {
-      if (makingOfferRef.current.get(remoteUid)) return;
-      makingOfferRef.current.set(remoteUid, true);
-      try {
-        const offer = await pc.createOffer(options);
-        if (pc.signalingState !== 'stable' && !options?.iceRestart) return;
-        await pc.setLocalDescription(offer);
-        const call = activeCallRef.current?.call;
-        const localDescription = pc.localDescription;
-        if (!call || !localDescription?.sdp) {
-          throw new Error('The WebRTC offer is incomplete.');
-        }
-        await emitCallSignal({
-          conversationId: call.conversationId,
-          callId: call.callId,
-          targetUid: remoteUid,
-          signal: { type: 'offer', sdp: localDescription.sdp }
-        });
-      } finally {
-        makingOfferRef.current.set(remoteUid, false);
-      }
-    },
-    [emitCallSignal]
-  );
-
-  const createPeerConnection = useCallback(
-    async (remoteUid: string, shouldOffer: boolean) => {
-      const existing = peerConnectionsRef.current.get(remoteUid);
-      if (existing) {
-        return existing;
-      }
-
-      const iceServers = getIceServersForCall(activeCallRef.current?.call);
-      const pc = new RTCPeerConnection({ iceServers });
-      peerConnectionsRef.current.set(remoteUid, pc);
-
-      if (localStreamRef.current) {
-        localStreamRef.current.getTracks().forEach((track) => {
-          const sender = pc.addTrack(track, localStreamRef.current!);
-          if (track.kind === 'video') {
-            const parameters = sender.getParameters();
-            parameters.encodings = [{ ...(parameters.encodings?.[0] || {}), maxBitrate: 700_000 }];
-            void sender.setParameters(parameters).catch(() => {});
-          }
-        });
-      }
-
-      pc.onicecandidate = (event) => {
-        const call = activeCallRef.current?.call;
-        if (event.candidate && call?.callId && call.conversationId) {
-          void emitCallSignal({
-            conversationId: call.conversationId,
-            callId: call.callId,
-            targetUid: remoteUid,
-            signal: { type: 'candidate', candidate: event.candidate.toJSON() }
-          }).catch((error) => {
-            console.error('Unable to deliver WebRTC ICE candidate:', error);
-          });
-        }
-      };
-
-      const cloneAndSetRemoteStream = (nextTracks: MediaStreamTrack[]) => {
-        const liveTracks = nextTracks.filter((t) => t.readyState !== 'ended');
-        if (liveTracks.length) {
-          remoteStreamsRef.current.set(remoteUid, new MediaStream(liveTracks));
-        } else {
-          remoteStreamsRef.current.delete(remoteUid);
-        }
-        syncRemotePeersState();
-      };
-
-      pc.ontrack = (event) => {
-        const existingStream = remoteStreamsRef.current.get(remoteUid);
-        const incomingTracks = event.streams?.[0]?.getTracks() || [event.track];
-        const trackMap = new Map<string, MediaStreamTrack>();
-        (existingStream?.getTracks() || []).forEach((t) => {
-          if (t.readyState !== 'ended') trackMap.set(t.id, t);
-        });
-        incomingTracks.forEach((t) => {
-          if (t.readyState !== 'ended') trackMap.set(t.id, t);
-        });
-
-        const refreshTracks = () => {
-          const current = remoteStreamsRef.current.get(remoteUid);
-          if (!current) return;
-          cloneAndSetRemoteStream(current.getTracks());
-        };
-        event.track.onmute = refreshTracks;
-        event.track.onunmute = refreshTracks;
-        event.track.onended = refreshTracks;
-
-        cloneAndSetRemoteStream([...trackMap.values()]);
-      };
-
-      pc.onnegotiationneeded = () => {
-        const call = activeCallRef.current?.call;
-        if (!call || !isCallStatusConnected(call.status)) return;
-        if (pc.signalingState !== 'stable') return;
-        const canOffer = isMultiPartyCall(call)
-          ? currentUid.localeCompare(remoteUid) < 0
-          : call.initiatorUid === currentUid;
-        if (!canOffer) return;
-        void sendPeerOffer(pc, remoteUid).catch((error) => {
-          console.error('Unable to renegotiate call media:', error);
-        });
-      };
-
-      pc.onconnectionstatechange = () => {
-        syncRemotePeersState();
-        const clearPeerDisconnectTimer = () => {
-          const timerId = disconnectTimersRef.current.get(remoteUid);
-          if (timerId !== undefined) {
-            window.clearTimeout(timerId);
-            disconnectTimersRef.current.delete(remoteUid);
-          }
-        };
-
-        const verifyCallWithServer = async () => {
-          const call = activeCallRef.current?.call;
-          if (!call?.callId || !call.conversationId) return;
-          try {
-            const response = await api.get(
-              `/messages/conversations/${encodeURIComponent(call.conversationId)}/calls?limit=50`
-            );
-            const calls: NormalizedCallRecord[] = Array.isArray(response?.data?.calls)
-              ? response.data.calls.map(enrichCallRecord)
-              : [];
-            const latest = calls.find((item) => item.callId === call.callId);
-            const otherAccepted = (latest?.participants || []).filter(
-              (p) => p.firebaseUid !== currentUid && p.status === 'accepted'
-            );
-            const selfParticipant = (latest?.participants || []).find(
-              (p) => p.firebaseUid === currentUid
-            );
-            const shouldTerminate =
-              !latest ||
-              ['ended', 'missed', 'declined'].includes(latest.status) ||
-              Boolean(latest.endedAt) ||
-              (selfParticipant && ['left', 'declined', 'missed'].includes(String(selfParticipant.status || ''))) ||
-              (!isMultiPartyCall(latest) && otherAccepted.length === 0) ||
-              (isMultiPartyCall(latest) &&
-                latest.status === 'accepted' &&
-                otherAccepted.length === 0 &&
-                !latest.participants.some((p) => p.status === 'ringing'));
-
-            if (shouldTerminate && activeCallRef.current?.call.callId === call.callId) {
-              cleanupWebRtc();
-              setActiveCall(null);
-              if (activeConversationIdRef.current === call.conversationId) {
-                setCallHistory(calls);
-              }
-            }
-          } catch {
-            // keep best-effort recovery
-          }
-        };
-
-        if (pc.connectionState === 'connected') {
-          clearPeerDisconnectTimer();
-          iceRestartingRef.current.delete(remoteUid);
-          setActiveCall((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  startedAtMs: prev.startedAtMs || Date.now(),
-                  statusText: 'Connected'
-                }
-              : null
-          );
-          stopRingtone();
-        } else if (pc.connectionState === 'disconnected') {
-          clearPeerDisconnectTimer();
-          const timerId = window.setTimeout(() => {
-            disconnectTimersRef.current.delete(remoteUid);
-            if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
-              void verifyCallWithServer();
-            }
-          }, 5000);
-          disconnectTimersRef.current.set(remoteUid, timerId);
-        } else if (pc.connectionState === 'failed') {
-          clearPeerDisconnectTimer();
-          void verifyCallWithServer();
-          const call = activeCallRef.current?.call;
-          const canOffer = isMultiPartyCall(call)
-            ? currentUid.localeCompare(remoteUid) < 0
-            : call?.initiatorUid === currentUid;
-          if (!iceRestartingRef.current.has(remoteUid) && canOffer) {
-            iceRestartingRef.current.add(remoteUid);
-            pc.restartIce();
-            sendPeerOffer(pc, remoteUid, { iceRestart: true }).catch((error) => {
-              console.error('Unable to restart call media connection:', error);
-              setCallError('The call connection was interrupted. Try ending and restarting the call.');
-              iceRestartingRef.current.delete(remoteUid);
-            });
-          } else if (!canOffer || iceRestartingRef.current.has(remoteUid)) {
-            setCallError('Connection to your teammate was lost. Reconnecting or end the call to retry.');
-          }
-        }
-      };
-
-      if (shouldOffer) {
-        try {
-          await sendPeerOffer(pc, remoteUid);
-        } catch (error) {
-          if (peerConnectionsRef.current.get(remoteUid) === pc) {
-            peerConnectionsRef.current.delete(remoteUid);
-          }
-          makingOfferRef.current.delete(remoteUid);
-          pc.close();
-          remoteStreamsRef.current.delete(remoteUid);
-          pendingIceCandidatesRef.current.delete(remoteUid);
-          iceRestartingRef.current.delete(remoteUid);
-          syncRemotePeersState();
-          throw error;
-        }
-      }
-
-      return pc;
-    },
-    [
-      cleanupWebRtc,
-      currentUid,
-      emitCallSignal,
-      enrichCallRecord,
-      getIceServersForCall,
-      sendPeerOffer,
-      stopRingtone,
-      syncRemotePeersState
-    ]
-  );
-
-  const connectDirectCallPeer = useCallback(
-    (call: NormalizedCallRecord, acceptedOnly: boolean, shouldOffer = true) => {
-      const participant = call.participants.find(
-        (item) =>
-          item.firebaseUid !== currentUid && (!acceptedOnly || item.status === 'accepted')
-      );
-      if (participant?.firebaseUid) {
-        if (peerConnectionsRef.current.has(participant.firebaseUid)) return;
-        createPeerConnection(participant.firebaseUid, shouldOffer).catch((error) => {
-          console.error('Unable to establish direct call connection:', error);
-          setCallError('Unable to establish the call connection. Please try again.');
-        });
-      }
-    },
-    [createPeerConnection, currentUid]
-  );
-
-  const connectGroupCallPeers = useCallback(
-    (call: NormalizedCallRecord, acceptedOnly: boolean) => {
-      call.participants
-        .filter(
-          (item) =>
-            item.firebaseUid !== currentUid && (!acceptedOnly || item.status === 'accepted')
-        )
-        .forEach((participant) => {
-          if (peerConnectionsRef.current.has(participant.firebaseUid)) return;
-          const shouldOffer = currentUid.localeCompare(participant.firebaseUid) < 0;
-          createPeerConnection(participant.firebaseUid, shouldOffer).catch((error) => {
-            console.error('Unable to establish group call connection:', error);
-            setCallError('Unable to establish the call connection. Please try again.');
-          });
-        });
-    },
-    [createPeerConnection, currentUid]
-  );
-
-  const connectCallPeers = useCallback(
-    (call: NormalizedCallRecord, acceptedOnly: boolean, directShouldOffer = true) => {
-      if (isMultiPartyCall(call)) {
-        connectGroupCallPeers(call, acceptedOnly);
-      } else {
-        connectDirectCallPeer(call, acceptedOnly, directShouldOffer);
-      }
-    },
-    [connectDirectCallPeer, connectGroupCallPeers]
-  );
-
-  const acquireLocalMedia = useCallback(async (callType: 'audio' | 'video'): Promise<MediaStream> => {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error('Your browser does not allow microphone or camera access here.');
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video:
-          callType === 'video'
-            ? {
-                width: { ideal: 640 },
-                height: { ideal: 360 },
-                frameRate: { ideal: 24, max: 30 }
-              }
-            : false
-      });
-      localStreamRef.current = stream;
-      setLocalStream(stream);
-      return stream;
-    } catch (error: unknown) {
-      throw new Error(formatMediaAccessError(error, callType), { cause: error });
-    }
-  }, []);
-
   const joinCallRoomSocket = useCallback(
     async (callId: string) => {
       const socket = socketRef.current?.connected
         ? socketRef.current
         : await waitForConnectedSocket(6000);
-      return new Promise<{
-        participants: NormalizedCallParticipant[];
-        iceServers: RTCIceServer[];
-      }>((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         const timeout = window.setTimeout(() => {
           reject(new Error('Unable to connect to the call. Please try again.'));
         }, 10000);
         socket.emit('call:join', callId, (rawResponse: unknown) => {
           window.clearTimeout(timeout);
           const response = toRecord(rawResponse);
-          if (response.success) {
-            resolve({
-              participants: enrichCallRecord({ callId, participants: response.participants })
-                .participants,
-              iceServers: Array.isArray(response.iceServers)
-                ? (response.iceServers as RTCIceServer[])
-                : []
-            });
-          } else {
-            reject(
-              new Error(
-                typeof response.message === 'string'
-                  ? response.message
-                  : 'Unable to join the call.'
-              )
-            );
-          }
+          if (response.success) resolve();
+          else reject(new Error(typeof response.message === 'string' ? response.message : 'Unable to join the call.'));
         });
       });
     },
-    [enrichCallRecord, waitForConnectedSocket]
+    [waitForConnectedSocket]
   );
 
   const startCall = useCallback(
@@ -1941,9 +1445,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
       let createdCall: NormalizedCallRecord | null = null;
       try {
-        await acquireLocalMedia(callType);
         if (startCallCancelledRef.current || startCallSeqRef.current !== seq) {
-          cleanupWebRtc();
+          cleanupCallState();
           setStartingCall(null);
           return;
         }
@@ -1996,7 +1499,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         }
 
         if (startCallCancelledRef.current || startCallSeqRef.current !== seq) {
-          cleanupWebRtc();
+          cleanupCallState();
           setStartingCall(null);
           if (createdCall.callId) {
             await api
@@ -2015,15 +1518,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           isOutgoing: true,
           startedAtMs: null,
           elapsedSeconds: 0,
-          isMuted: false,
-          isCameraOff: callType !== 'video',
           statusText: 'Ringing…',
           canInvite: createdCall.participants.length < 4
         };
         activeCallRef.current = initialActiveSession;
         setActiveCall(initialActiveSession);
 
-        const joined = await joinCallRoomSocket(createdCall.callId);
+        await joinCallRoomSocket(createdCall.callId);
         const currentSession = activeCallRef.current as ActiveCallSession | null;
         if (!currentSession || currentSession.call.callId !== createdCall.callId) {
           return;
@@ -2032,18 +1533,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setActiveCall((previous) => {
           if (!previous || previous.call.callId !== createdCall?.callId) return previous;
           const keepAccepted = isCallStatusConnected(previous.call.status);
-          const mergedParticipants =
-            joined.participants.length >= previous.call.participants.length
-              ? joined.participants
-              : previous.call.participants;
           const refreshedCall: NormalizedCallRecord = {
             ...createdCall,
             ...previous.call,
             status: keepAccepted ? previous.call.status : createdCall.status,
-            participants: mergedParticipants,
-            iceServers: createdCall.iceServers?.length
-              ? createdCall.iceServers
-              : joined.iceServers
+            participants: previous.call.participants
           };
           return {
             ...previous,
@@ -2051,19 +1545,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           };
         });
 
-        const latestCall: NormalizedCallRecord = {
-          ...createdCall,
-          ...(currentSession?.call || {}),
-          participants:
-            joined.participants.length >= (currentSession?.call.participants.length || 0)
-              ? joined.participants
-              : currentSession?.call.participants || createdCall.participants,
-          iceServers: createdCall.iceServers?.length ? createdCall.iceServers : joined.iceServers
-        };
-        connectCallPeers(latestCall, true, true);
       } catch (err: unknown) {
         const wasCancelled = startCallCancelledRef.current || startCallSeqRef.current !== seq;
-        cleanupWebRtc();
+        cleanupCallState();
         setActiveCall(null);
         setStartingCall(null);
         if (createdCall?.callId) {
@@ -2082,10 +1566,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
     },
     [
-      acquireLocalMedia,
       activeConversation,
-      cleanupWebRtc,
-      connectCallPeers,
+      cleanupCallState,
       currentUid,
       enrichCallRecord,
       joinCallRoomSocket,
@@ -2104,7 +1586,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setCallError('');
     let acceptedCallId: string | null = null;
     try {
-      await acquireLocalMedia(incoming.callType);
       const res = await api.post(
         `/messages/conversations/${encodeURIComponent(incoming.conversationId)}/calls/${encodeURIComponent(incoming.callId)}/accept`,
         {}
@@ -2116,7 +1597,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         ...responseCall,
         conversation_type:
           responseCall.conversation_type || incoming.conversationType || undefined,
-        ice_servers: responseCall.ice_servers || res?.data?.ice_servers,
         status: 'accepted',
         participants: responseCall.participants || res?.data?.participants || incoming.participants
       });
@@ -2126,21 +1606,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         isOutgoing: false,
         startedAtMs: Date.now(),
         elapsedSeconds: 0,
-        isMuted: false,
-        isCameraOff: call.callType !== 'video',
         statusText: 'Connecting…',
         canInvite: call.participants.length < 4
       });
-      const joined = await joinCallRoomSocket(call.callId);
-      const connectedCall: NormalizedCallRecord = {
-        ...call,
-        iceServers: call.iceServers?.length ? call.iceServers : joined.iceServers,
-        participants: joined.participants.length ? joined.participants : call.participants
-      };
-      setActiveCall((previous) => (previous ? { ...previous, call: connectedCall } : null));
-      connectCallPeers(connectedCall, true, false);
+      await joinCallRoomSocket(call.callId);
     } catch (err: unknown) {
-      cleanupWebRtc();
+      cleanupCallState();
       setIncomingCall(null);
       setActiveCall(null);
       try {
@@ -2170,9 +1641,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       acceptingCallRef.current = false;
     }
   }, [
-    acquireLocalMedia,
-    cleanupWebRtc,
-    connectCallPeers,
+    cleanupCallState,
     enrichCallRecord,
     joinCallRoomSocket,
     stopRingtone
@@ -2182,7 +1651,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const incoming = incomingCallRef.current;
     if (!incoming) return;
     stopRingtone();
-    cleanupWebRtc();
+    cleanupCallState();
     setActiveCall(null);
     setIncomingCall(null);
     try {
@@ -2197,7 +1666,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         'error'
       );
     }
-  }, [cleanupWebRtc, showDashboardToast, stopRingtone]);
+  }, [cleanupCallState, showDashboardToast, stopRingtone]);
 
   const joinOngoingCall = useCallback(
     async (targetCall: NormalizedCallRecord) => {
@@ -2216,7 +1685,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setCallError('');
       let joinedCallId: string | null = null;
       try {
-        await acquireLocalMedia(targetCall.callType);
         const res = await api.post(
           `/messages/conversations/${encodeURIComponent(targetCall.conversationId)}/calls/${encodeURIComponent(targetCall.callId)}/join`,
           {}
@@ -2228,7 +1696,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           ...responseCall,
           conversation_type:
             responseCall.conversation_type || targetCall.conversationType || 'group',
-          ice_servers: res?.data?.ice_servers || responseCall.ice_servers,
           participants:
             res?.data?.participants || responseCall.participants || targetCall.participants
         });
@@ -2238,21 +1705,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           isOutgoing: false,
           startedAtMs: Date.now(),
           elapsedSeconds: 0,
-          isMuted: false,
-          isCameraOff: call.callType !== 'video',
           statusText: 'Connecting…',
           canInvite: call.participants.length < 4
         });
-        const joined = await joinCallRoomSocket(call.callId);
-        const connectedCall: NormalizedCallRecord = {
-          ...call,
-          iceServers: call.iceServers?.length ? call.iceServers : joined.iceServers,
-          participants: joined.participants.length ? joined.participants : call.participants
-        };
-        setActiveCall((previous) => (previous ? { ...previous, call: connectedCall } : null));
-        connectCallPeers(connectedCall, true, connectedCall.initiatorUid === currentUid);
+        await joinCallRoomSocket(call.callId);
       } catch (err: unknown) {
-        cleanupWebRtc();
+        cleanupCallState();
         setActiveCall(null);
         if (joinedCallId !== null) {
           try {
@@ -2275,10 +1733,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
     },
     [
-      acquireLocalMedia,
-      cleanupWebRtc,
-      connectCallPeers,
-      currentUid,
+      cleanupCallState,
       enrichCallRecord,
       fetchConversationThread,
       joinCallRoomSocket,
@@ -2292,13 +1747,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       // Handle cancelling while still acquiring media / starting outgoing call
       startCallCancelledRef.current = true;
       startCallSeqRef.current += 1;
-      cleanupWebRtc();
+      cleanupCallState();
       setStartingCall(null);
       return;
     }
     const { call } = cur;
     socketRef.current?.emit('call:leave', call.callId);
-    cleanupWebRtc();
+    cleanupCallState();
     setActiveCall(null);
     setStartingCall(null);
     try {
@@ -2330,58 +1785,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         'error'
       );
     }
-  }, [cleanupWebRtc, currentUid, fetchConversationThread, showDashboardToast]);
-
-  const toggleMute = useCallback(() => {
-    const stream = localStreamRef.current;
-    if (!stream) return;
-    setActiveCall((prev) => {
-      if (!prev) return null;
-      const nextMuted = !prev.isMuted;
-      stream.getAudioTracks().forEach((track) => {
-        track.enabled = !nextMuted;
-      });
-      return { ...prev, isMuted: nextMuted };
-    });
-  }, []);
-
-  const toggleCamera = useCallback(async () => {
-    const stream = localStreamRef.current;
-    const prevSession = activeCallRef.current;
-    if (!stream || !prevSession) return;
-    const videoTracks = stream.getVideoTracks();
-    if (videoTracks.length) {
-      const nextOff = !prevSession.isCameraOff;
-      videoTracks.forEach((track) => {
-        track.enabled = !nextOff;
-      });
-      setActiveCall((prev) => (prev ? { ...prev, isCameraOff: nextOff } : null));
-    } else if (prevSession.isCameraOff) {
-      try {
-        const camStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 360 } }
-        });
-        const newTrack = camStream.getVideoTracks()[0];
-        if (newTrack) {
-          stream.addTrack(newTrack);
-          peerConnectionsRef.current.forEach((pc, remoteUid) => {
-            const sender = pc.addTrack(newTrack, stream);
-            const parameters = sender.getParameters();
-            parameters.encodings = [{ ...(parameters.encodings?.[0] || {}), maxBitrate: 700_000 }];
-            void sender.setParameters(parameters).catch(() => {});
-            const call = activeCallRef.current?.call;
-            if (call && isCallStatusConnected(call.status) && pc.signalingState === 'stable') {
-              void sendPeerOffer(pc, remoteUid).catch(() => {});
-            }
-          });
-          setLocalStream(new MediaStream(stream.getTracks()));
-          setActiveCall((prev) => (prev ? { ...prev, isCameraOff: false } : null));
-        }
-      } catch {
-        showDashboardToast('Unable to access camera.', 'error');
-      }
-    }
-  }, [sendPeerOffer, showDashboardToast]);
+  }, [cleanupCallState, currentUid, fetchConversationThread, showDashboardToast]);
 
   const inviteToCall = useCallback(
     async (participantUids: string[]) => {
@@ -2463,7 +1867,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           return;
         }
         if (activeCallRef.current?.call.callId === callId) {
-          cleanupWebRtc();
+          cleanupCallState();
           setActiveCall(null);
         }
         if (activeConversationIdRef.current === conversationId) {
@@ -2473,14 +1877,14 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         if (cancelled) return;
         if (isInactiveCallError(error)) {
           if (activeCallRef.current?.call.callId === callId) {
-            cleanupWebRtc();
+            cleanupCallState();
             setActiveCall(null);
           }
           return;
         }
         console.error('Unable to finalize missed outgoing call:', error);
         if (activeCallRef.current?.call.callId === callId) {
-          cleanupWebRtc();
+          cleanupCallState();
           setActiveCall(null);
           setCallError('The call timed out, and the server could not confirm its final status.');
         }
@@ -2519,7 +1923,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
           if (activeCallRef.current?.call.callId === callId && refreshedCall) {
             if (['ended', 'missed', 'declined'].includes(refreshedCall.status)) {
-              cleanupWebRtc();
+              cleanupCallState();
               setActiveCall(null);
             } else {
               setActiveCall((previous) =>
@@ -2536,7 +1940,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             activeCallRef.current?.call.callId === callId &&
             activeCallRef.current.call.status === 'ringing'
           ) {
-            cleanupWebRtc();
+            cleanupCallState();
             setActiveCall(null);
             setCallError('The call timed out, but the server could not confirm its final status.');
           }
@@ -2562,7 +1966,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     };
   }, [
     activeCall?.call,
-    cleanupWebRtc,
+    cleanupCallState,
     currentUid,
     enrichCallRecord,
     fetchConversationThread,
@@ -2601,12 +2005,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setIncomingCall(null);
       setStartingCall(null);
       setActiveCall(null);
-      cleanupWebRtc();
+      cleanupCallState();
     });
     return () => {
       unsubscribeAuth();
     };
-  }, [cleanupWebRtc]);
+  }, [cleanupCallState]);
 
   // Initial load + Presence Heartbeat + Socket.IO connection
   useEffect(() => {
@@ -2742,26 +2146,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             )
           ) {
             joinCallRoomSocket(currentCall.call.callId)
-              .then((joined) => {
-                if (activeCallRef.current?.call.callId !== currentCall.call.callId) return;
-                const refreshedCall: NormalizedCallRecord = {
-                  ...currentCall.call,
-                  participants: joined.participants,
-                  iceServers: currentCall.call.iceServers?.length
-                    ? currentCall.call.iceServers
-                    : joined.iceServers
-                };
-                setActiveCall((previous) =>
-                  previous ? { ...previous, call: refreshedCall } : null
-                );
-                connectCallPeers(
-                  refreshedCall,
-                  true,
-                  refreshedCall.initiatorUid === firebaseUser.uid
-                );
-              })
               .catch((error) => {
-                console.error('Unable to rejoin call signaling after reconnect:', error);
+                console.error('Unable to restore call presence after reconnect:', error);
               });
           }
         });
@@ -3111,7 +2497,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 Boolean(call.endedAt) ||
                 selfEnded
               ) {
-                cleanupWebRtc();
+                cleanupCallState();
                 setActiveCall(null);
               } else {
                 if (isCallStatusConnected(call.status)) {
@@ -3134,12 +2520,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                           call.status === 'active'
                             ? 'Connected'
                             : call.status === 'accepted'
-                              ? peerConnectionsRef.current.size > 0 &&
-                                Array.from(peerConnectionsRef.current.values()).some(
-                                  (p) => p.connectionState === 'connected'
-                                )
-                                ? 'Connected'
-                                : 'Connecting…'
+                              ? 'Connecting…'
                               : 'Ringing…',
                         canInvite:
                           call.participants.filter((participant) =>
@@ -3148,7 +2529,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                       }
                     : null
                 );
-                syncRemotePeersState();
               }
             }
           } catch (error) {
@@ -3216,38 +2596,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               directPeerDropped ||
               groupLeftAlone
             ) {
-              cleanupWebRtc();
+              cleanupCallState();
               setActiveCall(null);
               if (activeConversationIdRef.current === currentCall.conversationId) {
                 void fetchConversationThread(currentCall.conversationId);
               }
               return;
-            }
-
-            if (rawParticipants) {
-              const acceptedUids = new Set(
-                nextParticipants
-                  .filter((participant) => participant.status === 'accepted')
-                  .map((participant) => participant.firebaseUid)
-              );
-              currentCall.participants
-                .filter(
-                  (participant) =>
-                    participant.status === 'accepted' &&
-                    participant.firebaseUid !== firebaseUser.uid &&
-                    !acceptedUids.has(participant.firebaseUid)
-                )
-                .forEach((participant) => {
-                  peerConnectionsRef.current.get(participant.firebaseUid)?.close();
-                  peerConnectionsRef.current.delete(participant.firebaseUid);
-                  makingOfferRef.current.delete(participant.firebaseUid);
-                  remoteStreamsRef.current.delete(participant.firebaseUid);
-                  pendingIceCandidatesRef.current.delete(participant.firebaseUid);
-                  iceRestartingRef.current.delete(participant.firebaseUid);
-                  setRemotePeers((previous) =>
-                    previous.filter((peer) => peer.firebaseUid !== participant.firebaseUid)
-                  );
-                });
             }
 
             setActiveCall((prev) => {
@@ -3265,11 +2619,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 },
                 startedAtMs: isAccepted ? prev.startedAtMs || Date.now() : prev.startedAtMs,
                 statusText: isAccepted
-                  ? Array.from(peerConnectionsRef.current.values()).some(
-                      (p) => p.connectionState === 'connected'
-                    )
-                    ? 'Connected'
-                    : 'Connecting…'
+                  ? 'Connecting…'
                   : prev.statusText,
                 canInvite: activeParticipantCount < 4
               };
@@ -3277,30 +2627,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             if (callStatus === 'accepted' || otherAcceptedCount > 0) {
               stopRingtone();
             }
-            syncRemotePeersState();
           } catch (error) {
             console.error('Unable to process participant update:', error);
-          }
-        });
-
-        socket.on('call:join', (rawPayload: unknown) => {
-          try {
-            const payload = toRecord(rawPayload);
-            const callId = String(payload.callId || payload.call_id || '');
-            const joinerUid = String(payload.firebaseUid || payload.firebase_uid || '');
-            const currentCall = activeCallRef.current?.call;
-            if (currentCall?.callId === callId && joinerUid && joinerUid !== firebaseUser.uid) {
-              stopRingtone();
-              const shouldOffer = isMultiPartyCall(currentCall)
-                ? firebaseUser.uid.localeCompare(joinerUid) < 0
-                : currentCall.initiatorUid === firebaseUser.uid;
-              createPeerConnection(joinerUid, shouldOffer).catch((error) => {
-                console.error('Unable to connect to call participant:', error);
-                setCallError('Unable to establish the call connection. Please try again.');
-              });
-            }
-          } catch (error) {
-            console.error('Unable to handle call:join event:', error);
           }
         });
 
@@ -3312,18 +2640,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             const currentCall = activeCallRef.current?.call;
             if (!currentCall || currentCall.callId !== callId || !leaverUid) return;
 
-            const pc = peerConnectionsRef.current.get(leaverUid);
-            if (pc) {
-              pc.close();
-              peerConnectionsRef.current.delete(leaverUid);
-            }
-            makingOfferRef.current.delete(leaverUid);
-            remoteStreamsRef.current.delete(leaverUid);
-            pendingIceCandidatesRef.current.delete(leaverUid);
-            iceRestartingRef.current.delete(leaverUid);
-
             if (!isMultiPartyCall(currentCall)) {
-              cleanupWebRtc();
+              cleanupCallState();
               setActiveCall(null);
               if (activeConversationIdRef.current === currentCall.conversationId) {
                 void fetchConversationThread(currentCall.conversationId);
@@ -3347,7 +2665,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 ? remainingOthers === 0
                 : remainingOthers === 0 && !anyRinging
             ) {
-              cleanupWebRtc();
+              cleanupCallState();
               setActiveCall(null);
               if (activeConversationIdRef.current === currentCall.conversationId) {
                 void fetchConversationThread(currentCall.conversationId);
@@ -3363,76 +2681,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                   }
                 : prev
             );
-            syncRemotePeersState();
           } catch (error) {
             console.error('Unable to handle call:leave event:', error);
-          }
-        });
-
-        socket.on('call:signal', async (rawPayload: unknown) => {
-          const payload = toRecord(rawPayload);
-          const fromUid = String(
-            payload.fromFirebaseUid || payload.from_uid || payload.from || ''
-          );
-          const callId = String(payload.callId || payload.call_id || '');
-          const signal = toRecord(payload.signal);
-          if (!fromUid || !payload.signal || activeCallRef.current?.call.callId !== callId) return;
-
-          try {
-            const pc = await createPeerConnection(fromUid, false);
-            const signalType = String(signal.type || '');
-            const signalSdp = typeof signal.sdp === 'string' ? signal.sdp : '';
-            if (signalType === 'offer' && signalSdp) {
-              const polite = firebaseUser.uid.localeCompare(fromUid) >= 0;
-              const offerCollision =
-                Boolean(makingOfferRef.current.get(fromUid)) || pc.signalingState !== 'stable';
-              if (offerCollision && !polite) {
-                return;
-              }
-              await pc.setRemoteDescription(
-                new RTCSessionDescription({ type: 'offer', sdp: signalSdp })
-              );
-              const queued = pendingIceCandidatesRef.current.get(fromUid) || [];
-              for (const cand of queued) {
-                await pc.addIceCandidate(new RTCIceCandidate(cand));
-              }
-              pendingIceCandidatesRef.current.delete(fromUid);
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              const call = activeCallRef.current?.call;
-              const localDescription = pc.localDescription;
-              const targetConversationId =
-                call?.conversationId || String(payload.conversation_id || '');
-              if (!targetConversationId || !localDescription?.sdp) {
-                throw new Error('The WebRTC answer is incomplete.');
-              }
-              await emitCallSignal({
-                conversationId: targetConversationId,
-                callId,
-                targetUid: fromUid,
-                signal: { type: 'answer', sdp: localDescription.sdp }
-              });
-            } else if (signalType === 'answer' && signalSdp) {
-              await pc.setRemoteDescription(
-                new RTCSessionDescription({ type: 'answer', sdp: signalSdp })
-              );
-              const queued = pendingIceCandidatesRef.current.get(fromUid) || [];
-              for (const cand of queued) {
-                await pc.addIceCandidate(new RTCIceCandidate(cand));
-              }
-              pendingIceCandidatesRef.current.delete(fromUid);
-            } else if (signalType === 'candidate' && signal.candidate) {
-              const candidateInit = signal.candidate as RTCIceCandidateInit;
-              if (pc.remoteDescription) {
-                await pc.addIceCandidate(new RTCIceCandidate(candidateInit));
-              } else {
-                const list = pendingIceCandidatesRef.current.get(fromUid) || [];
-                list.push(candidateInit);
-                pendingIceCandidatesRef.current.set(fromUid, list);
-              }
-            }
-          } catch (err) {
-            console.error('WebRTC signal error:', err);
           }
         });
 
@@ -3454,14 +2704,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         socketRef.current.disconnect();
         socketRef.current = null;
       }
-      cleanupWebRtc();
+      cleanupCallState();
     };
   }, [
     authReady,
-    cleanupWebRtc,
-    connectCallPeers,
-    createPeerConnection,
-    emitCallSignal,
+    cleanupCallState,
     enrichCallRecord,
     fetchConversationThread,
     firebaseUser,
@@ -3472,8 +2719,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     selectConversation,
     setMessagesUnreadCount,
     startRingtone,
-    stopRingtone,
-    syncRemotePeersState
+    stopRingtone
   ]);
 
   // Handle pending message context navigation
@@ -3564,14 +2810,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     startingCall,
     callError,
     dismissCallError: () => setCallError(''),
-    localStream,
-    remotePeers,
     startCall,
     acceptIncomingCall,
     declineIncomingCall,
     hangUpCall,
-    toggleMute,
-    toggleCamera,
     inviteToCall,
     joinOngoingCall
   };
