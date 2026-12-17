@@ -329,13 +329,12 @@ const importConversation = async (firestore, snapshot) => {
                 !members.has(call.caller_uid) || !members.has(call.callee_uid) ||
                 !['audio', 'video'].includes(call.call_type) ||
                 !['ringing', 'accepted', 'declined', 'missed', 'ended'].includes(call.status) ||
-                typeof call.daily_room_name !== 'string' ||
-                typeof call.daily_room_url !== 'string' ||
+                typeof callSnapshot.id !== 'string' ||
                 !asDate(call.expires_at) || !asDate(call.ring_expires_at)) continue;
             await client.query(
                 `INSERT INTO message_calls (
                     call_id, conversation_id, caller_uid, caller_name, callee_uid,
-                    callee_name, call_type, status, daily_room_name, daily_room_url,
+                    callee_name, call_type, status, room_name, room_url,
                     created_at, accepted_at, expires_at, ring_expires_at, ended_at, ended_by_uid
                  ) VALUES (
                     $1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10,
@@ -345,8 +344,8 @@ const importConversation = async (firestore, snapshot) => {
                     callSnapshot.id, snapshot.id, call.caller_uid,
                     call.caller_name || members.get(call.caller_uid).name,
                     call.callee_uid, call.callee_name || members.get(call.callee_uid).name,
-                    call.call_type, call.status, call.daily_room_name,
-                    call.daily_room_url, asDate(call.created_at) || new Date(),
+                    call.call_type, call.status, call.room_name || callSnapshot.id,
+                    call.room_url || process.env.LIVEKIT_URL || '', asDate(call.created_at) || new Date(),
                     asDate(call.accepted_at), asDate(call.expires_at),
                     asDate(call.ring_expires_at), asDate(call.ended_at),
                     call.ended_by_uid || null

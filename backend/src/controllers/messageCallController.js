@@ -1,5 +1,6 @@
 
 const { randomUUID } = require('node:crypto');
+const { RoomServiceClient } = require('livekit-server-sdk');
 const { pool, query } = require('../config/db');
 const {
     emitToCallParticipants,
@@ -358,6 +359,9 @@ const startCall = async (req, res) => {
     }
     let client;
     let conversationId;
+    let callId = null;
+    let roomService = null;
+    let roomProvisioned = false;
     try {
         client = await pool.connect();
         await client.query('BEGIN');
@@ -427,18 +431,66 @@ const startCall = async (req, res) => {
                 message: 'Conversation members could not be loaded.'
             });
         }
-        const callId = randomUUID();
+        callId = randomUUID();
         const callerName = caller.display_name || caller.email || 'Unknown';
         const firstCallee = callees[0];
         const ringExpiresAt = new Date(Date.now() + CALL_RING_DURATION_SECONDS * 1000);
+        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        const liveKitUrl = process.env.LIVEKIT_URL || '';
+        const liveKitApiKey = process.env.LIVEKIT_API_KEY;
+        const liveKitApiSecret = process.env.LIVEKIT_API_SECRET;
+
+        if (!liveKitUrl || !liveKitApiKey || !liveKitApiSecret) {
+            await client.query('ROLLBACK');
+            return res.status(503).json({
+                success: false,
+                code: 'LIVEKIT_NOT_CONFIGURED',
+                message: 'Calling is temporarily unavailable.'
+            });
+        }
+
+        const roomServiceUrl = liveKitUrl.startsWith('wss://')
+            ? `https://${liveKitUrl.slice('wss://'.length).replace(/\/$/, '')}`
+            : liveKitUrl.startsWith('ws://')
+                ? `http://${liveKitUrl.slice('ws://'.length).replace(/\/$/, '')}`
+                : liveKitUrl;
+
+        roomService = new RoomServiceClient(
+            roomServiceUrl,
+            liveKitApiKey,
+            liveKitApiSecret
+        );
+        try {
+            await roomService.createRoom({
+                name: callId,
+                emptyTimeout: CALL_RING_DURATION_SECONDS,
+                maxParticipants: MAX_CALL_PARTICIPANTS
+            });
+            roomProvisioned = true;
+        } catch (roomError) {
+            await client.query('ROLLBACK');
+            console.error('Unable to create LiveKit call room:', {
+                callId,
+                errorName: roomError.name,
+                message: roomError.message
+            });
+            return res.status(502).json({
+                success: false,
+                code: 'LIVEKIT_ROOM_CREATE_FAILED',
+                message: 'Unable to prepare the call room. Please try again.'
+            });
+        }
+
         const callResult = await client.query(
             `INSERT INTO message_calls (
                 call_id, conversation_id, caller_uid, caller_name,
                 callee_uid, callee_name, call_type, status,
+                room_name, room_url,
                 created_at, ring_expires_at, expires_at
              ) VALUES (
                 $1::uuid, $2::uuid, $3, $4, $5, $6, $7, 'ringing',
-                NOW(), $8, $8
+                $8, $9,
+                NOW(), $10, $11
              )
              RETURNING call_id, conversation_id::text AS conversation_id,
                        caller_uid, caller_name, callee_uid, callee_name,
@@ -452,7 +504,10 @@ const startCall = async (req, res) => {
                 firstCallee.firebaseUid,
                 firstCallee.member.display_name || firstCallee.member.email || 'Unknown',
                 callType,
-                ringExpiresAt
+                callId,
+                liveKitUrl,
+                ringExpiresAt,
+                expiresAt
             ]
         );
         const call = callResult.rows[0];
@@ -528,6 +583,14 @@ const startCall = async (req, res) => {
         });
     } catch (error) {
         await client?.query('ROLLBACK').catch(() => {});
+        if (roomProvisioned && roomService && callId) {
+            await roomService.deleteRoom(callId).catch(cleanupError => {
+                console.error('Unable to delete LiveKit room after call creation failed:', {
+                    callId,
+                    message: cleanupError.message
+                });
+            });
+        }
         return responseError(res, error, 'Start message call');
     } finally {
         client?.release();

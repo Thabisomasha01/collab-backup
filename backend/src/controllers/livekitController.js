@@ -29,7 +29,8 @@ const issueLiveKitToken = async (req, res) => {
 
     const apiKey = process.env.LIVEKIT_API_KEY;
     const apiSecret = process.env.LIVEKIT_API_SECRET;
-    if (!apiKey || !apiSecret) {
+    const serverUrl = process.env.LIVEKIT_URL;
+    if (!apiKey || !apiSecret || !serverUrl) {
         return res.status(503).json({
             success: false,
             code: 'LIVEKIT_NOT_CONFIGURED',
@@ -43,7 +44,8 @@ const issueLiveKitToken = async (req, res) => {
              FROM message_calls call
              JOIN message_call_participants participant
                ON participant.call_id = call.call_id
-             WHERE call.call_id = $1::uuid
+             WHERE call.room_name = $1
+               AND call.call_id = $1::uuid
                AND participant.firebase_uid = $2
                AND participant.status = 'accepted'
                AND call.status IN ('ringing', 'accepted')
@@ -77,7 +79,8 @@ const issueLiveKitToken = async (req, res) => {
             data: {
                 token: await accessToken.toJwt(),
                 identity,
-                roomName
+                roomName,
+                serverUrl
             }
         });
     } catch (error) {

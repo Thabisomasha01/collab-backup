@@ -48,6 +48,7 @@ const CallAvatar: React.FC<{ src?: string; initials: string }> = ({ src, initial
 
 export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
   const [token, setToken] = useState('');
+  const [serverUrl, setServerUrl] = useState('');
   const [tokenError, setTokenError] = useState('');
   const leavingRef = useRef(false);
 
@@ -57,10 +58,17 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
       .post('/livekit/token', { roomName: props.roomName })
       .then((response) => {
         const nextToken = response?.data?.token;
+        const nextServerUrl = response?.data?.serverUrl;
         if (typeof nextToken !== 'string' || !nextToken) {
           throw new Error('The call token response was invalid.');
         }
-        if (active) setToken(nextToken);
+        if (typeof nextServerUrl !== 'string' || !nextServerUrl) {
+          throw new Error('The LiveKit server URL response was invalid.');
+        }
+        if (active) {
+          setToken(nextToken);
+          setServerUrl(nextServerUrl);
+        }
       })
       .catch((error: unknown) => {
         if (active) {
@@ -88,7 +96,7 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
     );
   }
 
-  if (!token) {
+  if (!token || !serverUrl) {
     return (
       <>
         <div className={cx('collab-call-stage', props.callType === 'video' ? 'is-video' : 'is-audio')}>
@@ -106,7 +114,7 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
 
   return (
     <LiveKitRoom
-      serverUrl={import.meta.env.VITE_LIVEKIT_URL || 'wss://collab-5qbdd0de.livekit.cloud'}
+      serverUrl={serverUrl}
       token={token}
       connect={true}
       audio={true}
