@@ -123,7 +123,7 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
       onDisconnected={() => {
         if (!leavingRef.current) {
           leavingRef.current = true;
-          void props.onEndCall();
+
         }
       }}
       onError={(error) => setTokenError(error.message)}

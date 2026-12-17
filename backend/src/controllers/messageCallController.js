@@ -1225,7 +1225,7 @@ const leaveCall = async (req, res) => {
 const updateCall = async (req, res) => {
     const callId = req.params.callId;
     const action = req.params.action;
-    const allowedActions = ['accept', 'decline', 'cancel', 'end'];
+    const allowedActions = ['accept', 'decline', 'cancel', 'end', 'missed'];
     if (!callIdPattern.test(callId || '') || !allowedActions.includes(action)) {
         return res.status(400).json({
             success: false, code: 'INVALID_CALL_ACTION',
@@ -1341,6 +1341,54 @@ const updateCall = async (req, res) => {
                 `UPDATE message_call_reads
                  SET seen_at = COALESCE(seen_at, NOW())
                  WHERE call_id = $1::uuid AND firebase_uid = $2`,
+                [callId, req.firebaseUid]
+            );
+        } else if (action === 'missed') {
+            if (call.status !== 'ringing') {
+                await client.query('ROLLBACK');
+                return res.status(409).json({
+                    success: false,
+                    code: 'CALL_NOT_RINGING',
+                    message: 'This call is no longer ringing.'
+                });
+            }
+
+            const ringExpiresAt = call.ring_expires_at
+                ? new Date(call.ring_expires_at).getTime()
+                : 0;
+            if (!ringExpiresAt || ringExpiresAt > Date.now()) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({
+                    success: false,
+                    code: 'CALL_NOT_EXPIRED',
+                    message: 'This call has not finished ringing.'
+                });
+            }
+
+            await client.query(
+                `UPDATE message_calls
+                 SET status = 'missed',
+                     ended_at = COALESCE(ended_at, NOW()),
+                     ended_by_uid = COALESCE(ended_by_uid, $2)
+                 WHERE call_id = $1::uuid
+                   AND status = 'ringing'`,
+                [callId, req.firebaseUid]
+            );
+
+            await client.query(
+                `UPDATE message_call_participants
+                 SET status = 'missed',
+                     left_at = COALESCE(left_at, NOW())
+                 WHERE call_id = $1::uuid
+                   AND status = 'ringing'`,
+                [callId]
+            );
+
+            await client.query(
+                `UPDATE message_call_reads
+                 SET seen_at = COALESCE(seen_at, NOW())
+                 WHERE call_id = $1::uuid
+                   AND firebase_uid = $2`,
                 [callId, req.firebaseUid]
             );
         } else if (action === 'decline') {
