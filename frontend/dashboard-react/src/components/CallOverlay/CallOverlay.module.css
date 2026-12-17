@@ -1085,16 +1085,19 @@
 
 .collab-call-invite-modal {
 
+    position: relative;
     display: flex;
-    width: min(420px, calc(100vw - 32px));
-    max-height: min(640px, calc(100vh - 40px));
+    width: min(340px, calc(100vw - 32px));
+    max-height: min(700px, calc(100vh - 40px));
+    gap: 16px;
     flex-direction: column;
     overflow: hidden;
-    border: 1px solid var(--call-border);
+    padding: 24px;
+    border: 1px solid #000000;
     border-radius: 16px;
-    background: var(--call-surface);
-    color: var(--call-ink);
-    box-shadow: var(--call-shadow);
+    background: #FFFFFF;
+    color: #27272A;
+    box-shadow: 0 24px 60px rgba(15, 15, 20, .24);
     animation: collab-call-modal-in .2s cubic-bezier(0.16, 1, 0.3, 1) both;
 
 }
@@ -1400,6 +1403,238 @@
     opacity: .45;
     cursor: not-allowed;
 
+}
+
+.collab-call-invite-modal :global(.messages-create-header) {
+    margin: -24px -24px 0;
+    border-radius: 16px 16px 0 0;
+}
+
+.collab-call-invite-modal :global(.messages-create-header) h2 {
+    margin: 0;
+    color: #FFFFFF;
+    font-size: 21px;
+}
+
+.collab-call-invite-modal :global(.messages-create-header) :global(.modal-copy) {
+    white-space: normal;
+}
+
+.collab-call-invite-modal :global(.messages-create-header) :global(.close-modal) {
+    top: 18px;
+    right: 18px;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 8px;
+    background: #27272A;
+    color: #FFFFFF;
+}
+
+.collab-call-invite-modal :global(.messages-create-label) {
+    margin: 0;
+}
+
+.collab-call-invite-modal :global(.messages-create-member-picker) {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.collab-call-invite-modal :global(.messages-create-member-heading) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.collab-call-invite-modal :global(.messages-create-member-heading-copy) {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.collab-call-invite-modal :global(.messages-create-member-heading-copy) strong {
+    color: #27272A;
+    font-size: 12px;
+}
+
+.collab-call-invite-modal :global(.messages-create-member-heading-copy) > span,
+.collab-call-invite-modal :global(.messages-create-member-count) {
+    color: #71717A;
+    font-size: 10px;
+}
+
+.collab-call-invite-modal :global(.messages-create-member-actions) {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 9px;
+}
+
+.collab-call-invite-modal :global(.messages-create-member-select-all) {
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: #287B6E;
+    font-size: 10px;
+    font-weight: 750;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.collab-call-invite-modal .collab-call-invite-search {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 38px;
+    flex: 0 0 38px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #71717A;
+}
+
+.collab-call-invite-modal .collab-call-invite-search svg {
+    position: absolute;
+    z-index: 2;
+    top: 50%;
+    left: 12px;
+    width: 16px;
+    height: 16px;
+    pointer-events: none;
+    transform: translateY(-50%);
+}
+
+.collab-call-invite-modal .collab-call-invite-search input {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: 38px;
+    min-height: 38px;
+    margin: 0;
+    padding: 0 12px 0 38px;
+    border: 1px solid #DCE5E2;
+    border-radius: 8px;
+    background: #FFFFFF;
+    box-shadow: none;
+    color: #27272A;
+    font: 400 12px 'DM Sans', sans-serif;
+    line-height: 38px;
+    outline: none;
+}
+
+.collab-call-invite-modal .collab-call-invite-search input:focus {
+    border-color: #287B6E;
+    box-shadow: 0 0 0 2px rgba(40, 123, 110, .10);
+}
+
+.collab-call-invite-modal .collab-call-invite-search input::placeholder {
+    color: #9A9AA2;
+}
+
+.collab-call-invite-modal :global(.messages-member-list) {
+    display: grid;
+    max-height: 170px;
+    min-height: 120px;
+    gap: 6px;
+    padding: 0;
+    overflow-y: auto;
+}
+
+.collab-call-invite-modal :global(.messages-member-option) {
+    display: grid;
+    min-height: 50px;
+    grid-template-columns: 34px minmax(0, 1fr) 16px;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid #E5EBE9;
+    border-radius: 9px;
+    background: #FFFFFF;
+}
+
+.collab-call-invite-modal :global(.messages-member-option):hover,
+.collab-call-invite-modal :global(.messages-member-option).is-selected {
+    border-color: #287B6E;
+    background: #F2F8F6;
+}
+
+.collab-call-invite-modal :global(.messages-member-option) input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: #287B6E;
+}
+
+.collab-call-invite-modal .collab-call-invite-footer {
+    margin: 0 -24px -24px;
+    padding: 14px 24px;
+    border-top: 1px solid #E4E4E7;
+    background: #FAFAFA;
+}
+
+.collab-call-invite-modal .collab-call-invite-cancel-btn {
+    border-color: #D4D4D8;
+    background: #FFFFFF;
+    color: #27272A;
+}
+
+.collab-call-invite-modal .collab-call-invite-submit {
+    min-height: 38px;
+    background: #287B6E;
+    color: #FFFFFF;
+}
+
+.collab-call-invite-modal .collab-call-invite-submit:hover:not(:disabled) {
+    background: #165B51;
+}
+
+:global(body.dark-mode) .collab-call-invite-modal,
+:global([data-theme='dark']) .collab-call-invite-modal {
+    border-color: #3F3F46;
+    background: #18181B;
+    color: #F4F4F5;
+}
+
+:global(body.dark-mode) .collab-call-invite-modal :global(.messages-create-member-heading-copy) strong,
+:global([data-theme='dark']) .collab-call-invite-modal :global(.messages-create-member-heading-copy) strong {
+    color: #F4F4F5;
+}
+
+:global(body.dark-mode) .collab-call-invite-modal :global(.messages-create-member-heading-copy) > span,
+:global(body.dark-mode) .collab-call-invite-modal :global(.messages-create-member-count),
+:global([data-theme='dark']) .collab-call-invite-modal :global(.messages-create-member-heading-copy) > span,
+:global([data-theme='dark']) .collab-call-invite-modal :global(.messages-create-member-count) {
+    color: #A1A1AA;
+}
+
+:global(body.dark-mode) .collab-call-invite-modal :global(.messages-create-member-search),
+:global([data-theme='dark']) .collab-call-invite-modal :global(.messages-create-member-search) {
+    border-color: #3F3F46;
+    background: #202028;
+}
+
+:global(body.dark-mode) .collab-call-invite-modal :global(.messages-member-option),
+:global([data-theme='dark']) .collab-call-invite-modal :global(.messages-member-option) {
+    border-color: #3F3F46;
+    background: #202028;
+}
+
+:global(body.dark-mode) .collab-call-invite-modal :global(.messages-member-option).is-selected,
+:global([data-theme='dark']) .collab-call-invite-modal :global(.messages-member-option).is-selected {
+    border-color: #82C7B6;
+    background: #24302D;
+}
+
+:global(body.dark-mode) .collab-call-invite-modal .collab-call-invite-footer,
+:global([data-theme='dark']) .collab-call-invite-modal .collab-call-invite-footer {
+    border-top-color: #3F3F46;
+    background: #202028;
 }
 
 /* Mobile Responsive */

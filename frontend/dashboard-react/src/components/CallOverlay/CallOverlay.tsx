@@ -167,6 +167,28 @@ export const CallOverlay: React.FC = () => {
   }, [teammates, existingUids, inviteProjectMemberUids, inviteSearch]);
 
   const remainingSlots = Math.max(0, MAX_CALL_PARTICIPANTS - existingUids.size);
+  const allVisibleInviteTeammatesSelected =
+    filteredInviteTeammates.length > 0 &&
+    filteredInviteTeammates
+      .filter((mate) => inviteSelectedUids.length < remainingSlots || inviteSelectedUids.includes(mate.firebaseUid))
+      .every((mate) => inviteSelectedUids.includes(mate.firebaseUid));
+
+  const toggleVisibleInviteTeammates = () => {
+    setInviteSelectedUids((previous) => {
+      if (allVisibleInviteTeammatesSelected) {
+        return previous.filter((uid) =>
+          !filteredInviteTeammates.some((mate) => mate.firebaseUid === uid)
+        );
+      }
+
+      const selected = new Set(previous);
+      for (const mate of filteredInviteTeammates) {
+        if (selected.size >= remainingSlots) break;
+        selected.add(mate.firebaseUid);
+      }
+      return Array.from(selected);
+    });
+  };
 
   const handleInviteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -530,33 +552,30 @@ export const CallOverlay: React.FC = () => {
               }}
             >
               <form
-                className={cx('collab-call-invite-modal')}
+                className={cx('modal', 'messages-create-modal', 'messages-channel-create-modal', 'collab-call-invite-modal')}
                 onClick={(e) => e.stopPropagation()}
                 onSubmit={handleInviteSubmit}
               >
-                <div className={cx('collab-call-invite-header')}>
+                <div className="messages-create-header">
                   <div>
-                    <span className={cx('collab-call-kicker')}>Active Call</span>
+                    <span className="messages-create-eyebrow">Active Call</span>
                     <h2>Add people to call</h2>
+                    <p className="modal-copy">Invite teammates to join this call.</p>
                   </div>
-                  <div className={cx('collab-call-invite-header-right')}>
-                    <span className={cx('collab-call-invite-count')}>
-                      {inviteSelectedUids.length}/{remainingSlots} selected
-                    </span>
-                    <button
-                      type="button"
-                      className={cx('collab-call-invite-close')}
-                      aria-label="Cancel add people"
-                      onClick={() => setInviteOpenCallId(null)}
-                    >
-                      <X size={16} aria-hidden="true" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    className="close-modal"
+                    aria-label="Cancel add people"
+                    disabled={inviteSending}
+                    onClick={() => setInviteOpenCallId(null)}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
                 </div>
 
                 {projects.length > 0 && (
-                  <div className={cx('collab-call-invite-field')}>
-                    <label htmlFor="call-invite-project-select">Filter by project</label>
+                  <label className="messages-create-label" htmlFor="call-invite-project-select">
+                    <span>Filter by project</span>
                     <select
                       id="call-invite-project-select"
                       className={cx('collab-call-invite-select')}
@@ -570,60 +589,84 @@ export const CallOverlay: React.FC = () => {
                         </option>
                       ))}
                     </select>
-                  </div>
+                  </label>
                 )}
 
-                <label className={cx('collab-call-invite-search')}>
-                  <Search size={16} aria-hidden="true" />
-                  <input
-                    type="search"
-                    placeholder="Search teammates..."
-                    value={inviteSearch}
-                    onChange={(e) => setInviteSearch(e.target.value)}
-                  />
-                </label>
-
-                <div className={cx('collab-call-invite-list')}>
-                  {!filteredInviteTeammates.length ? (
-                    <p className={cx('collab-call-invite-empty')}>
-                      No eligible teammates available to invite.
-                    </p>
-                  ) : (
-                    filteredInviteTeammates.map((mate) => {
-                      const selected = inviteSelectedUids.includes(mate.firebaseUid);
-                      const disabled = !selected && inviteSelectedUids.length >= remainingSlots;
-                      const avatarSource = getAvatarSource({ profileImage: mate.profileImage });
-                      return (
-                        <label
-                          key={mate.firebaseUid}
-                          className={cx('collab-call-invite-row', selected && 'is-selected')}
+                <section className="messages-create-member-picker" aria-label="Choose teammates">
+                  <div className="messages-create-member-heading">
+                    <div className="messages-create-member-heading-copy">
+                      <strong>Members</strong>
+                      <span>Add people to this call</span>
+                    </div>
+                    <div className="messages-create-member-actions">
+                      {filteredInviteTeammates.length > 0 && (
+                        <button
+                          type="button"
+                          className="messages-create-member-select-all"
+                          onClick={toggleVisibleInviteTeammates}
                         >
-                          <span className={cx('collab-call-invite-avatar')}>
-                            <CallAvatarMedia src={avatarSource} initials={mate.initials} />
-                          </span>
-                          <span className={cx('collab-call-invite-person')}>
-                            <strong>{mate.name}</strong>
-                            <small>{mate.isOnline ? 'Online' : mate.role}</small>
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={selected}
-                            disabled={disabled}
-                            onChange={() =>
-                              setInviteSelectedUids((prev) =>
-                                prev.includes(mate.firebaseUid)
-                                  ? prev.filter((id) => id !== mate.firebaseUid)
-                                  : prev.length < remainingSlots
-                                    ? [...prev, mate.firebaseUid]
-                                    : prev
-                              )
-                            }
-                          />
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
+                          {allVisibleInviteTeammatesSelected ? 'Clear visible' : 'Select all'}
+                        </button>
+                      )}
+                      <span className="messages-create-member-count">
+                        {inviteSelectedUids.length}/{remainingSlots} selected
+                      </span>
+                    </div>
+                  </div>
+
+                  <label className={cx('collab-call-invite-search')}>
+                    <Search size={16} aria-hidden="true" />
+                    <input
+                      type="search"
+                      aria-label="Search teammates"
+                      placeholder="Search teammates"
+                      value={inviteSearch}
+                      onChange={(e) => setInviteSearch(e.target.value)}
+                    />
+                  </label>
+
+                  <div className="messages-member-list collab-call-invite-list">
+                    {!filteredInviteTeammates.length ? (
+                      <p className={cx('collab-call-invite-empty')}>
+                        No eligible teammates available to invite.
+                      </p>
+                    ) : (
+                      filteredInviteTeammates.map((mate) => {
+                        const selected = inviteSelectedUids.includes(mate.firebaseUid);
+                        const disabled = !selected && inviteSelectedUids.length >= remainingSlots;
+                        const avatarSource = getAvatarSource({ profileImage: mate.profileImage });
+                        return (
+                          <label
+                            key={mate.firebaseUid}
+                            className={cx('messages-member-option', 'collab-call-invite-row', selected && 'is-selected')}
+                          >
+                            <span className={cx('collab-call-invite-avatar')}>
+                              <CallAvatarMedia src={avatarSource} initials={mate.initials} />
+                            </span>
+                            <span className={cx('collab-call-invite-person')}>
+                              <strong>{mate.name}</strong>
+                              <small>{mate.isOnline ? 'Online' : mate.role}</small>
+                            </span>
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              disabled={disabled}
+                              onChange={() =>
+                                setInviteSelectedUids((prev) =>
+                                  prev.includes(mate.firebaseUid)
+                                    ? prev.filter((id) => id !== mate.firebaseUid)
+                                    : prev.length < remainingSlots
+                                      ? [...prev, mate.firebaseUid]
+                                      : prev
+                                )
+                              }
+                            />
+                          </label>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
 
                 <div className={cx('collab-call-invite-footer')}>
                   <span className={cx('collab-call-invite-note')}>
@@ -640,7 +683,7 @@ export const CallOverlay: React.FC = () => {
                     </button>
                     <button
                       type="submit"
-                      className={cx('collab-call-invite-submit')}
+                      className={cx('primary-button', 'messages-create-submit', 'collab-call-invite-submit')}
                       disabled={!inviteSelectedUids.length || inviteSending}
                     >
                       {inviteSending ? 'Inviting…' : 'Invite'}
