@@ -129,7 +129,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const ringAudioBlockedRef = useRef(false);
   const ringAudioTimerRef = useRef<number | null>(null);
   const ringFallbackTimerRef = useRef<number | null>(null);
-  const ringbackSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const ringbackTimerRef = useRef<number | null>(null);
+  const ringbackOscillatorsRef = useRef<OscillatorNode[]>([]);
   const ringAudioCtxRef = useRef<AudioContext | null>(null);
   const ringUnlockedRef = useRef(false);
   const soundNotifsRef = useRef(collabSettings.soundNotifs);
@@ -415,15 +416,19 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, [startFallbackRing]);
 
   const stopRingback = useCallback(() => {
-    const source = ringbackSourceRef.current;
-    ringbackSourceRef.current = null;
-    if (!source) return;
-    try {
-      source.stop();
-      source.disconnect();
-    } catch {
-      // The source may have already stopped.
+    if (ringbackTimerRef.current !== null) {
+      window.clearInterval(ringbackTimerRef.current);
+      ringbackTimerRef.current = null;
     }
+    ringbackOscillatorsRef.current.forEach((oscillator) => {
+      try {
+        oscillator.stop();
+        oscillator.disconnect();
+      } catch {
+        // The oscillator may have already stopped.
+      }
+    });
+    ringbackOscillatorsRef.current = [];
   }, []);
 
   const stopRingtone = useCallback(() => {
@@ -496,46 +501,52 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   );
 
   const startRingback = useCallback(() => {
-    if (!soundNotifsRef.current || ringbackSourceRef.current) return;
+    if (!soundNotifsRef.current || ringbackTimerRef.current !== null) return;
     stopRingtone();
 
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = ringAudioCtxRef.current || new AudioCtx();
-      ringAudioCtxRef.current = ctx;
-      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    const playRingbackBurst = async () => {
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx || !soundNotifsRef.current) return;
+        const ctx = ringAudioCtxRef.current || new AudioCtx();
+        ringAudioCtxRef.current = ctx;
+        if (ctx.state === 'suspended') await ctx.resume();
 
-      const sampleRate = ctx.sampleRate;
-      const cadenceSeconds = 6;
-      const toneSeconds = 2;
-      const buffer = ctx.createBuffer(1, sampleRate * cadenceSeconds, sampleRate);
-      const samples = buffer.getChannelData(0);
-      for (let frame = 0; frame < toneSeconds * sampleRate; frame += 1) {
-        const time = frame / sampleRate;
-        const fadeIn = Math.min(1, time / 0.04);
-        const fadeOut = Math.min(1, (toneSeconds - time) / 0.08);
-        const envelope = Math.max(0, Math.min(fadeIn, fadeOut));
-        samples[frame] =
-          0.18 * envelope *
-          (Math.sin(2 * Math.PI * 440 * time) + Math.sin(2 * Math.PI * 480 * time));
+        const now = ctx.currentTime;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.12, now + 0.04);
+        gain.gain.setValueAtTime(0.12, now + 1.8);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 2);
+        gain.connect(ctx.destination);
+
+        const oscillators = [440, 480].map((frequency) => {
+          const oscillator = ctx.createOscillator();
+          oscillator.type = 'sine';
+          oscillator.frequency.setValueAtTime(frequency, now);
+          oscillator.connect(gain);
+          oscillator.onended = () => {
+            ringbackOscillatorsRef.current = ringbackOscillatorsRef.current.filter(
+              (activeOscillator) => activeOscillator !== oscillator
+            );
+            oscillator.disconnect();
+          };
+          oscillator.start(now);
+          oscillator.stop(now + 2);
+          return oscillator;
+        });
+        ringbackOscillatorsRef.current.push(...oscillators);
+      } catch {
+        // Ignore unavailable or suspended audio contexts.
       }
+    };
 
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
-      source.connect(ctx.destination);
-      source.onended = () => {
-        if (ringbackSourceRef.current === source) ringbackSourceRef.current = null;
-        source.disconnect();
-      };
-      ringbackSourceRef.current = source;
-      source.start();
-    } catch {
-      // Ignore unavailable or suspended audio contexts.
-    }
+    void playRingbackBurst();
+    ringbackTimerRef.current = window.setInterval(() => {
+      void playRingbackBurst();
+    }, 6000);
   }, [stopRingtone]);
 
   const isIncomingRinging = Boolean(incomingCall);
@@ -632,8 +643,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   useEffect(() => {
     if (!isCallerRinging || !collabSettings.soundNotifs) return;
     startRingback();
-    return stopRingback;
-  }, [collabSettings.soundNotifs, isCallerRinging, startRingback, stopRingback]);
+  }, [collabSettings.soundNotifs, isCallerRinging, startRingback]);
+
+  useEffect(() => {
+    if (!collabSettings.soundNotifs) stopRingback();
+  }, [collabSettings.soundNotifs, stopRingback]);
 
   const cleanupCallState = useCallback(() => {
     stopRingtone();
