@@ -14,6 +14,10 @@ const {
     CALL_RING_DURATION_SECONDS,
     MAX_CALL_PARTICIPANTS
 } = require('../config/messageCallConfig');
+const {
+    getLiveKitConfig,
+    getLiveKitRoomServiceUrl
+} = require('../config/livekit');
 
 const callIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const projectIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
@@ -436,11 +440,12 @@ const startCall = async (req, res) => {
         const firstCallee = callees[0];
         const ringExpiresAt = new Date(Date.now() + CALL_RING_DURATION_SECONDS * 1000);
         const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-        const liveKitUrl = process.env.LIVEKIT_URL || '';
-        const liveKitApiKey = process.env.LIVEKIT_API_KEY;
-        const liveKitApiSecret = process.env.LIVEKIT_API_SECRET;
+        const liveKit = getLiveKitConfig();
+        const liveKitUrl = liveKit.serverUrl;
+        const liveKitApiKey = liveKit.apiKey;
+        const liveKitApiSecret = liveKit.apiSecret;
 
-        if (!liveKitUrl || !liveKitApiKey || !liveKitApiSecret) {
+        if (!liveKit.configured) {
             await client.query('ROLLBACK');
             return res.status(503).json({
                 success: false,
@@ -449,11 +454,7 @@ const startCall = async (req, res) => {
             });
         }
 
-        const roomServiceUrl = liveKitUrl.startsWith('wss://')
-            ? `https://${liveKitUrl.slice('wss://'.length).replace(/\/$/, '')}`
-            : liveKitUrl.startsWith('ws://')
-                ? `http://${liveKitUrl.slice('ws://'.length).replace(/\/$/, '')}`
-                : liveKitUrl;
+        const roomServiceUrl = getLiveKitRoomServiceUrl(liveKitUrl);
 
         roomService = new RoomServiceClient(
             roomServiceUrl,

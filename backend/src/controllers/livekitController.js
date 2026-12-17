@@ -1,5 +1,6 @@
 const { AccessToken } = require('livekit-server-sdk');
 const { query } = require('../config/db');
+const { getLiveKitConfig } = require('../config/livekit');
 
 const roomNamePattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -27,10 +28,11 @@ const issueLiveKitToken = async (req, res) => {
         });
     }
 
-    const apiKey = process.env.LIVEKIT_API_KEY;
-    const apiSecret = process.env.LIVEKIT_API_SECRET;
-    const serverUrl = process.env.LIVEKIT_URL;
-    if (!apiKey || !apiSecret || !serverUrl) {
+    const liveKit = getLiveKitConfig();
+    const apiKey = liveKit.apiKey;
+    const apiSecret = liveKit.apiSecret;
+    const serverUrl = liveKit.serverUrl;
+    if (!liveKit.configured) {
         return res.status(503).json({
             success: false,
             code: 'LIVEKIT_NOT_CONFIGURED',
@@ -49,8 +51,7 @@ const issueLiveKitToken = async (req, res) => {
                AND participant.firebase_uid = $2
                AND participant.status = 'accepted'
                AND call.status IN ('ringing', 'accepted')
-               AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())
-               AND (call.status <> 'accepted' OR call.expires_at > NOW())`,
+               AND (call.status <> 'ringing' OR call.ring_expires_at > NOW())`,
             [roomName, identity]
         );
 
@@ -64,7 +65,7 @@ const issueLiveKitToken = async (req, res) => {
 
         const accessToken = new AccessToken(apiKey, apiSecret, {
             identity,
-            ttl: '10m'
+            ttl: '1h'
         });
         accessToken.addGrant({
             room: roomName,
