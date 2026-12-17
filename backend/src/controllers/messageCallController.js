@@ -1358,10 +1358,15 @@ const updateCall = async (req, res) => {
                 : 0;
             if (!ringExpiresAt || ringExpiresAt > Date.now()) {
                 await client.query('ROLLBACK');
-                return res.status(400).json({
+                const retryAfterMs = ringExpiresAt
+                    ? Math.max(150, ringExpiresAt - Date.now())
+                    : 1000;
+                res.set('Retry-After', String(Math.ceil(retryAfterMs / 1000)));
+                return res.status(202).json({
                     success: false,
                     code: 'CALL_NOT_EXPIRED',
-                    message: 'This call has not finished ringing.'
+                    message: 'This call has not finished ringing.',
+                    data: { retry_after_ms: retryAfterMs }
                 });
             }
 

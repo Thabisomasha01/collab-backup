@@ -1915,11 +1915,14 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           (a, b) => new Date(a.invitedAt || '').getTime() - new Date(b.invitedAt || '').getTime()
         )[0];
     const invitedAt = pendingInvite?.invitedAt || expiringCall.participantInvitedAt;
-    const expiresAt = invitedAt
-      ? new Date(invitedAt).getTime() + CALL_RING_DURATION_MS
-      : new Date(
-          expiringCall.status === 'ringing' ? expiringCall.ringExpiresAt || '' : ''
-        ).getTime();
+    const serverExpiresAt = expiringCall.status === 'ringing'
+      ? new Date(expiringCall.ringExpiresAt || '').getTime()
+      : 0;
+    const expiresAt = Number.isFinite(serverExpiresAt) && serverExpiresAt > 0
+      ? serverExpiresAt
+      : invitedAt
+        ? new Date(invitedAt).getTime() + CALL_RING_DURATION_MS
+        : 0;
     if (!ringingParticipants.length && expiringCall.participantStatus !== 'ringing') return;
     if (!Number.isFinite(expiresAt)) return;
 
