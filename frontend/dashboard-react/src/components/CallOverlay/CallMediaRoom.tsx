@@ -9,7 +9,9 @@ import {
   useRoomContext,
   useTracks
 } from '@livekit/components-react';
-import { ConnectionState, Track } from 'livekit-client';
+import { ConnectionState, LogLevel, Track, setLogLevel } from 'livekit-client';
+
+setLogLevel(LogLevel.silent);
 import { Mic, MicOff, PhoneOff, UserPlus, Video, VideoOff } from 'lucide-react';
 import { api } from '../../services/api';
 import type { NormalizedCallParticipant } from '../../context/messagesCallShared';
