@@ -502,7 +502,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const startRingback = useCallback(() => {
     if (!soundNotifsRef.current || ringbackTimerRef.current !== null) return;
-    stopRingtone();
+
+    stopFallbackRing();
+    if (ringAudioRef.current) {
+      try {
+        ringAudioRef.current.pause();
+        ringAudioRef.current.currentTime = 0;
+      } catch {
+        // Ignore audio teardown errors.
+      }
+    }
 
     const playRingbackBurst = async () => {
       try {
@@ -547,7 +556,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     ringbackTimerRef.current = window.setInterval(() => {
       void playRingbackBurst();
     }, 6000);
-  }, [stopRingtone]);
+  }, [stopFallbackRing]);
 
   const isIncomingRinging = Boolean(incomingCall);
   const isCallerRinging = Boolean(
