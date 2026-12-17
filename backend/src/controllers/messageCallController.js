@@ -396,8 +396,14 @@ const startCall = async (req, res) => {
             `SELECT call_id, caller_uid, caller_name, callee_uid, callee_name,
                     call_type, status, created_at
              FROM message_calls
-             WHERE conversation_id = $1::uuid AND status IN ('ringing', 'accepted')
-               AND CASE WHEN status = 'ringing' THEN ring_expires_at ELSE expires_at END > NOW()
+             WHERE conversation_id = $1::uuid
+               AND (
+                   status = 'accepted'
+                   OR (
+                       status = 'ringing'
+                       AND ring_expires_at > NOW()
+                   )
+               )
              LIMIT 1`,
             [conversationId]
         );
@@ -753,6 +759,41 @@ const joinInvitedCall = async (req, res) => {
             return res.status(409).json({
                 success: false, code: 'CALL_NOT_ACTIVE',
                 message: 'This group call has already ended.'
+            });
+        }
+
+        const inviteExpiry = await client.query(
+            `SELECT invited_at, status
+             FROM message_call_participants
+             WHERE call_id = $1::uuid
+               AND firebase_uid = $2`,
+            [callId, req.firebaseUid]
+        );
+
+        const existingInvite = inviteExpiry.rows[0];
+
+        if (
+            existingInvite?.status === 'ringing' &&
+            existingInvite.invited_at &&
+            new Date(existingInvite.invited_at).getTime() +
+                CALL_RING_DURATION_SECONDS * 1000 <= Date.now()
+        ) {
+            await client.query(
+                `UPDATE message_call_participants
+                 SET status = 'missed',
+                     left_at = COALESCE(left_at, NOW())
+                 WHERE call_id = $1::uuid
+                   AND firebase_uid = $2
+                   AND status = 'ringing'`,
+                [callId, req.firebaseUid]
+            );
+
+            await client.query('COMMIT');
+
+            return res.status(409).json({
+                success: false,
+                code: 'CALL_INVITE_EXPIRED',
+                message: 'This call invitation has expired.'
             });
         }
 
@@ -1162,6 +1203,39 @@ const updateCall = async (req, res) => {
             [callId, req.firebaseUid]
         );
         const participant = participantResult.rows[0];
+
+        if (
+            action === 'accept' &&
+            call.status === 'ringing' &&
+            (!call.ring_expires_at ||
+                new Date(call.ring_expires_at).getTime() <= Date.now())
+        ) {
+            await client.query(
+                `UPDATE message_calls
+                 SET status = 'missed',
+                     ended_at = COALESCE(ended_at, NOW())
+                 WHERE call_id = $1::uuid
+                   AND status = 'ringing'`,
+                [callId]
+            );
+
+            await client.query(
+                `UPDATE message_call_participants
+                 SET status = 'missed',
+                     left_at = COALESCE(left_at, NOW())
+                 WHERE call_id = $1::uuid
+                   AND status = 'ringing'`,
+                [callId]
+            );
+
+            await client.query('COMMIT');
+
+            return res.status(409).json({
+                success: false,
+                code: 'CALL_EXPIRED',
+                message: 'This call has expired. Please start a new call.'
+            });
+        }
 
         if (!participant) {
             await client.query('ROLLBACK');

@@ -2,7 +2,10 @@ const { Server } = require('socket.io');
 const { pool, query } = require('../config/db');
 const { getFirebaseAdmin } = require('../config/firebaseAdmin');
 const { isOriginAllowed } = require('../config/cors');
-const { CALL_RING_DURATION_SECONDS } = require('../config/messageCallConfig');
+const {
+    CALL_RING_DURATION_SECONDS,
+    CALL_DISCONNECT_GRACE_SECONDS
+} = require('../config/messageCallConfig');
 
 let io;
 const socketsByUid = new Map();
@@ -282,51 +285,6 @@ const emitCallSignalToParticipants = (call, event, extra = {}) => {
     emitToCallParticipants(call, event, callSignalPayload(call, extra));
 };
 
-const endUnansweredCallsForCaller = async uid => {
-    const calls = await query(
-        `UPDATE message_calls
-         SET status = CASE WHEN ring_expires_at <= NOW() THEN 'missed' ELSE 'ended' END,
-             ended_at = NOW(), ended_by_uid = $1
-         WHERE caller_uid = $1 AND status = 'ringing'
-         RETURNING call_id, conversation_id::text AS conversation_id,
-                   caller_uid, caller_name, callee_uid, callee_name,
-                   call_type, status, created_at, accepted_at, ended_at,
-                   ended_by_uid, ring_expires_at`,
-        [uid]
-    );
-    for (const call of calls.rows) {
-        await query(
-            `UPDATE message_call_participants
-             SET status = CASE WHEN firebase_uid = $2 THEN $3 ELSE 'missed' END,
-                 left_at = CASE
-                     WHEN firebase_uid = $2 AND $3 = 'accepted' THEN left_at
-                     ELSE COALESCE(left_at, NOW())
-                 END
-             WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
-            [call.call_id, uid, call.status === 'missed' ? 'accepted' : 'left']
-        );
-        const participants = await query(
-            `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
-             FROM message_call_participants
-             WHERE call_id = $1::uuid
-             ORDER BY invited_at, display_name`,
-            [call.call_id]
-        );
-        const callWithParticipants = { ...call, participants: participants.rows };
-        emitToCallParticipants(callWithParticipants, 'call:updated', {
-            call: callWithParticipants
-        });
-        participants.rows.forEach(participant => emitToUser(
-            participant.firebase_uid,
-            'call:participant-updated',
-            {
-                call_id: call.call_id,
-                call_status: call.status,
-                participants: participants.rows
-            }
-        ));
-    }
-};
 
 const leaveAcceptedCallsForDisconnectedUser = async uid => {
     const activeCalls = await query(
@@ -527,9 +485,14 @@ const attachMessageSocket = server => {
                             callee_uid, callee_name, call_type, status, created_at,
                             ring_expires_at
                      FROM message_calls
-                     WHERE conversation_id = $1::uuid AND status IN ('ringing', 'accepted')
-                       AND CASE WHEN status = 'ringing'
-                           THEN ring_expires_at ELSE expires_at END > NOW()
+                     WHERE conversation_id = $1::uuid
+                       AND (
+                           status = 'accepted'
+                           OR (
+                               status = 'ringing'
+                               AND ring_expires_at > NOW()
+                           )
+                       )
                        AND (caller_uid = $2 OR callee_uid = $2)
                      ORDER BY created_at DESC`,
                     [conversationId, uid]
@@ -671,34 +634,62 @@ const attachMessageSocket = server => {
 
         socket.on('disconnect', async () => {
             clearTimeout(authExpiryTimer);
+
             const activeSockets = socketsByUid.get(uid);
+
             activeSockets?.delete(socket.id);
-            if (activeSockets?.size) return;
+
+            // Another browser tab or device is still connected.
+            if (activeSockets?.size) {
+                return;
+            }
+
             socketsByUid.delete(uid);
+
+            // Do not end unanswered calls when the caller disconnects.
+            // The call's ring_expires_at and normal expiry sweep
+            // are responsible for ending unanswered calls.
+
             const disconnectGraceTimer = setTimeout(async () => {
-                if (socketsByUid.get(uid)?.size) return;
-                try {
-                    await endUnansweredCallsForCaller(uid);
-                } catch (error) {
-                    console.error('Unable to end unanswered calls after caller disconnect:', {
-                        uid,
-                        message: error.message
-                    });
+                // The user reconnected during the grace period.
+                if (socketsByUid.get(uid)?.size) {
+                    return;
                 }
+
                 try {
                     await leaveAcceptedCallsForDisconnectedUser(uid);
                 } catch (error) {
-                    console.error('Unable to leave accepted calls after participant disconnect:', {
-                        uid,
-                        message: error.message
-                    });
+                    console.error(
+                        'Unable to process disconnected call participant:',
+                        {
+                            uid,
+                            message: error.message
+                        }
+                    );
                 }
-            }, 1500);
+
+                try {
+                    await setPresence(uid, false);
+                } catch (error) {
+                    console.error(
+                        'Unable to set message presence offline:',
+                        {
+                            uid,
+                            message: error.message
+                        }
+                    );
+                }
+            }, CALL_DISCONNECT_GRACE_SECONDS * 1000);
+
             disconnectGraceTimer.unref?.();
+
             try {
                 await setPresence(uid, false);
             } catch (error) {
-                console.error('Unable to set message presence offline:', error.message);
+                console.error(
+                    'Unable to set message presence offline:',
+                    error.message
+                );
             }
         });
 
