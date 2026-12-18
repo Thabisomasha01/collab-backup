@@ -1,15 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   LiveKitRoom,
   RoomAudioRenderer,
   VideoTrack,
-  useConnectionState,
   useLocalParticipant,
   useParticipants,
   useRoomContext,
   useTracks
 } from '@livekit/components-react';
-import { ConnectionState, LogLevel, Track, setLogLevel } from 'livekit-client';
+import { LogLevel, Track, setLogLevel } from 'livekit-client';
 
 setLogLevel(LogLevel.silent);
 import { Mic, MicOff, PhoneOff, UserPlus, Video, VideoOff } from 'lucide-react';
@@ -151,24 +150,11 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.Muta
   leavingRef
 }) => {
   const room = useRoomContext();
-  const connectionState = useConnectionState();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
   const roomParticipants = useParticipants();
   const cameraTracks = useTracks([Track.Source.Camera]);
   const isMuted = !isMicrophoneEnabled;
   const isCameraOff = !isCameraEnabled;
-
-  const statusLabel = useMemo(() => {
-    switch (connectionState) {
-      case ConnectionState.Connected:
-        return 'Connected';
-      case ConnectionState.Connecting:
-      case ConnectionState.Reconnecting:
-        return 'Connecting…';
-      default:
-        return 'Disconnected';
-    }
-  }, [connectionState]);
 
   const remoteCallParticipants = callParticipants.filter(
     (participant) => participant.firebaseUid !== currentUid &&
@@ -292,7 +278,6 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.Muta
   return (
     <>
       <div className={cx('collab-call-stage', callType === 'video' ? 'is-video' : 'is-audio')}>
-        <span className={cx('collab-call-participant-state')}>{statusLabel}</span>
         {callType === 'video' ? (
           <div className={cx('collab-call-participants', 'is-video')}>
             {renderLocalTile()}
@@ -311,7 +296,6 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.Muta
                     />
                   </div>
                   <span className={cx('collab-call-audio-name')}>Waiting for participants</span>
-                  <span className={cx('collab-call-participant-state')}>{statusLabel}</span>
                 </div>}
           </div>
         )}

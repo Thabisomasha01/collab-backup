@@ -38,6 +38,7 @@ const notifyCallParticipant = async (
             type,
             channelName: call.call_id,
             callId: call.call_id,
+            state_version: call.state_version,
             conversationId: call.conversation_id,
             callerId: call.caller_uid,
             callerName: call.caller_name,
@@ -77,10 +78,15 @@ const emitCallParticipantsUpdate = async callId => {
     try {
         const participants = await getCallParticipants(callId);
         const callResult = await query(
-            'SELECT status FROM message_calls WHERE call_id = $1::uuid',
+            'SELECT status, state_version FROM message_calls WHERE call_id = $1::uuid',
             [callId]
         );
-        const payload = { call_id: callId, call_status: callResult.rows[0]?.status, participants };
+        const payload = {
+            call_id: callId,
+            call_status: callResult.rows[0]?.status,
+            state_version: callResult.rows[0]?.state_version,
+            participants
+        };
         participants.forEach(participant =>
             emitToUser(participant.firebase_uid, 'call:participant-updated', payload)
         );
@@ -93,8 +99,9 @@ const emitCallParticipantsUpdate = async callId => {
     }
 };
 
-const getMember = async (conversationId, firebaseUid) => {
-    const result = await query(
+const getMember = async (conversationId, firebaseUid, client = null) => {
+    const executor = client || { query };
+    const result = await executor.query(
         `SELECT email, display_name FROM message_conversation_members
          WHERE conversation_id = $1::uuid AND firebase_uid = $2`,
         [conversationId, firebaseUid]
@@ -114,6 +121,7 @@ const toPublicCall = call => ({
     callee_name: call.callee_name,
     call_type: call.call_type,
     status: call.status,
+    state_version: call.state_version,
     created_at: call.created_at,
     accepted_at: call.accepted_at,
     ended_at: call.ended_at,
@@ -197,7 +205,7 @@ const sweepExpiredMessageCalls = async (conversationId = null) => {
                         conversation.conversation_type, call.caller_uid, call.caller_name,
                         call.callee_uid, call.callee_name, call.call_type, call.status,
                         call.created_at, call.accepted_at, call.ended_at, call.ended_by_uid,
-                        call.ring_expires_at
+                        call.ring_expires_at, call.state_version
                  FROM message_calls call
                  JOIN message_conversations conversation
                    ON conversation.conversation_id = call.conversation_id
@@ -251,7 +259,7 @@ const getCallHistory = async (req, res) => {
             `SELECT calls.call_id, calls.conversation_id::text AS conversation_id,
                     calls.caller_uid, calls.caller_name, calls.callee_uid, calls.callee_name,
                     calls.caller_uid AS initiator_uid, calls.caller_name AS initiator_name,
-                    calls.call_type, calls.status, calls.created_at, calls.accepted_at, calls.ended_at,
+                    calls.call_type, calls.status, calls.state_version, calls.created_at, calls.accepted_at, calls.ended_at,
                     calls.ended_by_uid, calls.ring_expires_at,
                     conversation.conversation_type,
                     participant.status AS participant_status,
@@ -329,7 +337,7 @@ const getUserCallHistory = async (req, res) => {
             `SELECT calls.call_id, calls.conversation_id::text AS conversation_id,
                     calls.caller_uid, calls.caller_name, calls.callee_uid, calls.callee_name,
                     calls.caller_uid AS initiator_uid, calls.caller_name AS initiator_name,
-                    calls.call_type, calls.status, calls.created_at, calls.accepted_at,
+                    calls.call_type, calls.status, calls.state_version, calls.created_at, calls.accepted_at,
                     calls.ended_at, calls.ended_by_uid, calls.ring_expires_at
              FROM message_calls calls
              JOIN message_conversations conversation
@@ -401,8 +409,8 @@ const startCall = async (req, res) => {
             [`call:${conversationId}`]
         );
         const active = await client.query(
-            `SELECT call_id, caller_uid, caller_name, callee_uid, callee_name,
-                    call_type, status, created_at
+                `SELECT call_id, caller_uid, caller_name, callee_uid, callee_name,
+                    call_type, status, created_at, state_version
              FROM message_calls
              WHERE conversation_id = $1::uuid
                AND (
@@ -419,14 +427,15 @@ const startCall = async (req, res) => {
             await client.query('ROLLBACK');
             return res.status(409).json({
                 success: false, code: 'CALL_ALREADY_ACTIVE',
-                message: 'There is already an active call in this conversation.'
+                message: 'There is already an active call in this conversation.',
+                data: { state_version: active.rows[0].state_version }
             });
         }
         const calleeUids = memberUids.filter(uid => uid !== req.firebaseUid);
-        const caller = await getMember(conversationId, req.firebaseUid);
+        const caller = await getMember(conversationId, req.firebaseUid, client);
         const callees = await Promise.all(calleeUids.map(async firebaseUid => ({
             firebaseUid,
-            member: await getMember(conversationId, firebaseUid)
+            member: await getMember(conversationId, firebaseUid, client)
         })));
         if (!caller || !callees.length || callees.some(({ member }) => !member)) {
             await client.query('ROLLBACK');
@@ -496,7 +505,7 @@ const startCall = async (req, res) => {
              RETURNING call_id, conversation_id::text AS conversation_id,
                        caller_uid, caller_name, callee_uid, callee_name,
                        call_type, status, created_at, accepted_at, ended_at,
-                       ended_by_uid, ring_expires_at`,
+                       ended_by_uid, ring_expires_at, state_version`,
             [
                 callId,
                 conversationId,
@@ -547,6 +556,11 @@ const startCall = async (req, res) => {
                 [callId, participant.firebaseUid, participant.firebaseUid === req.firebaseUid ? new Date() : null]
             );
         }
+        const stateVersionResult = await client.query(
+            'SELECT state_version FROM message_calls WHERE call_id = $1::uuid',
+            [callId]
+        );
+        call.state_version = stateVersionResult.rows[0].state_version;
         await client.query('COMMIT');
         const participants = await getCallParticipants(callId);
         const callWithParticipants = {
@@ -631,7 +645,7 @@ const inviteCallParticipants = async (req, res) => {
         const callResult = await client.query(
             `SELECT call_id, conversation_id::text AS conversation_id,
                     caller_uid, caller_name, callee_uid, callee_name,
-                    call_type, status, expires_at
+                    call_type, status, expires_at, state_version
              FROM message_calls
              WHERE call_id = $1::uuid AND conversation_id = $2::uuid
              FOR UPDATE`,
@@ -740,6 +754,11 @@ const inviteCallParticipants = async (req, res) => {
                 );
             }
         }
+        const stateVersionResult = await client.query(
+            'SELECT state_version FROM message_calls WHERE call_id = $1::uuid',
+            [callId]
+        );
+        call.state_version = stateVersionResult.rows[0].state_version;
         await client.query('COMMIT');
         await emitCallParticipantsUpdate(callId);
         for (const member of invited) {
@@ -765,7 +784,10 @@ const inviteCallParticipants = async (req, res) => {
                 }
             });
         }
-        return res.status(200).json({ success: true, data: { invited } });
+        return res.status(200).json({
+            success: true,
+            data: { invited, state_version: call.state_version }
+        });
     } catch (error) {
         await client?.query('ROLLBACK').catch(() => {});
         return responseError(res, error, 'Invite call participants');
@@ -807,7 +829,8 @@ const joinInvitedCall = async (req, res) => {
             `SELECT call.call_id, call.conversation_id::text AS conversation_id,
                     'group'::text AS conversation_type,
                     call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
-                    call.call_type, call.status, call.ended_at, call.ring_expires_at
+                    call.call_type, call.status, call.ended_at, call.ring_expires_at,
+                    call.state_version
              FROM message_calls call
              WHERE call.call_id = $1::uuid
                AND call.conversation_id = $2::uuid
@@ -852,12 +875,19 @@ const joinInvitedCall = async (req, res) => {
                 [callId, req.firebaseUid]
             );
 
+            const stateVersionResult = await client.query(
+                'SELECT state_version FROM message_calls WHERE call_id = $1::uuid',
+                [callId]
+            );
+            call.state_version = stateVersionResult.rows[0].state_version;
+
             await client.query('COMMIT');
 
             return res.status(409).json({
                 success: false,
                 code: 'CALL_INVITE_EXPIRED',
-                message: 'This call invitation has expired.'
+                message: 'This call invitation has expired.',
+                data: { state_version: call.state_version }
             });
         }
 
@@ -933,6 +963,11 @@ const joinInvitedCall = async (req, res) => {
              ORDER BY invited_at, display_name`,
             [callId]
         );
+        const stateVersionResult = await client.query(
+            'SELECT state_version FROM message_calls WHERE call_id = $1::uuid',
+            [callId]
+        );
+        call.state_version = stateVersionResult.rows[0].state_version;
         await client.query('COMMIT');
 
         const acceptedCall = {
@@ -943,6 +978,7 @@ const joinInvitedCall = async (req, res) => {
         const participantUpdate = {
             call_id: callId,
             call_status: 'accepted',
+            state_version: call.state_version,
             participants: participants.rows
         };
         emitToCallParticipants(acceptedCall, 'call:updated', { call: toPublicCall(acceptedCall) });
@@ -989,7 +1025,7 @@ const declineInvitedCall = async (req, res) => {
         const callResult = await client.query(
             `SELECT call_id, conversation_id::text AS conversation_id,
                     caller_uid, caller_name, callee_uid, callee_name,
-                    call_type, status, ring_expires_at
+                    call_type, status, ring_expires_at, state_version
              FROM message_calls
              WHERE call_id = $1::uuid
              FOR UPDATE`,
@@ -1065,6 +1101,12 @@ const declineInvitedCall = async (req, res) => {
             [callId]
         );
 
+        const stateVersionResult = await client.query(
+            'SELECT state_version FROM message_calls WHERE call_id = $1::uuid',
+            [callId]
+        );
+        call.state_version = stateVersionResult.rows[0].state_version;
+
         await client.query('COMMIT');
 
         const updatedCall = {
@@ -1101,7 +1143,7 @@ const declineInvitedCall = async (req, res) => {
             });
         }
 
-        return res.json({ success: true });
+        return res.json({ success: true, data: { state_version: call.state_version } });
     } catch (error) {
         await client?.query('ROLLBACK').catch(() => {});
         return responseError(res, error, 'Decline invited call');
@@ -1122,7 +1164,7 @@ const leaveCall = async (req, res) => {
         client = await pool.connect();
         await client.query('BEGIN');
         const callResult = await client.query(
-            `SELECT call.call_id, call.status, conversation.conversation_type
+            `SELECT call.call_id, call.status, call.state_version, conversation.conversation_type
              FROM message_calls call
              JOIN message_conversations conversation
                ON conversation.conversation_id = call.conversation_id
@@ -1197,6 +1239,11 @@ const leaveCall = async (req, res) => {
              ORDER BY invited_at, display_name`,
             [callId]
         );
+        const stateVersionResult = await client.query(
+            'SELECT state_version FROM message_calls WHERE call_id = $1::uuid',
+            [callId]
+        );
+        call.state_version = stateVersionResult.rows[0].state_version;
         await client.query('COMMIT');
         const updatedCall = {
             ...call,
@@ -1211,6 +1258,7 @@ const leaveCall = async (req, res) => {
             success: true,
             data: {
                 status: updatedStatus,
+                state_version: call.state_version,
                 participants: participants.rows
             }
         });
@@ -1242,7 +1290,8 @@ const updateCall = async (req, res) => {
                     conversation.conversation_type,
                     call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
                     call.call_type, call.status, call.created_at, call.accepted_at,
-                    call.ended_at, call.ended_by_uid, call.ring_expires_at
+                    call.ended_at, call.ended_by_uid, call.ring_expires_at,
+                    call.state_version
              FROM message_calls call
              JOIN message_conversations conversation
                ON conversation.conversation_id = call.conversation_id
@@ -1292,12 +1341,19 @@ const updateCall = async (req, res) => {
                 [callId]
             );
 
+            const stateVersionResult = await client.query(
+                'SELECT state_version FROM message_calls WHERE call_id = $1::uuid',
+                [callId]
+            );
+            call.state_version = stateVersionResult.rows[0].state_version;
+
             await client.query('COMMIT');
 
             return res.status(409).json({
                 success: false,
                 code: 'CALL_EXPIRED',
-                message: 'This call has expired. Please start a new call.'
+                message: 'This call has expired. Please start a new call.',
+                data: { state_version: call.state_version }
             });
         }
 
@@ -1366,7 +1422,10 @@ const updateCall = async (req, res) => {
                     success: false,
                     code: 'CALL_NOT_EXPIRED',
                     message: 'This call has not finished ringing.',
-                    data: { retry_after_ms: retryAfterMs }
+                    data: {
+                        retry_after_ms: retryAfterMs,
+                        state_version: call.state_version
+                    }
                 });
             }
 
@@ -1515,8 +1574,8 @@ const updateCall = async (req, res) => {
             `SELECT call.call_id, call.conversation_id::text AS conversation_id,
                     conversation.conversation_type,
                     call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
-                    call.call_type, call.status, call.created_at, call.accepted_at,
-                    call.ended_at, call.ended_by_uid, call.ring_expires_at
+                    call.call_type, call.status, call.state_version, call.created_at,
+                    call.accepted_at, call.ended_at, call.ended_by_uid, call.ring_expires_at
              FROM message_calls call
              JOIN message_conversations conversation
                ON conversation.conversation_id = call.conversation_id

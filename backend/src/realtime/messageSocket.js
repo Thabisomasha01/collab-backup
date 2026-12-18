@@ -223,6 +223,7 @@ const emitToCallParticipants = (call, event, payload) => {
         const eventPayload = payload?.call
             ? {
                 ...payload,
+                state_version: payload.call.state_version ?? payload.state_version,
                 call: {
                     ...payload.call,
                     conversation_type: conversationType || payload.call.conversation_type,
@@ -270,6 +271,7 @@ const callSignalPayload = (call, extra = {}) => {
         callerName: call.caller_name || call.initiator_name || call.initiatorName,
         callType: call.call_type || call.callType,
         conversationId: call.conversation_id || call.conversationId,
+        state_version: call.state_version,
         ...extra,
         call
     };
@@ -309,7 +311,7 @@ const leaveAcceptedCallsForDisconnectedUser = async uid => {
                         conversation.conversation_type, call.caller_uid, call.caller_name,
                         call.callee_uid, call.callee_name, call.call_type, call.status,
                         call.created_at, call.accepted_at, call.ended_at, call.ended_by_uid,
-                        call.ring_expires_at
+                        call.ring_expires_at, call.state_version
                  FROM message_calls call
                  JOIN message_conversations conversation
                    ON conversation.conversation_id = call.conversation_id
@@ -382,6 +384,12 @@ const leaveAcceptedCallsForDisconnectedUser = async uid => {
                 [callId]
             );
             participants = participantRows.rows;
+            const stateVersionResult = await client.query(
+                'SELECT state_version FROM message_calls WHERE call_id = $1::uuid',
+                [callId]
+            );
+            call.state_version = stateVersionResult.rows[0]?.state_version;
+            if (endedCall) endedCall.state_version = call.state_version;
             await client.query('COMMIT');
         } catch (error) {
             await client.query('ROLLBACK').catch(rollbackError => {
@@ -404,13 +412,19 @@ const leaveAcceptedCallsForDisconnectedUser = async uid => {
                 .filter(participant => participant.firebase_uid !== uid && participant.status === 'accepted')
                 .forEach(participant => emitToUser(participant.firebase_uid, 'call:leave', {
                     callId,
-                    firebaseUid: uid
+                    firebaseUid: uid,
+                    state_version: call.state_version
                 }));
         }
         participants.forEach(participant => emitToUser(
             participant.firebase_uid,
             'call:participant-updated',
-            { call_id: callId, call_status: endedCall ? 'ended' : 'accepted', participants }
+            {
+                call_id: callId,
+                call_status: endedCall ? 'ended' : 'accepted',
+                state_version: call.state_version,
+                participants
+            }
         ));
     }
 };
@@ -483,7 +497,7 @@ const attachMessageSocket = server => {
                 const activeCalls = await query(
                     `SELECT call_id, conversation_id::text, caller_uid, caller_name,
                             callee_uid, callee_name, call_type, status, created_at,
-                            ring_expires_at
+                            ring_expires_at, state_version
                      FROM message_calls
                      WHERE conversation_id = $1::uuid
                        AND (
@@ -548,8 +562,8 @@ const attachMessageSocket = server => {
             }
             try {
                 const callResult = await query(
-                    `SELECT call.conversation_id::text AS conversation_id,
-                            call.call_type, call.status
+                        `SELECT call.conversation_id::text AS conversation_id,
+                            call.call_type, call.status, call.state_version
                      FROM message_calls call
                      JOIN message_call_participants participant
                        ON participant.call_id = call.call_id
@@ -566,7 +580,7 @@ const attachMessageSocket = server => {
                     return;
                 }
                 await socket.join(callRoom(callId));
-                acknowledgeResult({ success: true });
+                acknowledgeResult({ success: true, state_version: call.state_version });
             } catch (error) {
                 console.error('Unable to join call room:', {
                     callId,
@@ -591,7 +605,7 @@ const attachMessageSocket = server => {
                     `SELECT call.call_id, call.conversation_id::text AS conversation_id,
                             call.conversation_type, call.caller_uid, call.caller_name,
                             call.callee_uid, call.callee_name, call.call_type, call.status,
-                            call.ring_expires_at
+                            call.ring_expires_at, call.state_version
                      FROM message_calls call
                      JOIN message_call_participants participant
                        ON participant.call_id = call.call_id
@@ -711,7 +725,7 @@ const attachMessageSocket = server => {
                     `SELECT call.call_id, call.conversation_id::text AS conversation_id,
                             conversation.conversation_type,
                             call.caller_uid, call.caller_name, call.callee_uid,
-                            call.callee_name, call.call_type, call.status,
+                            call.callee_name, call.call_type, call.status, call.state_version,
                             call.ring_expires_at,
                             participant.firebase_uid AS invited_uid,
                             participant.status AS participant_status,

@@ -42,7 +42,7 @@ const issueLiveKitToken = async (req, res) => {
 
     try {
         const participantResult = await query(
-            `SELECT 1
+            `SELECT call.state_version
              FROM message_calls call
              JOIN message_call_participants participant
                ON participant.call_id = call.call_id
@@ -81,7 +81,8 @@ const issueLiveKitToken = async (req, res) => {
                 token: await accessToken.toJwt(),
                 identity,
                 roomName,
-                serverUrl
+                serverUrl,
+                state_version: participantResult.rows[0].state_version
             }
         });
     } catch (error) {
