@@ -72,6 +72,8 @@ app.use(
     })
 );
 
+app.use('/api/livekit', livekitRouter);
+
 // 200 MiB attachments use about 267 MiB when base64-encoded in JSON.
 app.use(express.json({ limit: '300mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -121,7 +123,6 @@ app.use('/api/users', userRouter);
 app.use('/api/messages', messagesRouter);
 app.use('/api/ai', aiRouter);
 app.use('/api/google', googleCalendarRouter);
-app.use('/api/livekit', livekitRouter);
 
 app.use('/api', (req, res) => {
     res.status(404).json({

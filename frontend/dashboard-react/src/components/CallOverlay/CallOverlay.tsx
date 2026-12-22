@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Phone,
@@ -77,6 +77,7 @@ export const CallOverlay: React.FC = () => {
   const [inviteSearch, setInviteSearch] = useState('');
   const [inviteSelectedUids, setInviteSelectedUids] = useState<string[]>([]);
   const [inviteSending, setInviteSending] = useState(false);
+  const [nowMs, setNowMs] = useState(0);
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
   const activeCallId = activeCall?.call.callId || null;
@@ -209,7 +210,45 @@ export const CallOverlay: React.FC = () => {
   const isGroupCall =
     String(activeCall?.call.conversationType || '').toLowerCase() === 'group' ||
     (activeCall?.call.participants?.length || 0) > 2;
-  const isRingingStatus = String(activeCall?.statusText || '').toLowerCase().includes('ring');
+  const activeCallExpiresAt = Date.parse(activeCall?.call.ringExpiresAt || '');
+  const activeCallIsOutgoing = Boolean(activeCall?.isOutgoing);
+  const activeCallStatus = activeCall?.call.status;
+  const activeCallHasRingingParticipant = Boolean(
+    activeCall?.call.participants.some((participant) => participant.status === 'ringing')
+  );
+  useEffect(() => {
+    if (
+      !activeCallIsOutgoing ||
+      activeCallStatus !== 'ringing' ||
+      !activeCallHasRingingParticipant ||
+      !Number.isFinite(activeCallExpiresAt)
+    ) return;
+    const updateClock = () => setNowMs(Date.now());
+    updateClock();
+    const timer = window.setTimeout(
+      updateClock,
+      Math.max(0, activeCallExpiresAt - Date.now()) + 1
+    );
+    return () => window.clearTimeout(timer);
+  }, [
+    activeCallIsOutgoing,
+    activeCallId,
+    activeCallStatus,
+    activeCallHasRingingParticipant,
+    activeCallExpiresAt
+  ]);
+  const isRingingStatus = Boolean(
+    activeCall?.isOutgoing &&
+      activeCall.call.status === 'ringing' &&
+      activeCall.call.participants.some((participant) => participant.status === 'ringing') &&
+      Number.isFinite(activeCallExpiresAt) &&
+      nowMs > 0 &&
+        nowMs < activeCallExpiresAt
+  );
+  const activeCallStatusText =
+    !isRingingStatus && String(activeCall?.statusText || '').toLowerCase().includes('ring')
+      ? 'Connecting…'
+      : activeCall?.statusText;
   const activeRemoteParticipant = activeCall?.call.participants.find(
     (participant) =>
       participant.firebaseUid &&
@@ -479,7 +518,7 @@ export const CallOverlay: React.FC = () => {
                     <span className={cx('collab-call-status')}>
                       <span>{isVideoCall ? 'Video call' : 'Voice call'}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{activeCall.statusText}</span>
+                      <span>{activeCallStatusText}</span>
                       {participantCountLabel && (
                         <>
                           <span aria-hidden="true">·</span>

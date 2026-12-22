@@ -3,10 +3,9 @@ const { randomUUID } = require('node:crypto');
 const { RoomServiceClient } = require('livekit-server-sdk');
 const { pool, query } = require('../config/db');
 const {
-    emitToCallParticipants,
     emitCallSignalToUser,
     emitCallSignalToParticipants,
-    emitToUser
+    emitCallState
 } = require('../realtime/messageSocket');
 const { getConversation } = require('./messageController');
 const { sendPushNotification } = require('../services/pushNotificationService');
@@ -72,31 +71,6 @@ const getCallParticipants = async callId => {
         [callId]
     );
     return result.rows;
-};
-
-const emitCallParticipantsUpdate = async callId => {
-    try {
-        const participants = await getCallParticipants(callId);
-        const callResult = await query(
-            'SELECT status, state_version FROM message_calls WHERE call_id = $1::uuid',
-            [callId]
-        );
-        const payload = {
-            call_id: callId,
-            call_status: callResult.rows[0]?.status,
-            state_version: callResult.rows[0]?.state_version,
-            participants
-        };
-        participants.forEach(participant =>
-            emitToUser(participant.firebase_uid, 'call:participant-updated', payload)
-        );
-    } catch (error) {
-        console.error('Unable to broadcast call participant state after lifecycle update.', {
-            callId,
-            errorName: error.name,
-            message: error.message
-        });
-    }
 };
 
 const getMember = async (conversationId, firebaseUid, client = null) => {
@@ -237,8 +211,7 @@ const sweepExpiredMessageCalls = async (conversationId = null) => {
     }
 
     for (const call of changedCalls) {
-        emitToCallParticipants(call, 'call:updated', { call });
-        await emitCallParticipantsUpdate(call.call_id);
+        await emitCallState(call.call_id);
     }
     return changedCalls.length;
 };
@@ -358,6 +331,55 @@ const getUserCallHistory = async (req, res) => {
         return res.json({ success: true, data: { calls: result.rows } });
     } catch (error) {
         return responseError(res, error, 'Fetch user call history');
+    }
+};
+
+const getActiveCalls = async (req, res) => {
+    try {
+        const result = await query(
+            `SELECT call.call_id, call.conversation_id::text AS conversation_id,
+                    call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
+                    call.caller_uid AS initiator_uid, call.caller_name AS initiator_name,
+                    conversation.conversation_type, call.call_type, call.status,
+                    call.state_version, call.created_at, call.accepted_at, call.ended_at,
+                    call.ended_by_uid, call.ring_expires_at,
+                    participant.status AS participant_status,
+                    participant.invited_at AS participant_invited_at,
+                    COALESCE((
+                        SELECT json_agg(json_build_object(
+                            'firebase_uid', call_participant.firebase_uid,
+                            'display_name', call_participant.display_name,
+                            'status', call_participant.status,
+                            'invited_at', call_participant.invited_at,
+                            'accepted_at', call_participant.accepted_at,
+                            'left_at', call_participant.left_at
+                        ) ORDER BY call_participant.invited_at, call_participant.display_name)
+                        FROM message_call_participants call_participant
+                        WHERE call_participant.call_id = call.call_id
+                    ), '[]'::json) AS participants
+             FROM message_calls call
+             JOIN message_conversations conversation
+               ON conversation.conversation_id = call.conversation_id
+             JOIN message_call_participants participant
+               ON participant.call_id = call.call_id
+              AND participant.firebase_uid = $1
+             LEFT JOIN message_conversation_user_state state
+               ON state.conversation_id = call.conversation_id
+              AND state.firebase_uid = $1
+             WHERE conversation.conversation_type IN ('direct', 'group')
+               AND (
+                   call.status = 'accepted'
+                   OR (call.status = 'ringing' AND call.ring_expires_at > NOW())
+               )
+               AND participant.status IN ('ringing', 'accepted')
+               AND state.hidden_at IS NULL
+               AND (state.calls_cleared_at IS NULL OR call.created_at > state.calls_cleared_at)
+             ORDER BY call.created_at DESC, call.call_id DESC`,
+            [req.firebaseUid]
+        );
+        return res.json({ success: true, data: { calls: result.rows } });
+    } catch (error) {
+        return responseError(res, error, 'Fetch active calls');
     }
 };
 
@@ -576,10 +598,8 @@ const startCall = async (req, res) => {
                 `${callerName} is calling you`
             );
         }
-        emitToCallParticipants(callWithParticipants, 'call:updated', {
-            call: toPublicCall(callWithParticipants)
-        });
-        emitCallSignalToParticipants(
+        await emitCallState(callId);
+        await emitCallSignalToParticipants(
             callWithParticipants,
             'call:invite',
             callWithParticipants
@@ -760,7 +780,7 @@ const inviteCallParticipants = async (req, res) => {
         );
         call.state_version = stateVersionResult.rows[0].state_version;
         await client.query('COMMIT');
-        await emitCallParticipantsUpdate(callId);
+        await emitCallState(callId);
         for (const member of invited) {
             queueCallNotification(
                 member.firebase_uid,
@@ -772,17 +792,6 @@ const inviteCallParticipants = async (req, res) => {
                 'Call invitation',
                 `${call.caller_name} invited you to an ${call.call_type} call`
             );
-            emitToUser(member.firebase_uid, 'call:updated', {
-                call: {
-                    ...call,
-                    callee_uid: member.firebase_uid,
-                    callee_name: member.display_name,
-                    status: 'ringing',
-                    added_participant: true,
-                    participant_status: 'ringing',
-                    participant_invited_at: member.invited_at
-                }
-            });
         }
         return res.status(200).json({
             success: true,
@@ -882,6 +891,7 @@ const joinInvitedCall = async (req, res) => {
             call.state_version = stateVersionResult.rows[0].state_version;
 
             await client.query('COMMIT');
+            await emitCallState(callId);
 
             return res.status(409).json({
                 success: false,
@@ -975,13 +985,7 @@ const joinInvitedCall = async (req, res) => {
             status: 'accepted',
             participants: participants.rows
         };
-        const participantUpdate = {
-            call_id: callId,
-            call_status: 'accepted',
-            state_version: call.state_version,
-            participants: participants.rows
-        };
-        emitToCallParticipants(acceptedCall, 'call:updated', { call: toPublicCall(acceptedCall) });
+        await emitCallState(callId);
         participants.rows
             .filter(participant => participant.firebase_uid !== req.firebaseUid && participant.status === 'accepted')
             .forEach(participant => emitCallSignalToUser(
@@ -990,9 +994,6 @@ const joinInvitedCall = async (req, res) => {
                 acceptedCall,
                 { acceptedByUid: req.firebaseUid }
             ));
-        participants.rows.forEach(participant =>
-            emitToUser(participant.firebase_uid, 'call:participant-updated', participantUpdate)
-        );
         res.set('Cache-Control', 'no-store');
         return res.json({
             success: true,
@@ -1115,8 +1116,6 @@ const declineInvitedCall = async (req, res) => {
             participants: participants.rows
         };
 
-        await emitCallParticipantsUpdate(callId);
-
         emitCallSignalToUser(
             call.caller_uid,
             'call:decline',
@@ -1128,20 +1127,7 @@ const declineInvitedCall = async (req, res) => {
             { declinedByUid: req.firebaseUid }
         );
 
-        emitToUser(req.firebaseUid, 'call:updated', {
-            call: {
-                ...updatedCall,
-                call_id: callId,
-                callee_uid: req.firebaseUid,
-                status: 'declined'
-            }
-        });
-
-        if (updatedStatus === 'declined') {
-            emitToCallParticipants(updatedCall, 'call:updated', {
-                call: toPublicCall(updatedCall)
-            });
-        }
+        await emitCallState(callId);
 
         return res.json({ success: true, data: { state_version: call.state_version } });
     } catch (error) {
@@ -1250,10 +1236,7 @@ const leaveCall = async (req, res) => {
             status: updatedStatus,
             participants: participants.rows
         };
-        emitToCallParticipants(updatedCall, 'call:updated', {
-            call: toPublicCall(updatedCall)
-        });
-        await emitCallParticipantsUpdate(callId);
+        await emitCallState(callId);
         return res.json({
             success: true,
             data: {
@@ -1283,6 +1266,13 @@ const updateCall = async (req, res) => {
 
     let client;
     try {
+        const callConversationResult = await query(
+            'SELECT conversation_id::text AS conversation_id FROM message_calls WHERE call_id = $1::uuid',
+            [callId]
+        );
+        if (callConversationResult.rows[0]) {
+            await sweepExpiredMessageCalls(callConversationResult.rows[0].conversation_id);
+        }
         client = await pool.connect();
         await client.query('BEGIN');
         const callResult = await client.query(
@@ -1348,6 +1338,7 @@ const updateCall = async (req, res) => {
             call.state_version = stateVersionResult.rows[0].state_version;
 
             await client.query('COMMIT');
+            await emitCallState(callId);
 
             return res.status(409).json({
                 success: false,
@@ -1598,13 +1589,10 @@ const updateCall = async (req, res) => {
             participants: participantsResult.rows
         };
 
-        emitToCallParticipants(updatedCall, 'call:updated', {
-            call: toPublicCall(updatedCall)
-        });
-        await emitCallParticipantsUpdate(callId);
+        await emitCallState(callId);
 
         if (action === 'accept') {
-            emitCallSignalToParticipants(
+            await emitCallSignalToParticipants(
                 updatedCall,
                 'call:accept',
                 updatedCall,
@@ -1618,14 +1606,14 @@ const updateCall = async (req, res) => {
                 { declinedByUid: req.firebaseUid }
             );
         } else if (action === 'cancel') {
-            emitCallSignalToParticipants(
+            await emitCallSignalToParticipants(
                 updatedCall,
                 'call:cancel',
                 updatedCall,
                 { cancelledByUid: req.firebaseUid }
             );
         } else if (action === 'end') {
-            emitCallSignalToParticipants(
+            await emitCallSignalToParticipants(
                 updatedCall,
                 'call:end',
                 updatedCall,
@@ -1652,6 +1640,7 @@ module.exports = {
     getCallHistory,
     markCallHistoryRead,
     getUserCallHistory,
+    getActiveCalls,
     startCall,
     updateCall,
     inviteCallParticipants,

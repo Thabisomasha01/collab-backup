@@ -1,9 +1,14 @@
 const express = require('express');
-const { issueLiveKitToken } = require('../controllers/livekitController');
+const { issueLiveKitToken, handleLiveKitWebhook } = require('../controllers/livekitController');
 const { requireFirebaseAuth } = require('../middleware/requireFirebaseAuth');
 
 const router = express.Router();
 
-router.post('/token', requireFirebaseAuth, issueLiveKitToken);
+router.post(
+	'/webhook',
+	express.raw({ type: ['application/webhook+json', 'application/json'], limit: '1mb' }),
+	handleLiveKitWebhook
+);
+router.post('/token', express.json({ limit: '1mb' }), requireFirebaseAuth, issueLiveKitToken);
 
 module.exports = router;

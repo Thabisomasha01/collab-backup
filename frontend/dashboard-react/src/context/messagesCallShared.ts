@@ -34,6 +34,7 @@ export interface NormalizedCallRecord {
   projectId?: string | null;
   callType: 'audio' | 'video';
   status: 'ringing' | 'active' | 'accepted' | 'ended' | 'missed' | 'declined' | string;
+  stateVersion?: number;
   initiatorUid: string;
   initiatorName: string;
   initiatorAvatar?: string;
@@ -385,7 +386,7 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
     return {
       firebaseUid: uid,
       name,
-      status: String(p.status || 'ringing').toLowerCase(),
+      status: String(p.status || '').toLowerCase(),
       email: asString(p.email, ''),
       initials: asString(p.initials, getUserInitials(name)),
       profileImage: asString(p.profile_image ?? p.profileImage ?? p.photoURL ?? p.avatar, ''),
@@ -400,6 +401,8 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
   const startedAt = asNullableString(raw.started_at ?? raw.startedAt ?? raw.created_at);
   const endedAt = asNullableString(raw.ended_at ?? raw.endedAt);
   const status = String(raw.status || 'ringing').toLowerCase();
+  const rawStateVersion = raw.state_version ?? raw.stateVersion;
+  const stateVersion = Number(rawStateVersion);
   let durationSeconds = ['ringing', 'missed', 'declined'].includes(status)
     ? 0
     : Number(raw.duration_seconds ?? raw.durationSeconds ?? 0);
@@ -416,6 +419,9 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
     projectId: asNullableString(raw.project_id ?? raw.projectId),
     callType,
     status,
+    stateVersion: rawStateVersion === null || rawStateVersion === undefined || !Number.isFinite(stateVersion)
+      ? undefined
+      : stateVersion,
     initiatorUid: String(
       raw.initiator_uid ||
         raw.initiatorUid ||

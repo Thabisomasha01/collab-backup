@@ -23,6 +23,7 @@ const {
     getCallHistory,
     markCallHistoryRead,
     getUserCallHistory,
+    getActiveCalls,
     startCall,
     updateCall,
     inviteCallParticipants,
@@ -76,6 +77,7 @@ router.post('/conversations/:conversationId/read', markConversationRead);
 router.patch('/conversations/:conversationId/messages/:messageId/:action', mutateMessage);
 router.get('/conversations/:conversationId/calls', getCallHistory);
 router.patch('/conversations/:conversationId/calls/read', markCallHistoryRead);
+router.get('/calls/active', getActiveCalls);
 router.get('/calls/history', getUserCallHistory);
 router.post('/conversations/:conversationId/calls', callStartRateLimit, startCall);
 router.post('/conversations/:conversationId/calls/:callId/invite', inviteCallParticipants);

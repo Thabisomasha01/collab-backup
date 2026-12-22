@@ -134,7 +134,7 @@ if (!process.env.VERCEL) {
             ? setInterval(runGoogleCalendarSweep, 5 * 60 * 1000)
             : null;
         const messageCallSweepTimer = isDatabaseConfigured()
-            ? setInterval(runMessageCallSweep, 1000)
+            ? setInterval(runMessageCallSweep, 5 * 1000)
             : null;
         const messagePresenceSweepTimer = isDatabaseConfigured()
             ? setInterval(runPresenceSweep, 30 * 1000)
