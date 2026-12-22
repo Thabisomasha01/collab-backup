@@ -103,6 +103,33 @@ const toPublicCall = call => ({
     ring_expires_at: call.ring_expires_at
 });
 
+const respondWithCurrentCallState = async (client, res, call) => {
+    await client.query('ROLLBACK');
+    const callResult = await query(
+        `SELECT call.call_id, call.conversation_id::text AS conversation_id,
+                conversation.conversation_type,
+                call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
+                call.call_type, call.status, call.state_version, call.created_at,
+                call.accepted_at, call.ended_at, call.ended_by_uid, call.ring_expires_at
+         FROM message_calls call
+         JOIN message_conversations conversation
+           ON conversation.conversation_id = call.conversation_id
+         WHERE call.call_id = $1::uuid`,
+        [call.call_id]
+    );
+    const currentCall = callResult.rows[0] || call;
+    const participants = await getCallParticipants(call.call_id);
+    return res.json({
+        success: true,
+        data: {
+            call: toPublicCall(currentCall),
+            status: currentCall.status,
+            state_version: currentCall.state_version,
+            participants
+        }
+    });
+};
+
 const responseError = (res, error, operation) => {
     console.error(`${operation} failed.`, {
         errorName: error.name,
@@ -1181,6 +1208,9 @@ const leaveCall = async (req, res) => {
                 message: 'You are not a participant in this call.'
             });
         }
+        if (participant.status === 'left') {
+            return respondWithCurrentCallState(client, res, call);
+        }
         if (!['ringing', 'accepted'].includes(call.status)) {
             await client.query('ROLLBACK');
             return res.status(409).json({
@@ -1354,6 +1384,16 @@ const updateCall = async (req, res) => {
                 success: false, code: 'CALL_ACCESS_DENIED',
                 message: 'You are not a participant in this call.'
             });
+        }
+
+        if (
+            action === 'accept' &&
+            participant.status === 'accepted'
+        ) {
+            return respondWithCurrentCallState(client, res, call);
+        }
+        if (action === 'end' && participant.status === 'left') {
+            return respondWithCurrentCallState(client, res, call);
         }
 
         if (action === 'accept') {

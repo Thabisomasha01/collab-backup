@@ -12,6 +12,7 @@ const { initializeFirebaseAdmin } = require('./src/config/firebaseAdmin');
 const { runMigrations } = require('./src/config/runMigrations');
 const { createServer } = require('node:http');
 const { attachMessageSocket, sweepStalePresence } = require('./src/realtime/messageSocket');
+const { closeRedisClients } = require('./src/config/redis');
 const { sweepExpiredMessageCalls } = require('./src/controllers/messageCallController');
 const { sweepTaskDeadlines } = require('./src/services/taskDeadlineService');
 const { syncAllConnectedGoogleCalendars } = require('./src/services/googleCalendarService');
@@ -99,12 +100,11 @@ if (!process.env.VERCEL) {
         }
     };
 
-    const startServer = () => {
+    const startServer = async () => {
         console.log('🚀 Starting backend...');
 
-        // Start listening immediately so container health checks pass right away
         const server = createServer(app);
-        const io = attachMessageSocket(server);
+        const io = await attachMessageSocket(server);
         server.listen(PORT, '0.0.0.0', () => {
             console.log(`Server running on port ${PORT}`);
         });
@@ -148,6 +148,7 @@ if (!process.env.VERCEL) {
             if (messagePresenceSweepTimer) clearInterval(messagePresenceSweepTimer);
             io.close(async () => {
                 try {
+                    await closeRedisClients();
                     await closeDB();
                     process.exit(0);
                 } catch (error) {
@@ -160,7 +161,10 @@ if (!process.env.VERCEL) {
         process.on('SIGINT', () => shutdown('SIGINT'));
     };
 
-    startServer();
+    startServer().catch(error => {
+        console.error('Unable to start backend:', error.message || error);
+        process.exitCode = 1;
+    });
 }
 
 module.exports = app;

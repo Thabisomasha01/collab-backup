@@ -21,6 +21,11 @@ Copy `.env.example` to `.env` for local development and set:
   domain. Set a comma-separated exact-origin allowlist to restrict browser
   access. CORS does not enable cookie credentials; API routes still require
   Firebase authentication where applicable.
+- `REDIS_URL`: Optional Redis connection URL. Set the same URL on every backend
+  instance to enable the Socket.IO Redis adapter and shared call endpoint rate
+  limits. When configured, Redis must be reachable before the instance starts
+  accepting traffic. Without it, the backend uses Socket.IO's single-instance
+  adapter and in-memory route limit stores.
 
 Set `CORS_ALLOWED_ORIGINS` to the frontend's exact origin(s) in production.
 
@@ -75,6 +80,14 @@ require a TURN relay. For reliable calls, configure Metered.ca by setting
 existing Coturn REST shared-secret configuration remains available as a
 fallback. TURN relays use bandwidth and may incur hosting costs. Never expose
 Metered or Coturn secrets in the frontend.
+
+Call start is limited to 10 requests per authenticated user per five minutes;
+call invitations to 8 per user per five minutes; and LiveKit token issuance to
+12 per user per five minutes. LiveKit webhooks are limited to 600 requests per
+source IP per minute and require a valid LiveKit signature over the raw body.
+With `REDIS_URL`, these limits and Socket.IO room broadcasts are shared across
+backend instances. Call REST and token routes require Firebase authentication;
+webhooks use LiveKit signature verification instead.
 
 Call state, voice-note attachments, messages, presence, and conversation
 membership are stored in PostgreSQL; Socket.IO delivers authorized real-time

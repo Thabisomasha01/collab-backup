@@ -1,5 +1,7 @@
 const { Server } = require('socket.io');
+const { createAdapter } = require('@socket.io/redis-adapter');
 const { pool, query } = require('../config/db');
+const { connectRedisClients } = require('../config/redis');
 const { getFirebaseAdmin } = require('../config/firebaseAdmin');
 const { isOriginAllowed } = require('../config/cors');
 const {
@@ -14,17 +16,16 @@ const roomPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}
 const userRoom = uid => `user:${uid}`;
 const conversationRoom = id => `conversation:${id}`;
 const callRoom = id => `call:${id}`;
-const hasConnectedCallParticipants = callId =>
-    Boolean(io?.sockets.adapter.rooms.get(callRoom(callId))?.size);
+const hasConnectedCallParticipants = async callId => {
+    if (!io || !callId) return false;
+    const sockets = await io.in(callRoom(callId)).fetchSockets();
+    return sockets.length > 0;
+};
 
-const hasActiveSockets = (uid, exceptSocketId = null) => {
-    const active = socketsByUid.get(uid);
-    if (!active?.size) return false;
-    if (!exceptSocketId) return true;
-    for (const socketId of active) {
-        if (socketId !== exceptSocketId) return true;
-    }
-    return false;
+const hasActiveSockets = async (uid, exceptSocketId = null) => {
+    if (!io || !uid) return false;
+    const sockets = await io.in(userRoom(uid)).fetchSockets();
+    return sockets.some(socket => socket.id !== exceptSocketId);
 };
 
 const broadcastPresenceUpdate = async (uid, isOnline, timestampValue = new Date().toISOString()) => {
@@ -55,7 +56,7 @@ const broadcastPresenceUpdate = async (uid, isOnline, timestampValue = new Date(
 
 const setPresence = async (uid, isOnline, options = {}) => {
     if (!uid) return;
-    if (!isOnline && options.onlyIfNoSockets && hasActiveSockets(uid, options.exceptSocketId || null)) {
+    if (!isOnline && options.onlyIfNoSockets && await hasActiveSockets(uid, options.exceptSocketId || null)) {
         return;
     }
     const result = await query(
@@ -96,7 +97,7 @@ const sweepStalePresence = async () => {
          LIMIT 200`
     );
     for (const { firebase_uid: uid } of staleRows.rows) {
-        if (hasActiveSockets(uid)) {
+        if (await hasActiveSockets(uid)) {
             await setPresence(uid, true);
             continue;
         }
@@ -335,6 +336,7 @@ const emitCallState = async callId => {
 
 
 const leaveAcceptedCallsForDisconnectedUser = async uid => {
+    if (await hasActiveSockets(uid)) return;
     const activeCalls = await query(
         `SELECT call.call_id::text AS call_id
          FROM message_calls call
@@ -468,16 +470,16 @@ const reconcileUserConversationAccess = async (uid, conversationIds) => {
     if (!io || !conversationIds.length) return;
     for (const conversationId of conversationIds) {
         if (await isConversationMember(conversationId, uid)) continue;
-        for (const socketId of socketsByUid.get(uid) || []) {
-            const socket = io.sockets.sockets.get(socketId);
-            if (!socket?.rooms.has(conversationRoom(conversationId))) continue;
+        const sockets = await io.in(userRoom(uid)).fetchSockets();
+        for (const socket of sockets) {
             await socket.leave(conversationRoom(conversationId));
         }
         emitToUser(uid, 'conversation:removed', { conversation_id: conversationId });
     }
 };
 
-const attachMessageSocket = server => {
+const attachMessageSocket = async server => {
+    const redisUrl = String(process.env.REDIS_URL || '').trim();
     io = new Server(server, {
         cors: {
             origin(origin, callback) {
@@ -487,8 +489,15 @@ const attachMessageSocket = server => {
             methods: ['GET', 'POST'],
             allowedHeaders: ['Authorization', 'Content-Type']
         },
+        allowRequest(request, callback) {
+            callback(null, isOriginAllowed(request.headers.origin));
+        },
         maxHttpBufferSize: 1e6
     });
+    if (redisUrl) {
+        const { publisher, subscriber } = await connectRedisClients();
+        io.adapter(createAdapter(publisher, subscriber));
+    }
 
     io.use(async (socket, next) => {
         try {
@@ -695,13 +704,15 @@ const attachMessageSocket = server => {
 
             socketsByUid.delete(uid);
 
+            if (await hasActiveSockets(uid)) return;
+
             // Do not end unanswered calls when the caller disconnects.
             // The call's ring_expires_at and normal expiry sweep
             // are responsible for ending unanswered calls.
 
             const disconnectGraceTimer = setTimeout(async () => {
                 // The user reconnected during the grace period.
-                if (socketsByUid.get(uid)?.size) {
+                if (await hasActiveSockets(uid)) {
                     return;
                 }
 
@@ -718,7 +729,7 @@ const attachMessageSocket = server => {
                 }
 
                 try {
-                    await setPresence(uid, false);
+                    await setPresence(uid, false, { onlyIfNoSockets: true });
                 } catch (error) {
                     console.error(
                         'Unable to set message presence offline:',
@@ -733,7 +744,7 @@ const attachMessageSocket = server => {
             disconnectGraceTimer.unref?.();
 
             try {
-                await setPresence(uid, false);
+                await setPresence(uid, false, { onlyIfNoSockets: true });
             } catch (error) {
                 console.error(
                     'Unable to set message presence offline:',
