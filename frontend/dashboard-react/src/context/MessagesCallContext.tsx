@@ -1788,6 +1788,47 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           )) as UnknownRecord;
         } catch (err: unknown) {
           const apiErr = err instanceof ApiError ? err : null;
+          if (apiErr?.status === 409 && apiErr.code === 'CALL_ALREADY_ACTIVE') {
+            const errorPayload = toRecord(apiErr.payload);
+            const errorData = toRecord(errorPayload.data);
+            const activeCall = enrichCallRecord(errorData.activeCall);
+            const selfParticipant = activeCall.participants.find(
+              (participant) => participant.firebaseUid === currentUid
+            );
+            if (activeCall.callId && selfParticipant?.status === 'accepted') {
+              recordCallStateVersion(activeCall);
+              const restoredSession: ActiveCallSession = {
+                call: activeCall,
+                isOutgoing: activeCall.initiatorUid === currentUid,
+                startedAtMs: activeCall.answeredAt
+                  ? Date.parse(activeCall.answeredAt)
+                  : Date.now(),
+                elapsedSeconds: 0,
+                statusText: 'Connecting…',
+                canInvite: activeCall.participants.filter((participant) =>
+                  ['ringing', 'accepted'].includes(participant.status || '')
+                ).length < 4
+              };
+              activeCallRef.current = restoredSession;
+              setStartingCall(null);
+              setActiveCall(restoredSession);
+              void joinCallRoomSocket(activeCall.callId).catch((error) => {
+                console.error('Unable to join existing call after start conflict:', error);
+              });
+              return;
+            }
+            if (
+              activeCall.callId &&
+              activeCall.initiatorUid !== currentUid &&
+              isIncomingCallRinging(activeCall, currentUid)
+            ) {
+              recordCallStateVersion(activeCall);
+              incomingCallRef.current = activeCall;
+              setStartingCall(null);
+              setIncomingCall(activeCall);
+              return;
+            }
+          }
           if (apiErr?.status === 404 && (conv.type === 'direct' || conv.type === 'dm')) {
             const partner = (conv.participants || []).find((p) => p.firebaseUid !== currentUid);
             if (partner?.firebaseUid) {
@@ -1899,6 +1940,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       currentUid,
       enrichCallRecord,
       joinCallRoomSocket,
+      recordCallStateVersion,
       refreshConversations,
       resolvePersonProfileImage,
       selectConversation

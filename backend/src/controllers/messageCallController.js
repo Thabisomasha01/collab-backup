@@ -458,26 +458,44 @@ const startCall = async (req, res) => {
             [`call:${conversationId}`]
         );
         const active = await client.query(
-                `SELECT call_id, caller_uid, caller_name, callee_uid, callee_name,
-                    call_type, status, created_at, state_version
-             FROM message_calls
-             WHERE conversation_id = $1::uuid
+                `SELECT call.call_id, call.conversation_id::text AS conversation_id,
+                    conversation.conversation_type,
+                    call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
+                    call.call_type, call.status, call.created_at, call.accepted_at,
+                    call.ended_at, call.ended_by_uid, call.ring_expires_at, call.state_version
+             FROM message_calls call
+             JOIN message_conversations conversation
+               ON conversation.conversation_id = call.conversation_id
+             WHERE call.conversation_id = $1::uuid
                AND (
-                   status = 'accepted'
+                   call.status = 'accepted'
                    OR (
-                       status = 'ringing'
-                       AND ring_expires_at > NOW()
+                       call.status = 'ringing'
+                       AND call.ring_expires_at > NOW()
                    )
                )
              LIMIT 1`,
             [conversationId]
         );
         if (active.rowCount) {
+            const activeCallParticipants = await client.query(
+                `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
+                 FROM message_call_participants
+                 WHERE call_id = $1::uuid
+                 ORDER BY invited_at, display_name`,
+                [active.rows[0].call_id]
+            );
             await client.query('ROLLBACK');
             return res.status(409).json({
                 success: false, code: 'CALL_ALREADY_ACTIVE',
                 message: 'There is already an active call in this conversation.',
-                data: { state_version: active.rows[0].state_version }
+                data: {
+                    state_version: active.rows[0].state_version,
+                    activeCall: {
+                        ...active.rows[0],
+                        participants: activeCallParticipants.rows
+                    }
+                }
             });
         }
         const calleeUids = memberUids.filter(uid => uid !== req.firebaseUid);
