@@ -7,22 +7,91 @@ export type AnyApiResponse = any;
 export interface ApiErrorPayload {
   code?: string;
   message?: string;
+  error?: unknown;
+  data?: unknown;
+  details?: unknown;
   [key: string]: unknown;
+}
+
+interface ApiErrorInfo {
+  code: string | null;
+  message: string;
+  details: unknown;
+}
+
+function getApiErrorInfo(payload: unknown): ApiErrorInfo {
+  const records: Record<string, unknown>[] = [];
+  const pending: unknown[] = [payload];
+  const seen = new Set<object>();
+
+  while (pending.length && records.length < 12) {
+    const value = pending.shift();
+    if (!value || typeof value !== 'object' || Array.isArray(value) || seen.has(value)) continue;
+    seen.add(value);
+    const record = value as Record<string, unknown>;
+    records.push(record);
+    for (const key of ['error', 'data', 'details', 'errors']) {
+      const nested = record[key];
+      if (Array.isArray(nested)) pending.push(...nested);
+      else if (nested && typeof nested === 'object') pending.push(nested);
+    }
+  }
+
+  const firstString = (keys: string[]) => {
+    for (const record of records) {
+      for (const key of keys) {
+        const value = record[key];
+        if (typeof value === 'string' && value.trim()) return value.trim();
+      }
+    }
+    return '';
+  };
+  let details: unknown;
+  for (const record of records) {
+    if (record.details !== undefined) {
+      details = record.details;
+      break;
+    }
+    if (record.errors !== undefined) {
+      details = record.errors;
+      break;
+    }
+  }
+
+  return {
+    code: firstString(['code']) || null,
+    message: firstString(['message', 'detail', 'error_description', 'title']) ||
+      firstString(['error']),
+    details
+  };
+}
+
+const AUTHENTICATION_ERROR_CODES = new Set([
+  'INVALID_TOKEN',
+  'INVALID_ID_TOKEN',
+  'TOKEN_EXPIRED',
+  'TOKEN_REVOKED',
+  'SESSION_EXPIRED'
+]);
+
+function isAuthenticationError(code: string | null): boolean {
+  return Boolean(code && AUTHENTICATION_ERROR_CODES.has(code.trim().toUpperCase()));
 }
 
 export class ApiError extends Error {
   status: number;
   code: string | null;
   payload: unknown;
+  details: unknown;
 
   constructor(message: string, status: number, payload: unknown = null) {
     super(message);
     this.name = 'ApiError';
-    const record =
-      payload && typeof payload === 'object' ? (payload as ApiErrorPayload) : null;
+    const errorInfo = getApiErrorInfo(payload);
     this.status = status;
-    this.code = typeof record?.code === 'string' ? record.code : null;
+    this.code = errorInfo.code;
     this.payload = payload;
+    this.details = errorInfo.details;
   }
 }
 
@@ -63,7 +132,14 @@ async function request<T = AnyApiResponse>(
     );
   }
 
-  if (response.status === 401 && retryUnauthorized) {
+  let payload = (await response.json().catch(() => null)) as ApiErrorPayload | null;
+  let errorInfo = getApiErrorInfo(payload);
+
+  if (
+    response.status === 401 &&
+    retryUnauthorized &&
+    isAuthenticationError(errorInfo.code)
+  ) {
     try {
       const refreshedToken = await user.getIdToken(true);
       response = await fetch(`${apiBaseUrl}/api${path}`, {
@@ -73,6 +149,8 @@ async function request<T = AnyApiResponse>(
           Authorization: `Bearer ${refreshedToken}`
         }
       });
+      payload = (await response.json().catch(() => null)) as ApiErrorPayload | null;
+      errorInfo = getApiErrorInfo(payload);
     } catch (error) {
       throw new ApiError(
         'Unable to connect to Collab. Check your connection and try again.',
@@ -82,10 +160,8 @@ async function request<T = AnyApiResponse>(
     }
   }
 
-  const payload = (await response.json().catch(() => null)) as ApiErrorPayload | null;
-
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && isAuthenticationError(errorInfo.code)) {
       try {
         await markCurrentUserOffline();
       } catch (error) {
@@ -93,11 +169,15 @@ async function request<T = AnyApiResponse>(
       }
       await signOut(firebaseAuth);
       window.location.replace('/auth/auth.html?mode=signin');
-      throw new ApiError('Your session has expired. Please sign in again.', 401, payload);
+      throw new ApiError(
+        errorInfo.message || 'Your session has expired. Please sign in again.',
+        401,
+        payload
+      );
     }
 
     const message =
-      (typeof payload?.message === 'string' ? payload.message : '') ||
+      errorInfo.message ||
       (response.status === 403
         ? "You don't have permission to access this resource."
         : 'The request could not be completed.');

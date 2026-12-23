@@ -395,7 +395,7 @@ const getActiveCalls = async (req, res) => {
               AND state.firebase_uid = $1
              WHERE conversation.conversation_type IN ('direct', 'group')
                AND (
-                   call.status = 'accepted'
+                   call.status IN ('accepted', 'active')
                    OR (call.status = 'ringing' AND call.ring_expires_at > NOW())
                )
                AND participant.status IN ('ringing', 'accepted')

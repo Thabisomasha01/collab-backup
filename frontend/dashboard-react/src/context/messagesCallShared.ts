@@ -166,6 +166,10 @@ function asNullableString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
+function normalizeCallStatus(value: unknown, fallback = ''): string {
+  return asString(value).trim().toLowerCase() || fallback;
+}
+
 function normalizeAttachments(raw: unknown): ChatAttachment[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -381,12 +385,12 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
   const participantsRaw = Array.isArray(raw.participants) ? raw.participants : [];
   const participants: NormalizedCallParticipant[] = participantsRaw.map((partRaw) => {
     const p = asRecord(partRaw);
-    const uid = String(p.firebase_uid || p.firebaseUid || p.userId || p.uid || '');
+    const uid = asString(p.firebase_uid || p.firebaseUid || p.userId || p.uid);
     const name = String(p.name || p.display_name || p.displayName || p.email || 'Teammate');
     return {
       firebaseUid: uid,
       name,
-      status: String(p.status || '').toLowerCase(),
+      status: normalizeCallStatus(p.status || p.participant_status),
       email: asString(p.email, ''),
       initials: asString(p.initials, getUserInitials(name)),
       profileImage: asString(p.profile_image ?? p.profileImage ?? p.photoURL ?? p.avatar, ''),
@@ -400,7 +404,7 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
 
   const startedAt = asNullableString(raw.started_at ?? raw.startedAt ?? raw.created_at);
   const endedAt = asNullableString(raw.ended_at ?? raw.endedAt);
-  const status = String(raw.status || 'ringing').toLowerCase();
+  const status = normalizeCallStatus(raw.status || raw.call_status, 'ringing');
   const rawStateVersion = raw.state_version ?? raw.stateVersion;
   const stateVersion = Number(rawStateVersion);
   let durationSeconds = ['ringing', 'missed', 'declined'].includes(status)
@@ -426,8 +430,10 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
       raw.initiator_uid ||
         raw.initiatorUid ||
         raw.initiator_firebase_uid ||
+        raw.initiatorFirebaseUid ||
         raw.caller_uid ||
         raw.callerUid ||
+        raw.callerId ||
         raw.initiatorId ||
         ''
     ),
@@ -445,7 +451,10 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
         raw.callerAvatar,
       ''
     ),
-    calleeUid: asString(raw.callee_uid ?? raw.calleeUid, ''),
+    calleeUid: asString(
+      raw.callee_uid || raw.calleeUid || raw.callee_firebase_uid || raw.calleeFirebaseUid,
+      ''
+    ),
     calleeName: asString(raw.callee_name ?? raw.calleeName, ''),
     calleeAvatar: asString(raw.callee_profile_image ?? raw.calleeAvatar, ''),
     conversationName: asString(raw.conversation_name ?? raw.conversationName, ''),
@@ -454,8 +463,9 @@ export function normalizeCallRecord(rawInput: unknown): NormalizedCallRecord {
     participantInvitedAt: asNullableString(
       raw.participant_invited_at ?? raw.participantInvitedAt
     ),
-    participantStatus:
-      String(raw.participant_status || raw.participantStatus || '').toLowerCase() || null,
+    participantStatus: normalizeCallStatus(
+      raw.participant_status || raw.participantStatus
+    ) || null,
     participants,
     startedAt,
     answeredAt: asNullableString(raw.answered_at ?? raw.answeredAt),

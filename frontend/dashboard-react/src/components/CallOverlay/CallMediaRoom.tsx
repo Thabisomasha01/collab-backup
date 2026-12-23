@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LiveKitRoom,
   RoomAudioRenderer,
@@ -8,10 +8,10 @@ import {
   useRoomContext,
   useTracks
 } from '@livekit/components-react';
-import { LogLevel, Track, setLogLevel } from 'livekit-client';
+import { DisconnectReason, LogLevel, RoomEvent, Track, setLogLevel } from 'livekit-client';
 
 setLogLevel(LogLevel.silent);
-import { Mic, MicOff, PhoneOff, UserPlus, Video, VideoOff } from 'lucide-react';
+import { Mic, MicOff, PhoneOff, RefreshCw, UserPlus, Video, VideoOff } from 'lucide-react';
 import { api } from '../../services/api';
 import type { NormalizedCallParticipant } from '../../context/messagesCallShared';
 import { getUserInitials } from '../../context/DashboardContext';
@@ -34,6 +34,12 @@ interface CallMediaRoomProps {
   resolveAvatar: (uid: string, explicitAvatar?: string) => string;
 }
 
+type CallConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
 const CallAvatar: React.FC<{ src?: string; initials: string }> = ({ src, initials }) => (
   src ? (
     <img
@@ -48,10 +54,27 @@ const CallAvatar: React.FC<{ src?: string; initials: string }> = ({ src, initial
 );
 
 export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
+  const { onEndCall } = props;
   const [token, setToken] = useState('');
   const [serverUrl, setServerUrl] = useState('');
   const [tokenError, setTokenError] = useState('');
+  const [mediaError, setMediaError] = useState('');
+  const [connectionState, setConnectionState] = useState<CallConnectionState>('connecting');
   const leavingRef = useRef(false);
+  const endingRef = useRef(false);
+
+  const endCall = useCallback(async () => {
+    if (endingRef.current) return;
+    endingRef.current = true;
+    leavingRef.current = true;
+    try {
+      await onEndCall();
+    } catch (error) {
+      endingRef.current = false;
+      leavingRef.current = false;
+      setTokenError(getErrorMessage(error, 'Unable to end the call.'));
+    }
+  }, [onEndCall]);
 
   useEffect(() => {
     let active = true;
@@ -74,12 +97,13 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
       .catch((error: unknown) => {
         if (active) {
           setTokenError(error instanceof Error ? error.message : 'Unable to join the call.');
+          void endCall();
         }
       });
     return () => {
       active = false;
     };
-  }, [props.roomName]);
+  }, [endCall, props.roomName]);
 
   if (tokenError) {
     return (
@@ -88,7 +112,7 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
           <p className={cx('collab-call-inline-error')} role="alert">{tokenError}</p>
         </div>
         <footer className={cx('collab-call-controls')}>
-          <button type="button" className={cx('collab-call-hangup')} onClick={props.onEndCall}>
+          <button type="button" className={cx('collab-call-hangup')} onClick={() => void endCall()}>
             <PhoneOff size={18} aria-hidden="true" />
             <span className={cx('collab-call-control-label')}>End call</span>
           </button>
@@ -104,7 +128,7 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
           <span className={cx('collab-call-participant-state')}>Securing call connection…</span>
         </div>
         <footer className={cx('collab-call-controls')}>
-          <button type="button" className={cx('collab-call-hangup')} onClick={props.onEndCall}>
+          <button type="button" className={cx('collab-call-hangup')} onClick={() => void endCall()}>
             <PhoneOff size={18} aria-hidden="true" />
             <span className={cx('collab-call-control-label')}>End call</span>
           </button>
@@ -121,23 +145,52 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
       audio={true}
       video={props.callType === 'video'}
       options={{ adaptiveStream: true, dynacast: true }}
-      onDisconnected={() => {
+      onConnected={() => {
+        setConnectionState('connected');
+        setMediaError('');
+      }}
+      onDisconnected={(reason) => {
         if (!leavingRef.current) {
-          leavingRef.current = true;
-
+          setConnectionState('disconnected');
+          setMediaError(
+            reason === DisconnectReason.DUPLICATE_IDENTITY
+              ? 'Another device joined this call. Reconnect to continue.'
+              : reason === DisconnectReason.PARTICIPANT_REMOVED
+                ? 'You were removed from this call.'
+                : 'The call connection was interrupted. Try reconnecting.'
+          );
         }
       }}
-      onError={(error) => setTokenError(error.message)}
+      onMediaDeviceFailure={(failure, kind) => {
+        const deviceName = kind === 'audioinput' ? 'Microphone' : kind === 'videoinput' ? 'Camera' : 'Media device';
+        setMediaError(`${deviceName} is unavailable${failure ? ` (${String(failure)})` : ''}. Check its permission and try again.`);
+      }}
+      onError={(error) => setMediaError(error.message)}
       style={{ display: 'contents' }}
     >
       <RoomAudioRenderer />
-      <ConnectedCallMedia {...props} leavingRef={leavingRef} />
+      <ConnectedCallMedia
+        {...props}
+        leavingRef={leavingRef}
+        connectionState={connectionState}
+        mediaError={mediaError}
+        setConnectionState={setConnectionState}
+        setMediaError={setMediaError}
+        onEndCall={endCall}
+      />
     </LiveKitRoom>
   );
 };
 
-const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.MutableRefObject<boolean> }> = ({
+const ConnectedCallMedia: React.FC<CallMediaRoomProps & {
+  leavingRef: React.MutableRefObject<boolean>;
+  connectionState: CallConnectionState;
+  mediaError: string;
+  setConnectionState: React.Dispatch<React.SetStateAction<CallConnectionState>>;
+  setMediaError: React.Dispatch<React.SetStateAction<string>>;
+}> = ({
   callType,
+  roomName,
   isGroup,
   currentUid,
   currentName,
@@ -147,7 +200,11 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.Muta
   onEndCall,
   onOpenInvite,
   resolveAvatar,
-  leavingRef
+  leavingRef,
+  connectionState,
+  mediaError,
+  setConnectionState,
+  setMediaError
 }) => {
   const room = useRoomContext();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
@@ -155,6 +212,20 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.Muta
   const cameraTracks = useTracks([Track.Source.Camera]);
   const isMuted = !isMicrophoneEnabled;
   const isCameraOff = !isCameraEnabled;
+
+  useEffect(() => {
+    const handleReconnecting = () => setConnectionState('reconnecting');
+    const handleReconnected = () => {
+      setConnectionState('connected');
+      setMediaError('');
+    };
+    room.on(RoomEvent.Reconnecting, handleReconnecting);
+    room.on(RoomEvent.Reconnected, handleReconnected);
+    return () => {
+      room.off(RoomEvent.Reconnecting, handleReconnecting);
+      room.off(RoomEvent.Reconnected, handleReconnected);
+    };
+  }, [room, setConnectionState, setMediaError]);
 
   const remoteCallParticipants = callParticipants.filter(
     (participant) => participant.firebaseUid !== currentUid &&
@@ -168,18 +239,50 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.Muta
   const leaveRoom = async () => {
     if (leavingRef.current) return;
     leavingRef.current = true;
-    await room.disconnect();
     await onEndCall();
+    void room.disconnect().catch((error: unknown) => {
+      console.error('Unable to disconnect from the LiveKit room:', error);
+    });
   };
 
   const toggleMicrophone = async () => {
     const enabled = !isMicrophoneEnabled;
-    await localParticipant.setMicrophoneEnabled(enabled);
+    try {
+      await localParticipant.setMicrophoneEnabled(enabled);
+      setMediaError('');
+    } catch (error: unknown) {
+      setMediaError(`${enabled ? 'Microphone could not be enabled' : 'Microphone could not be muted'}. ${getErrorMessage(error, 'Check microphone permissions and try again.')}`);
+    }
   };
 
   const toggleCamera = async () => {
     const enabled = !isCameraEnabled;
-    await localParticipant.setCameraEnabled(enabled);
+    try {
+      await localParticipant.setCameraEnabled(enabled);
+      setMediaError('');
+    } catch (error: unknown) {
+      setMediaError(`${enabled ? 'Camera could not be enabled' : 'Camera could not be turned off'}. ${getErrorMessage(error, 'Check camera permissions and try again.')}`);
+    }
+  };
+
+  const recoverConnection = async () => {
+    if (leavingRef.current) return;
+    setConnectionState('reconnecting');
+    setMediaError('Reconnecting to the call…');
+    try {
+      const response = await api.post('/livekit/token', { roomName });
+      const nextToken = response?.data?.token;
+      const nextServerUrl = response?.data?.serverUrl;
+      if (typeof nextToken !== 'string' || !nextToken || typeof nextServerUrl !== 'string' || !nextServerUrl) {
+        throw new Error('The call token response was invalid.');
+      }
+      await room.connect(nextServerUrl, nextToken);
+      setConnectionState('connected');
+      setMediaError('');
+    } catch (error: unknown) {
+      setConnectionState('disconnected');
+      setMediaError(`Unable to reconnect. ${getErrorMessage(error, 'Check your connection and try again.')}`);
+    }
   };
 
   const renderParticipantVideo = (identity: string, className: string) => {
@@ -278,6 +381,22 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.Muta
   return (
     <>
       <div className={cx('collab-call-stage', callType === 'video' ? 'is-video' : 'is-audio')}>
+        {(mediaError || connectionState === 'reconnecting' || connectionState === 'disconnected') && (
+          <div className={cx('collab-call-inline-error')} role="status">
+            <span>{mediaError || (connectionState === 'reconnecting' ? 'Reconnecting to the call…' : 'Call disconnected.')}</span>
+            {connectionState === 'disconnected' && (
+              <button
+                type="button"
+                className={cx('collab-call-control')}
+                onClick={() => void recoverConnection()}
+                aria-label="Reconnect to call"
+              >
+                <RefreshCw size={16} aria-hidden="true" />
+                <span className={cx('collab-call-control-label')}>Reconnect</span>
+              </button>
+            )}
+          </div>
+        )}
         {callType === 'video' ? (
           <div className={cx('collab-call-participants', 'is-video')}>
             {renderLocalTile()}
@@ -307,6 +426,7 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.Muta
           className={cx('collab-call-control', isMuted && 'is-active')}
           aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
           title={isMuted ? 'Unmute' : 'Mute'}
+          disabled={connectionState !== 'connected'}
           onClick={() => void toggleMicrophone()}
         >
           {isMuted ? <MicOff size={18} aria-hidden="true" /> : <Mic size={18} aria-hidden="true" />}
@@ -318,6 +438,7 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & { leavingRef: React.Muta
             className={cx('collab-call-control', isCameraOff && 'is-active')}
             aria-label={isCameraOff ? 'Turn camera on' : 'Turn camera off'}
             title={isCameraOff ? 'Camera on' : 'Camera off'}
+            disabled={connectionState !== 'connected'}
             onClick={() => void toggleCamera()}
           >
             {isCameraOff ? <VideoOff size={18} aria-hidden="true" /> : <Video size={18} aria-hidden="true" />}

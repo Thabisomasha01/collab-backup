@@ -129,7 +129,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   >({});
 
   // Call state
-  const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
+  const [activeCall, setActiveCallState] = useState<ActiveCallSession | null>(null);
   const [incomingCall, setIncomingCall] = useState<NormalizedCallRecord | null>(null);
   const [isPageVisible, setIsPageVisible] = useState(
     () => typeof document === 'undefined' || document.visibilityState === 'visible'
@@ -174,6 +174,22 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
 
+  const setActiveCall = useCallback(
+    (next: React.SetStateAction<ActiveCallSession | null>) => {
+      const current = activeCallRef.current;
+      const resolved = typeof next === 'function'
+        ? (next as (previous: ActiveCallSession | null) => ActiveCallSession | null)(current)
+        : next;
+      activeCallRef.current = resolved;
+      setActiveCallState(resolved);
+    },
+    []
+  );
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
+
   const recordCallStateVersion = useCallback((call: NormalizedCallRecord) => {
     if (!call.callId || call.stateVersion === undefined) return;
     const previousVersion = callStateVersionsRef.current.get(call.callId);
@@ -209,10 +225,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   useEffect(() => {
     conversationsRef.current = conversations;
   }, [conversations]);
-
-  useEffect(() => {
-    activeCallRef.current = activeCall;
-  }, [activeCall]);
 
   useEffect(() => {
     incomingCallRef.current = incomingCall;
@@ -1809,7 +1821,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                   ['ringing', 'accepted'].includes(participant.status || '')
                 ).length < 4
               };
-              activeCallRef.current = restoredSession;
               setStartingCall(null);
               setActiveCall(restoredSession);
               void joinCallRoomSocket(activeCall.callId).catch((error) => {
@@ -1890,10 +1901,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           statusText: 'Ringing…',
           canInvite: createdCall.participants.length < 4
         };
-        activeCallRef.current = initialActiveSession;
         setActiveCall(initialActiveSession);
 
-        await joinCallRoomSocket(createdCall.callId);
+        try {
+          await joinCallRoomSocket(createdCall.callId);
+        } catch (error) {
+          console.error('Call started, but call-room signaling could not connect:', error);
+        }
         const currentSession = activeCallRef.current as ActiveCallSession | null;
         if (!currentSession || currentSession.call.callId !== createdCall.callId) {
           return;
@@ -1916,19 +1930,24 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
       } catch (err: unknown) {
         const wasCancelled = startCallCancelledRef.current || startCallSeqRef.current !== seq;
+        setStartingCall(null);
+        if (createdCall?.callId && !wasCancelled) {
+          const currentSession = activeCallRef.current as ActiveCallSession | null;
+          if (currentSession?.call.callId !== createdCall.callId) {
+            setActiveCall({
+              call: createdCall,
+              isOutgoing: true,
+              startedAtMs: null,
+              elapsedSeconds: 0,
+              statusText: 'Ringing…',
+              canInvite: createdCall.participants.length < 4
+            });
+          }
+          console.error('Call was created, but local setup did not complete:', err);
+          return;
+        }
         cleanupCallState();
         setActiveCall(null);
-        setStartingCall(null);
-        if (createdCall?.callId) {
-          try {
-            await api.post(
-              `/messages/conversations/${encodeURIComponent(createdCall.conversationId)}/calls/${encodeURIComponent(createdCall.callId)}/end`,
-              {}
-            );
-          } catch (cleanupError) {
-            console.error('Unable to cancel call after signaling setup failed:', cleanupError);
-          }
-        }
         if (!wasCancelled) {
           setCallError(getErrorMessage(err, 'Unable to start the call.'));
         }
@@ -1943,7 +1962,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       recordCallStateVersion,
       refreshConversations,
       resolvePersonProfileImage,
-      selectConversation
+      selectConversation,
+      setActiveCall
     ]
   );
 
@@ -1986,8 +2006,16 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         statusText: 'Connecting…',
         canInvite: call.participants.length < 4
       });
-      await joinCallRoomSocket(call.callId);
+      try {
+        await joinCallRoomSocket(call.callId);
+      } catch (error) {
+        console.error('Call accepted, but call-room signaling could not connect:', error);
+      }
     } catch (err: unknown) {
+      if (acceptedCallId !== null) {
+        console.error('Call was accepted, but local setup did not complete:', err);
+        return;
+      }
       cleanupCallState();
       setIncomingCall(null);
       setActiveCall(null);
@@ -2022,6 +2050,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     currentUid,
     enrichCallRecord,
     joinCallRoomSocket,
+    setActiveCall,
     stopRingtone
   ]);
 
@@ -2045,7 +2074,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         'error'
       );
     }
-  }, [cleanupCallState, showDashboardToast, stopRingtone]);
+  }, [cleanupCallState, setActiveCall, showDashboardToast, stopRingtone]);
 
   const joinOngoingCall = useCallback(
     async (targetCall: NormalizedCallRecord) => {
@@ -2087,22 +2116,18 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           statusText: 'Connecting…',
           canInvite: call.participants.length < 4
         });
-        await joinCallRoomSocket(call.callId);
+        try {
+          await joinCallRoomSocket(call.callId);
+        } catch (error) {
+          console.error('Call joined, but call-room signaling could not connect:', error);
+        }
       } catch (err: unknown) {
+        if (joinedCallId !== null) {
+          console.error('Call was joined, but local setup did not complete:', err);
+          return;
+        }
         cleanupCallState();
         setActiveCall(null);
-        if (joinedCallId !== null) {
-          try {
-            await api.post(`/messages/calls/${encodeURIComponent(joinedCallId)}/leave`, {});
-          } catch (leaveError) {
-            if (!isMissingCallParticipantError(leaveError) && !isInactiveCallError(leaveError)) {
-              console.error('Unable to leave call after joining failed:', {
-                callId: joinedCallId,
-                leaveError
-              });
-            }
-          }
-        }
         if (activeConversationIdRef.current === targetCall.conversationId) {
           void fetchConversationThread(targetCall.conversationId);
         }
@@ -2116,6 +2141,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       enrichCallRecord,
       fetchConversationThread,
       joinCallRoomSocket,
+      setActiveCall,
       stopRingtone
     ]
   );
@@ -2131,7 +2157,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       return;
     }
     const { call } = cur;
-    socketRef.current?.emit('call:leave', call.callId);
     cleanupCallState();
     setActiveCall(null);
     setStartingCall(null);
@@ -2149,6 +2174,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       } else {
         await api.post(`/messages/calls/${encodeURIComponent(call.callId)}/leave`, {});
       }
+      try {
+        socketRef.current?.emit('call:leave', call.callId);
+      } catch (error) {
+        console.error('Unable to leave the call signaling room:', error);
+      }
       if (activeConversationIdRef.current === call.conversationId) {
         void fetchConversationThread(call.conversationId);
       }
@@ -2164,7 +2194,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         'error'
       );
     }
-  }, [cleanupCallState, currentUid, fetchConversationThread, showDashboardToast]);
+  }, [cleanupCallState, currentUid, fetchConversationThread, setActiveCall, showDashboardToast]);
 
   const inviteToCall = useCallback(
     async (participantUids: string[]) => {
@@ -2195,7 +2225,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         showDashboardToast(getErrorMessage(err, 'Unable to invite teammates.'), 'error');
       }
     },
-    [enrichCallRecord, showDashboardToast]
+    [enrichCallRecord, setActiveCall, showDashboardToast]
   );
 
   // Expiry timer for incoming and outgoing ringing calls, keyed by call_id.
@@ -2308,6 +2338,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     incomingCall?.ringExpiresAt,
     incomingRingingParticipantStatus,
     isPageVisible,
+    setActiveCall,
     stopRingtone
   ]);
 
@@ -2330,7 +2361,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [hasActiveCall, activeCallStatus, activeCallStartedAtMs]);
+  }, [hasActiveCall, activeCallStatus, activeCallStartedAtMs, setActiveCall]);
 
   const reconcileActiveCalls = useCallback((): Promise<void> => {
     if (!currentUid || !pageVisibleRef.current) return Promise.resolve();
@@ -2365,7 +2396,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                   call: snapshot,
                   statusText: snapshot.status === 'active'
                     ? 'Connected'
-                    : snapshot.status === 'accepted'
+                    : ['accepted', 'active'].includes(snapshot.status)
                       ? 'Connecting…'
                       : previous.statusText
                 }
@@ -2377,7 +2408,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               (versionsAtRequest.get(currentId) ?? 0) &&
             !startingCallRef.current
           ) {
-            activeCallRef.current = null;
             cleanupCallState();
             setActiveCall(null);
           }
@@ -2401,9 +2431,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
         if (activeCallRef.current || startingCallRef.current) return;
         const acceptedSnapshot = calls.find((call) =>
-          call.status === 'accepted' && call.participants.some(
+          ['accepted', 'active'].includes(call.status) && call.participants.some(
             (participant) =>
-              participant.firebaseUid === currentUid && (participant.status || '') === 'accepted'
+              participant.firebaseUid === currentUid &&
+              ['accepted', 'active'].includes(String(participant.status || '').toLowerCase())
           )
         );
         if (acceptedSnapshot) {
@@ -2414,12 +2445,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               ? Date.parse(acceptedSnapshot.answeredAt)
               : Date.now(),
             elapsedSeconds: 0,
-            statusText: 'Connecting…',
+            statusText: acceptedSnapshot.status === 'active' ? 'Connected' : 'Connecting…',
             canInvite: acceptedSnapshot.participants.filter((participant) =>
               ['ringing', 'accepted'].includes(participant.status || '')
             ).length < 4
           };
-          activeCallRef.current = restoredSession;
           setActiveCall(restoredSession);
           incomingCallRef.current = null;
           setIncomingCall(null);
@@ -2451,7 +2481,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     enrichCallRecord,
     isOlderCallState,
     joinCallRoomSocket,
-    recordCallStateVersion
+    recordCallStateVersion,
+    setActiveCall
   ]);
 
   // Clear call/presence state when signed out so no stale online indicator persists
@@ -2470,7 +2501,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return () => {
       unsubscribeAuth();
     };
-  }, [cleanupCallState]);
+  }, [cleanupCallState, setActiveCall]);
 
   // Initial load + Presence Heartbeat + Socket.IO connection
   useEffect(() => {
@@ -2939,7 +2970,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 event === 'call:decline' && call.status !== 'declined' && call.status !== 'ended';
               if (!isGroupParticipantDecline) {
                 cleanupCallState();
-                activeCallRef.current = null;
                 setActiveCall(null);
               }
             }
@@ -3095,6 +3125,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             const otherAcceptedCount = otherParticipants.filter(
               (participant) => participant.status === 'accepted'
             ).length;
+            const otherRingingCount = otherParticipants.filter(
+              (participant) => participant.status === 'ringing'
+            ).length;
 
             const directPeerDropped =
               !isMultiPartyCall(currentCall) &&
@@ -3105,15 +3138,18 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             const groupLeftAlone =
               isMultiPartyCall(currentCall) &&
               (callStatus === 'accepted' || currentCall.status === 'accepted') &&
-              otherAcceptedCount === 0;
+              otherAcceptedCount === 0 &&
+              otherRingingCount === 0;
             const selfRemoved =
               selfParticipant &&
               ['left', 'declined', 'missed', 'ended'].includes(
                 String(selfParticipant.status || '')
               );
+            const groupHasRingingParticipants = isMultiPartyCall(currentCall) && otherRingingCount > 0;
+            const callIsTerminal = ['ended', 'missed', 'declined'].includes(callStatus);
 
             if (
-              ['ended', 'missed', 'declined'].includes(callStatus) ||
+              (callIsTerminal && !groupHasRingingParticipants) ||
               selfRemoved ||
               directPeerDropped ||
               groupLeftAlone
@@ -3128,7 +3164,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
             setActiveCall((prev) => {
               if (!prev || prev.call.callId !== callId) return prev;
-              const isAccepted = callStatus === 'accepted';
+              const isConnected = isCallStatusConnected(callStatus);
               const activeParticipantCount = nextParticipants.filter((participant) =>
                 ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
               ).length;
@@ -3136,12 +3172,14 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 ...prev,
                 call: {
                   ...prev.call,
-                  status: isAccepted ? 'accepted' : prev.call.status,
+                  status: isConnected ? callStatus : prev.call.status,
                   participants: nextParticipants
                 },
-                startedAtMs: isAccepted ? prev.startedAtMs || Date.now() : prev.startedAtMs,
-                statusText: isAccepted
-                  ? 'Connecting…'
+                startedAtMs: isConnected ? prev.startedAtMs || Date.now() : prev.startedAtMs,
+                statusText: callStatus === 'active'
+                  ? 'Connected'
+                  : isConnected
+                    ? 'Connecting…'
                   : prev.statusText,
                 canInvite: activeParticipantCount < 4
               };
@@ -3240,6 +3278,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     reconcileActiveCalls,
     refreshConversations,
     selectConversation,
+    setActiveCall,
     setMessagesUnreadCount,
     stopRingback,
     startRingtone,
