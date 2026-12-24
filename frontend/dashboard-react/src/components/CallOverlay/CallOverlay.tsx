@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Phone,
@@ -77,7 +77,6 @@ export const CallOverlay: React.FC = () => {
   const [inviteSearch, setInviteSearch] = useState('');
   const [inviteSelectedUids, setInviteSelectedUids] = useState<string[]>([]);
   const [inviteSending, setInviteSending] = useState(false);
-  const [nowMs, setNowMs] = useState(0);
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
   const activeCallId = activeCall?.call.callId || null;
@@ -217,40 +216,20 @@ export const CallOverlay: React.FC = () => {
   const isGroupCall =
     String(activeCall?.call.conversationType || '').toLowerCase() === 'group' ||
     (activeCall?.call.participants?.length || 0) > 2;
-  const activeCallExpiresAt = Date.parse(activeCall?.call.ringExpiresAt || '');
-  const activeCallIsOutgoing = Boolean(activeCall?.isOutgoing);
   const activeCallStatus = activeCall?.call.status;
   const activeCallHasRingingParticipant = Boolean(
     activeCall?.call.participants.some((participant) => participant.status === 'ringing')
   );
-  useEffect(() => {
-    if (
-      !activeCallIsOutgoing ||
-      activeCallStatus !== 'ringing' ||
-      !activeCallHasRingingParticipant ||
-      !Number.isFinite(activeCallExpiresAt)
-    ) return;
-    const updateClock = () => setNowMs(Date.now());
-    updateClock();
-    const timer = window.setTimeout(
-      updateClock,
-      Math.max(0, activeCallExpiresAt - Date.now()) + 1
-    );
-    return () => window.clearTimeout(timer);
-  }, [
-    activeCallIsOutgoing,
-    activeCallId,
-    activeCallStatus,
-    activeCallHasRingingParticipant,
-    activeCallExpiresAt
-  ]);
   const isRingingStatus = Boolean(
     activeCall?.isOutgoing &&
-      activeCall.call.status === 'ringing' &&
-      activeCall.call.participants.some((participant) => participant.status === 'ringing') &&
-      Number.isFinite(activeCallExpiresAt) &&
-      nowMs > 0 &&
-        nowMs < activeCallExpiresAt
+      activeCallStatus === 'ringing' &&
+      activeCallHasRingingParticipant
+  );
+  const shouldMountCallMedia = Boolean(
+    activeCall && (
+      activeCall.isOutgoing ||
+      ['accepted', 'active'].includes(activeCall.call.status)
+    )
   );
   const activeCallStatusText =
     !isRingingStatus && String(activeCall?.statusText || '').toLowerCase().includes('ring')
@@ -565,26 +544,28 @@ export const CallOverlay: React.FC = () => {
                 </div>
               )}
 
-              <CallModeRenderer
-                roomName={activeCall.call.callId}
-                callType={callType}
-                isGroup={isGroupCall}
-                currentUid={currentUid}
-                currentName={currentUser.name}
-                currentAvatar={getAvatarSource(currentUser)}
-                participants={activeCall.call.participants}
-                canInvite={activeCall.canInvite && remainingSlots > 0}
-                onEndCall={hangUpCall}
-                onOpenInvite={() => {
-                  setInviteSelectedUids([]);
-                  setInviteSearch('');
-                  setInviteProjectFilter(activeCall.call.projectId || 'all');
-                  setInviteOpenCallId(activeCall.call.callId);
-                }}
-                resolveAvatar={(uid, avatar) =>
-                  resolveAvatar(uid, avatar, activeCall.call.conversationId)
-                }
-              />
+              {shouldMountCallMedia && (
+                <CallModeRenderer
+                  roomName={activeCall.call.callId}
+                  callType={callType}
+                  isGroup={isGroupCall}
+                  currentUid={currentUid}
+                  currentName={currentUser.name}
+                  currentAvatar={getAvatarSource(currentUser)}
+                  participants={activeCall.call.participants}
+                  canInvite={activeCall.canInvite && remainingSlots > 0}
+                  onEndCall={hangUpCall}
+                  onOpenInvite={() => {
+                    setInviteSelectedUids([]);
+                    setInviteSearch('');
+                    setInviteProjectFilter(activeCall.call.projectId || 'all');
+                    setInviteOpenCallId(activeCall.call.callId);
+                  }}
+                  resolveAvatar={(uid, avatar) =>
+                    resolveAvatar(uid, avatar, activeCall.call.conversationId)
+                  }
+                />
+              )}
             </div>
           )}
 

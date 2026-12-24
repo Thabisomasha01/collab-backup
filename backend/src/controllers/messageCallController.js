@@ -491,8 +491,6 @@ const startCall = async (req, res) => {
         callId = randomUUID();
         const callerName = caller.display_name || caller.email || 'Unknown';
         const firstCallee = callees[0];
-        const ringExpiresAt = new Date(Date.now() + CALL_RING_DURATION_SECONDS * 1000);
-        const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
         const liveKit = getLiveKitConfig();
         const liveKitUrl = liveKit.serverUrl;
         const liveKitApiKey = liveKit.apiKey;
@@ -544,7 +542,7 @@ const startCall = async (req, res) => {
              ) VALUES (
                 $1::uuid, $2::uuid, $3, $4, $5, $6, $7, 'ringing',
                 $8, $9,
-                NOW(), $10, $11
+                     NOW(), NOW() + ($10 * INTERVAL '1 second'), NOW() + INTERVAL '24 hours'
              )
              RETURNING call_id, conversation_id::text AS conversation_id,
                        caller_uid, caller_name, callee_uid, callee_name,
@@ -560,8 +558,7 @@ const startCall = async (req, res) => {
                 callType,
                 callId,
                 liveKitUrl,
-                ringExpiresAt,
-                expiresAt
+                CALL_RING_DURATION_SECONDS
             ]
         );
         const call = callResult.rows[0];
@@ -861,6 +858,7 @@ const joinInvitedCall = async (req, res) => {
                     'group'::text AS conversation_type,
                     call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
                     call.call_type, call.status, call.ended_at, call.ring_expires_at,
+                    (call.ring_expires_at <= NOW()) AS ring_expired,
                     call.state_version
              FROM message_calls call
              WHERE call.call_id = $1::uuid
@@ -869,9 +867,7 @@ const joinInvitedCall = async (req, res) => {
             [callId, conversationId]
         );
         const call = callResult.rows[0];
-        const ringExpired =
-            call?.status === 'ringing' &&
-            (!call.ring_expires_at || new Date(call.ring_expires_at).getTime() <= Date.now());
+        const ringExpired = call?.status === 'ringing' && call.ring_expired;
         if (ringExpired) {
             await client.query(
                 `UPDATE message_calls
@@ -901,20 +897,18 @@ const joinInvitedCall = async (req, res) => {
         }
 
         const inviteExpiry = await client.query(
-            `SELECT invited_at, status
+                `SELECT invited_at, status,
+                    invited_at + ($3 * INTERVAL '1 second') <= NOW() AS invite_expired
              FROM message_call_participants
              WHERE call_id = $1::uuid
                AND firebase_uid = $2`,
-            [callId, req.firebaseUid]
+                [callId, req.firebaseUid, CALL_RING_DURATION_SECONDS]
         );
 
         const existingInvite = inviteExpiry.rows[0];
 
         if (
-            existingInvite?.status === 'ringing' &&
-            existingInvite.invited_at &&
-            new Date(existingInvite.invited_at).getTime() +
-                CALL_RING_DURATION_SECONDS * 1000 <= Date.now()
+            existingInvite?.status === 'ringing' && existingInvite.invite_expired
         ) {
             await client.query(
                 `UPDATE message_call_participants
@@ -1345,6 +1339,7 @@ const updateCall = async (req, res) => {
                     call.caller_uid, call.caller_name, call.callee_uid, call.callee_name,
                     call.call_type, call.status, call.created_at, call.accepted_at,
                     call.ended_at, call.ended_by_uid, call.ring_expires_at,
+                    (call.ring_expires_at <= NOW()) AS ring_expired,
                     call.state_version
              FROM message_calls call
              JOIN message_conversations conversation
@@ -1374,8 +1369,7 @@ const updateCall = async (req, res) => {
         if (
             action === 'accept' &&
             call.status === 'ringing' &&
-            (!call.ring_expires_at ||
-                new Date(call.ring_expires_at).getTime() <= Date.now())
+            call.ring_expired
         ) {
             await client.query(
                 `UPDATE message_calls
@@ -1478,14 +1472,20 @@ const updateCall = async (req, res) => {
                 });
             }
 
-            const ringExpiresAt = call.ring_expires_at
-                ? new Date(call.ring_expires_at).getTime()
-                : 0;
-            if (!ringExpiresAt || ringExpiresAt > Date.now()) {
+            const expiryCheck = await client.query(
+                `SELECT ring_expires_at <= NOW() AS expired,
+                        GREATEST(
+                            150,
+                            CEIL(EXTRACT(EPOCH FROM (ring_expires_at - NOW())) * 1000)
+                        )::integer AS retry_after_ms
+                 FROM message_calls
+                 WHERE call_id = $1::uuid`,
+                [callId]
+            );
+            const expiry = expiryCheck.rows[0];
+            if (!expiry?.expired) {
                 await client.query('ROLLBACK');
-                const retryAfterMs = ringExpiresAt
-                    ? Math.max(150, ringExpiresAt - Date.now())
-                    : 1000;
+                const retryAfterMs = Number(expiry?.retry_after_ms) || 1000;
                 res.set('Retry-After', String(Math.ceil(retryAfterMs / 1000)));
                 return res.status(202).json({
                     success: false,

@@ -20,7 +20,6 @@ export const CallRingtone: React.FC = () => {
   const currentUid = firebaseUser?.uid || '';
   const ringCall = incomingCall || activeCall?.call || null;
   const isIncoming = Boolean(incomingCall);
-  const expiresAt = ringCall?.ringExpiresAt ? Date.parse(ringCall.ringExpiresAt) : 0;
   const selfParticipant = ringCall?.participants.find(
     (participant) => participant.firebaseUid === currentUid
   );
@@ -30,7 +29,6 @@ export const CallRingtone: React.FC = () => {
   const shouldRing = Boolean(
     ringCall &&
       ringCall.status === 'ringing' &&
-      Number.isFinite(expiresAt) &&
       collabSettings.soundNotifs &&
       pageVisible &&
       (isIncoming ? selfParticipant?.status === 'ringing' : activeCall?.isOutgoing && hasRingingParticipant)
@@ -151,7 +149,7 @@ export const CallRingtone: React.FC = () => {
       });
     }
 
-    if (!shouldRing || !callId || Date.now() >= expiresAt) {
+    if (!shouldRing || !callId) {
       stopAudio();
       return;
     }
@@ -194,18 +192,12 @@ export const CallRingtone: React.FC = () => {
     const leaseTimer = window.setInterval(() => {
       if (!claimLease()) stopAudio();
     }, 2500);
-    const expiryTimer = window.setTimeout(
-      stopAudio,
-      Math.min(Math.max(0, expiresAt - Date.now()), 2147483647)
-    );
-
     return () => {
       window.clearInterval(leaseTimer);
-      window.clearTimeout(expiryTimer);
       releaseLease();
       stopAudio();
     };
-  }, [expiresAt, playAudio, ringCall?.callId, ringCall?.ringExpiresAt, ringCall?.status, selfParticipant?.status, shouldRing, stopAudio]);
+  }, [playAudio, ringCall?.callId, ringCall?.ringExpiresAt, ringCall?.status, selfParticipant?.status, shouldRing, stopAudio]);
 
   useEffect(() => () => {
     shouldRingRef.current = false;

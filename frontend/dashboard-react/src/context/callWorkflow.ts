@@ -42,10 +42,10 @@ function isCallStatusConnected(status: string): boolean {
 }
 
 function isIncomingCallRinging(call: NormalizedCallRecord | null | undefined, uid: string): boolean {
-  if (!call || call.status !== 'ringing' || !call.ringExpiresAt) return false;
-  const expiresAt = Date.parse(call.ringExpiresAt);
-  return Number.isFinite(expiresAt) && Date.now() < expiresAt &&
-    Boolean(call.participants.some((participant) => participant.firebaseUid === uid && participant.status === 'ringing'));
+  if (!call || !['ringing', 'accepted'].includes(call.status)) return false;
+  return Boolean(call.participants.some(
+    (participant) => participant.firebaseUid === uid && participant.status === 'ringing'
+  ));
 }
 
 export interface CallWorkflowDependencies {
