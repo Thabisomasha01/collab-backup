@@ -462,10 +462,11 @@ const startCall = async (req, res) => {
                 [active.rows[0].call_id]
             );
             await client.query('ROLLBACK');
-            return res.status(409).json({
-                success: false, code: 'CALL_ALREADY_ACTIVE',
-                message: 'There is already an active call in this conversation.',
+            res.set('Cache-Control', 'no-store');
+            return res.json({
+                success: true,
                 data: {
+                    existingCall: true,
                     state_version: active.rows[0].state_version,
                     activeCall: {
                         ...active.rows[0],

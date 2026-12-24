@@ -10,13 +10,13 @@ export const CallModeRenderer: React.FC<CallMediaRoomProps> = ({
   isGroup,
   ...props
 }) => {
-  const keyedProps = { ...props, key: props.roomName };
+  const key = props.roomName;
   if (isGroup) {
     return callType === 'video'
-      ? <GroupVideoCall {...keyedProps} />
-      : <GroupAudioCall {...keyedProps} />;
+      ? <GroupVideoCall key={key} {...props} />
+      : <GroupAudioCall key={key} {...props} />;
   }
   return callType === 'video'
-    ? <DirectVideoCall {...keyedProps} />
-    : <DirectAudioCall {...keyedProps} />;
+    ? <DirectVideoCall key={key} {...props} />
+    : <DirectAudioCall key={key} {...props} />;
 };

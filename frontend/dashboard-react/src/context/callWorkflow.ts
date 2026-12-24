@@ -230,6 +230,49 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
       }
 
       const data = toRecord(response?.data);
+      if (data.existingCall) {
+        const existingCall = dependenciesRef.current.enrichCallRecord(data.activeCall);
+        const self = existingCall.participants.find(
+          (participant) => participant.firebaseUid === dependenciesRef.current.currentUid
+        );
+        dependenciesRef.current.setStartingCall(null);
+        if (existingCall.callId && self?.status === 'accepted') {
+          dependenciesRef.current.recordCallStateVersion(existingCall);
+          const isRinging = existingCall.status === 'ringing';
+          dependenciesRef.current.setActiveCall({
+            call: existingCall,
+            isOutgoing: existingCall.initiatorUid === dependenciesRef.current.currentUid,
+            startedAtMs: isRinging
+              ? null
+              : existingCall.answeredAt
+                ? Date.parse(existingCall.answeredAt)
+                : Date.now(),
+            elapsedSeconds: 0,
+            statusText: isRinging ? 'Ringing…' : 'Connecting…',
+            canInvite: existingCall.participants.filter((participant) =>
+              ['ringing', 'accepted'].includes(participant.status || '')
+            ).length < 4
+          });
+          if (!isRinging) {
+            void joinCallRoomSocket(existingCall.callId).catch((joinError) => {
+              console.error('Unable to join existing call after start conflict:', joinError);
+            });
+          }
+          return;
+        }
+        if (
+          existingCall.callId &&
+          existingCall.initiatorUid !== dependenciesRef.current.currentUid &&
+          isIncomingCallRinging(existingCall, dependenciesRef.current.currentUid)
+        ) {
+          dependenciesRef.current.recordCallStateVersion(existingCall);
+          dependenciesRef.current.incomingCallRef.current = existingCall;
+          dependenciesRef.current.setIncomingCall(existingCall);
+          return;
+        }
+        dependenciesRef.current.setCallError('A call is already active in this conversation.');
+        return;
+      }
       createdCall = dependenciesRef.current.enrichCallRecord(data.call || response?.call || {});
       if (!createdCall.conversationType && conversation.type) {
         createdCall.conversationType = String(conversation.type).toLowerCase();
