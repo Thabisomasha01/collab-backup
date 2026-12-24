@@ -13,6 +13,7 @@ const messagesRouter = require('./src/routes/messages');
 const aiRouter = require('./src/routes/ai');
 const googleCalendarRouter = require('./src/routes/googleCalendar');
 const livekitRouter = require('./src/routes/livekit');
+const livekitWebhookRouter = require('./src/routes/livekitWebhook');
 
 const { pool, isDatabaseConnected } = require('./src/config/db');
 const { getCorsOrigin, isOriginAllowed } = require('./src/config/cors');
@@ -72,6 +73,7 @@ app.use(
     })
 );
 
+app.use('/api/livekit', livekitWebhookRouter);
 app.use('/api/livekit', livekitRouter);
 
 // 200 MiB attachments use about 267 MiB when base64-encoded in JSON.

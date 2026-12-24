@@ -1,4 +1,4 @@
-const { AccessToken, WebhookReceiver } = require('livekit-server-sdk');
+const { AccessToken } = require('livekit-server-sdk');
 const { pool, query } = require('../config/db');
 const { getLiveKitConfig } = require('../config/livekit');
 const { emitCallState } = require('../realtime/messageSocket');
@@ -113,11 +113,8 @@ const handleLiveKitWebhook = async (req, res) => {
         });
     }
 
-    let event;
-    try {
-        const receiver = new WebhookReceiver(liveKit.apiKey, liveKit.apiSecret);
-        event = await receiver.receive(req.body.toString('utf8'), req.get('Authorization'));
-    } catch (error) {
+    const event = req.liveKitWebhookEvent;
+    if (!event) {
         return res.status(401).json({
             success: false,
             code: 'LIVEKIT_WEBHOOK_UNAUTHORIZED',
@@ -173,17 +170,15 @@ const handleLiveKitWebhook = async (req, res) => {
             callId = call.call_id;
             if (eventName === 'participant_joined' && identity) {
                 const participantResult = await client.query(
-                    `SELECT status
-                     FROM message_call_participants
+                    `UPDATE message_call_participants
+                     SET status = 'accepted',
+                         accepted_at = COALESCE(accepted_at, NOW()),
+                         left_at = NULL
                      WHERE call_id = $1::uuid AND firebase_uid = $2
-                     FOR UPDATE`,
+                     RETURNING firebase_uid`,
                     [callId, identity]
                 );
-                if (
-                    participantResult.rows[0]?.status === 'accepted' &&
-                    identity !== call.caller_uid &&
-                    ['ringing', 'accepted'].includes(call.status)
-                ) {
+                if (participantResult.rowCount && identity !== call.caller_uid && call.status === 'ringing') {
                     await client.query(
                         `UPDATE message_calls
                          SET status = 'accepted', accepted_at = COALESCE(accepted_at, NOW())
@@ -197,7 +192,7 @@ const handleLiveKitWebhook = async (req, res) => {
                      SET status = 'left', left_at = COALESCE(left_at, NOW())
                      WHERE call_id = $1::uuid
                        AND firebase_uid = $2
-                       AND status = 'accepted'`,
+                       AND status IN ('accepted', 'ringing')`,
                     [callId, identity]
                 );
                 const remainingAccepted = await client.query(
@@ -240,7 +235,14 @@ const handleLiveKitWebhook = async (req, res) => {
         await client.query('COMMIT');
         committed = true;
         if (callId && ['participant_joined', 'participant_left', 'room_finished'].includes(eventName)) {
-            await emitCallState(callId).catch((error) => {
+            await emitCallState(roomName, 'call:updated').then((updatedCall) => {
+                console.info('[call-state]', {
+                    callId: roomName,
+                    event: eventName,
+                    status: updatedCall?.status,
+                    ring_expires_at: updatedCall?.ring_expires_at
+                });
+            }).catch((error) => {
                 console.error('Unable to broadcast LiveKit call state:', {
                     callId,
                     event: eventName,

@@ -58,10 +58,12 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
   const [token, setToken] = useState('');
   const [serverUrl, setServerUrl] = useState('');
   const [tokenError, setTokenError] = useState('');
+  const [tokenLoading, setTokenLoading] = useState(true);
   const [mediaError, setMediaError] = useState('');
   const [connectionState, setConnectionState] = useState<CallConnectionState>('connecting');
   const leavingRef = useRef(false);
   const endingRef = useRef(false);
+  const tokenRequestIdRef = useRef(0);
 
   const endCall = useCallback(async () => {
     if (endingRef.current) return;
@@ -76,34 +78,38 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
     }
   }, [onEndCall]);
 
+  const requestCallToken = useCallback(async () => {
+    const requestId = tokenRequestIdRef.current + 1;
+    tokenRequestIdRef.current = requestId;
+    try {
+      const response = await api.post('/livekit/token', { roomName: props.roomName });
+      const nextToken = response?.data?.token;
+      const nextServerUrl = response?.data?.serverUrl;
+      if (typeof nextToken !== 'string' || !nextToken) {
+        throw new Error('The call token response was invalid.');
+      }
+      if (typeof nextServerUrl !== 'string' || !nextServerUrl) {
+        throw new Error('The LiveKit server URL response was invalid.');
+      }
+      if (tokenRequestIdRef.current === requestId) {
+        setToken(nextToken);
+        setServerUrl(nextServerUrl);
+      }
+    } catch (error: unknown) {
+      if (tokenRequestIdRef.current === requestId) {
+        setTokenError(error instanceof Error ? error.message : 'Unable to join the call.');
+      }
+    } finally {
+      if (tokenRequestIdRef.current === requestId) setTokenLoading(false);
+    }
+  }, [props.roomName]);
+
   useEffect(() => {
-    let active = true;
-    api
-      .post('/livekit/token', { roomName: props.roomName })
-      .then((response) => {
-        const nextToken = response?.data?.token;
-        const nextServerUrl = response?.data?.serverUrl;
-        if (typeof nextToken !== 'string' || !nextToken) {
-          throw new Error('The call token response was invalid.');
-        }
-        if (typeof nextServerUrl !== 'string' || !nextServerUrl) {
-          throw new Error('The LiveKit server URL response was invalid.');
-        }
-        if (active) {
-          setToken(nextToken);
-          setServerUrl(nextServerUrl);
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setTokenError(error instanceof Error ? error.message : 'Unable to join the call.');
-          void endCall();
-        }
-      });
+    void requestCallToken();
     return () => {
-      active = false;
+      tokenRequestIdRef.current += 1;
     };
-  }, [endCall, props.roomName]);
+  }, [requestCallToken]);
 
   if (tokenError) {
     return (
@@ -112,6 +118,19 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
           <p className={cx('collab-call-inline-error')} role="alert">{tokenError}</p>
         </div>
         <footer className={cx('collab-call-controls')}>
+          <button
+            type="button"
+            className={cx('collab-call-control')}
+            onClick={() => {
+              setTokenError('');
+              setTokenLoading(true);
+              void requestCallToken();
+            }}
+            disabled={tokenLoading}
+          >
+            <RefreshCw size={18} aria-hidden="true" />
+            <span className={cx('collab-call-control-label')}>Retry</span>
+          </button>
           <button type="button" className={cx('collab-call-hangup')} onClick={() => void endCall()}>
             <PhoneOff size={18} aria-hidden="true" />
             <span className={cx('collab-call-control-label')}>End call</span>
@@ -121,7 +140,7 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
     );
   }
 
-  if (!token || !serverUrl) {
+  if ((!token || !serverUrl) && tokenLoading) {
     return (
       <>
         <div className={cx('collab-call-stage', props.callType === 'video' ? 'is-video' : 'is-audio')}>

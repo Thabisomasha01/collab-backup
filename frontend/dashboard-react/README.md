@@ -1,5 +1,12 @@
 # React + TypeScript + Vite
 
+## Call Smoke Checklist
+
+- Refresh during an incoming ring; the call is restored from REST and rings only in one tab.
+- Let a call reach `ring_expires_at`; it transitions once to `missed` and audio stops.
+- Join and leave a peer; confirm the webhook updates participant state and inspect `[call-state]` logs for call ID, event, status, and expiry.
+- Block autoplay; confirm `audio.play()` rejection is handled and playback can retry after a user gesture.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:

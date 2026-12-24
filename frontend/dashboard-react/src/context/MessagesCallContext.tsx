@@ -23,6 +23,7 @@ import {
 } from './messagesCallShared';
 
 const CALL_RINGTONE_URL = new URL('../../../images/microsoft_ringtone.mp3', import.meta.url).href;
+const RINGTONE_TAB_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 function isInactiveCallError(error: unknown): boolean {
   return (
     error instanceof ApiError &&
@@ -130,7 +131,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   // Call state
   const [activeCall, setActiveCallState] = useState<ActiveCallSession | null>(null);
-  const [incomingCall, setIncomingCall] = useState<NormalizedCallRecord | null>(null);
+  const [incomingCall, setIncomingCallState] = useState<NormalizedCallRecord | null>(null);
   const [isPageVisible, setIsPageVisible] = useState(
     () => typeof document === 'undefined' || document.visibilityState === 'visible'
   );
@@ -145,6 +146,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const teammatesRef = useRef<TeammateRecord[]>([]);
   const activeCallRef = useRef<ActiveCallSession | null>(null);
   const incomingCallRef = useRef<NormalizedCallRecord | null>(null);
+  const [activeCallsById, setActiveCallsById] = useState<Record<string, NormalizedCallRecord>>({});
+  const activeCallsByIdRef = useRef(activeCallsById);
   const startingCallRef = useRef<MessagesCallContextValue['startingCall']>(null);
   const reactionVersionRef = useRef(new Map<string, number>());
   const ringAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -162,6 +165,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     typeof document === 'undefined' || document.visibilityState === 'visible'
   );
   const callStateVersionsRef = useRef(new Map<string, number>());
+  const loggedRingTransitionsRef = useRef(new Map<string, string>());
   const callReconciliationRef = useRef<Promise<void> | null>(null);
   const soundNotifsRef = useRef(collabSettings.soundNotifs);
   const isActivelyRingingRef = useRef(false);
@@ -174,16 +178,57 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
 
+  const updateActiveCallSnapshot = useCallback(
+    (callId: string, call: NormalizedCallRecord | null) => {
+      const next = { ...activeCallsByIdRef.current };
+      if (call) next[callId] = call;
+      else delete next[callId];
+      activeCallsByIdRef.current = next;
+      setActiveCallsById(next);
+    },
+    []
+  );
+
   const setActiveCall = useCallback(
     (next: React.SetStateAction<ActiveCallSession | null>) => {
       const current = activeCallRef.current;
       const resolved = typeof next === 'function'
         ? (next as (previous: ActiveCallSession | null) => ActiveCallSession | null)(current)
         : next;
+      if (
+        current?.call.callId &&
+        current.call.callId !== resolved?.call.callId &&
+        incomingCallRef.current?.callId !== current.call.callId
+      ) {
+        updateActiveCallSnapshot(current.call.callId, null);
+      }
+      if (resolved?.call.callId) {
+        updateActiveCallSnapshot(resolved.call.callId, resolved.call);
+      }
       activeCallRef.current = resolved;
       setActiveCallState(resolved);
     },
-    []
+    [updateActiveCallSnapshot]
+  );
+
+  const setIncomingCall = useCallback(
+    (next: React.SetStateAction<NormalizedCallRecord | null>) => {
+      const current = incomingCallRef.current;
+      const resolved = typeof next === 'function' ? next(current) : next;
+      if (
+        current?.callId &&
+        current.callId !== resolved?.callId &&
+        activeCallRef.current?.call.callId !== current.callId
+      ) {
+        updateActiveCallSnapshot(current.callId, null);
+      }
+      if (resolved?.callId) {
+        updateActiveCallSnapshot(resolved.callId, resolved);
+      }
+      incomingCallRef.current = resolved;
+      setIncomingCallState(resolved);
+    },
+    [updateActiveCallSnapshot]
   );
 
   useEffect(() => {
@@ -745,10 +790,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const incomingRingingCallId = isIncomingRinging ? incomingCall?.callId || null : null;
 
 
-  useEffect(() => {
-    isActivelyRingingRef.current = isIncomingRinging;
-  }, [isIncomingRinging]);
-
   // Pre-unlock ringtone element on first user interaction anywhere so async incoming socket calls ring immediately
   useEffect(() => {
     if (!authReady || !firebaseUser || ringUnlockedRef.current) return;
@@ -799,24 +840,119 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     };
   }, [authReady, ensureRingAudio, firebaseUser]);
 
+  const ringtoneCallId = incomingCall?.callId || activeCall?.call.callId || null;
+  const ringtoneCall = ringtoneCallId
+    ? activeCallsById[ringtoneCallId] ||
+      (incomingCall?.callId === ringtoneCallId
+        ? incomingCall
+        : activeCall?.call.callId === ringtoneCallId
+          ? activeCall.call
+          : null)
+    : null;
+  const ringingActiveCall = ringtoneCall
+    ? {
+        call_id: ringtoneCall.callId,
+        status: ringtoneCall.status,
+        ring_expires_at: ringtoneCall.ringExpiresAt,
+        participants: ringtoneCall.participants
+      }
+    : null;
+  const selfParticipant = ringingActiveCall?.participants.find(
+    (participant) => participant.firebaseUid === currentUid
+  );
+
   useEffect(() => {
-    const ringingCallId = incomingRingingCallId;
-    const ringingCall = incomingCallRef.current;
-    if (
-      !ringingCallId ||
-      !ringingCall ||
-      ringingCall.callId !== ringingCallId ||
-      !isIncomingCallRinging(ringingCall, currentUid) ||
-      !collabSettings.soundNotifs
-    ) {
+    const expiresAt = ringingActiveCall?.ring_expires_at
+      ? Date.parse(ringingActiveCall.ring_expires_at)
+      : 0;
+    const shouldRing =
+      ringingActiveCall?.status === 'ringing' &&
+      selfParticipant?.status === 'ringing' &&
+      Date.now() < expiresAt &&
+      collabSettings.soundNotifs &&
+      isPageVisible;
+    const transition = `${ringingActiveCall?.status || ''}:${selfParticipant?.status || ''}:${ringingActiveCall?.ring_expires_at || ''}`;
+
+    if (ringingActiveCall?.call_id && loggedRingTransitionsRef.current.get(ringingActiveCall.call_id) !== transition) {
+      loggedRingTransitionsRef.current.set(ringingActiveCall.call_id, transition);
+      console.info('[call-state]', {
+        callId: ringingActiveCall.call_id,
+        event: 'ringtone-state',
+        status: ringingActiveCall.status,
+        ring_expires_at: ringingActiveCall.ring_expires_at
+      });
+    }
+
+    const activeSession = activeCallRef.current;
+    const ringingCall = ringingActiveCall?.call_id
+      ? activeCallsByIdRef.current[ringingActiveCall.call_id] ||
+        (incomingCallRef.current?.callId === ringingActiveCall.call_id
+          ? incomingCallRef.current
+          : activeSession && activeSession.call.callId === ringingActiveCall.call_id
+            ? activeSession.call
+            : null)
+      : null;
+    if (!shouldRing || !ringingActiveCall?.call_id || !ringingCall) {
+      isActivelyRingingRef.current = false;
       stopRingtone();
       return;
     }
+
+    const leaseKey = `collab.call.ringtone.${ringingActiveCall.call_id}`;
+    const claimLease = () => {
+      try {
+        const existing = JSON.parse(localStorage.getItem(leaseKey) || 'null') as
+          | { owner?: unknown; expiresAt?: unknown }
+          | null;
+        if (
+          existing &&
+          existing.owner !== RINGTONE_TAB_ID &&
+          Number(existing.expiresAt) > Date.now()
+        ) return false;
+        localStorage.setItem(leaseKey, JSON.stringify({
+          owner: RINGTONE_TAB_ID,
+          expiresAt: Date.now() + 7000
+        }));
+        const confirmed = JSON.parse(localStorage.getItem(leaseKey) || 'null') as
+          | { owner?: unknown }
+          | null;
+        return confirmed?.owner === RINGTONE_TAB_ID;
+      } catch {
+        return true;
+      }
+    };
+    const releaseLease = () => {
+      try {
+        const current = JSON.parse(localStorage.getItem(leaseKey) || 'null') as
+          | { owner?: unknown }
+          | null;
+        if (current?.owner === RINGTONE_TAB_ID) localStorage.removeItem(leaseKey);
+      } catch {
+        // Storage may be unavailable in private browsing contexts.
+      }
+    };
+
+    if (!claimLease()) {
+      isActivelyRingingRef.current = false;
+      stopRingtone();
+      return;
+    }
+
+    isActivelyRingingRef.current = true;
     startRingtone(ringingCall, { restart: false });
+    let leaseTimer: number | null = null;
+    leaseTimer = window.setInterval(() => {
+      if (!claimLease()) {
+        isActivelyRingingRef.current = false;
+        stopRingtone();
+        if (leaseTimer !== null) window.clearInterval(leaseTimer);
+      }
+    }, 2500);
+
     const retryBlockedRingtone = () => {
       if (
         !pageVisibleRef.current ||
-        incomingCallRef.current?.callId !== ringingCall.callId ||
+        incomingCallRef.current?.callId !== ringingActiveCall.call_id ||
         !isIncomingCallRinging(incomingCallRef.current, currentUid)
       ) return;
       const audio = ringAudioRef.current;
@@ -826,43 +962,65 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
       if (!ringAudioBlockedRef.current && !audio.paused) return;
       audio.volume = 0.85;
-      void audio.play().then(
-        () => {
-          if (ringAudioCallIdRef.current !== ringingCallId) return;
-          if (
-            !pageVisibleRef.current ||
-            !isIncomingCallRinging(incomingCallRef.current, currentUid)
-          ) {
-            audio.pause();
-            audio.currentTime = 0;
-            return;
+      try {
+        void audio.play().then(
+          () => {
+            if (ringAudioCallIdRef.current !== ringingActiveCall.call_id) return;
+            if (
+              !pageVisibleRef.current ||
+              !isIncomingCallRinging(incomingCallRef.current, currentUid)
+            ) {
+              audio.pause();
+              audio.currentTime = 0;
+              return;
+            }
+            ringAudioBlockedRef.current = false;
+            ringUnlockedRef.current = true;
+          },
+          (error: unknown) => {
+            const errorName = error instanceof Error ? error.name : '';
+            if (errorName && errorName !== 'NotAllowedError' && errorName !== 'AbortError') {
+              startFallbackRing();
+            }
           }
-          ringAudioBlockedRef.current = false;
-          ringUnlockedRef.current = true;
-        },
-        (err: unknown) => {
-          const errName = err instanceof Error ? err.name : '';
-          if (errName && errName !== 'NotAllowedError' && errName !== 'AbortError') {
-            startFallbackRing();
-          }
-        }
-      );
+        );
+      } catch {
+        ringAudioBlockedRef.current = true;
+      }
     };
     document.addEventListener('pointerdown', retryBlockedRingtone);
     document.addEventListener('keydown', retryBlockedRingtone);
+
+    let expiryTimer: number | null = null;
+    const recheckExpiry = () => {
+      const remainingMs = expiresAt - Date.now();
+      if (remainingMs <= 0) {
+        isActivelyRingingRef.current = false;
+        stopRingtone();
+        releaseLease();
+        return;
+      }
+      expiryTimer = window.setTimeout(recheckExpiry, Math.min(remainingMs, 1000));
+    };
+    expiryTimer = window.setTimeout(recheckExpiry, Math.min(expiresAt - Date.now(), 1000));
+
     return () => {
+      isActivelyRingingRef.current = false;
+      if (expiryTimer !== null) window.clearTimeout(expiryTimer);
+      if (leaseTimer !== null) window.clearInterval(leaseTimer);
       document.removeEventListener('pointerdown', retryBlockedRingtone);
       document.removeEventListener('keydown', retryBlockedRingtone);
-      if (ringAudioCallIdRef.current === ringingCallId) stopRingtone();
+      releaseLease();
+      stopRingtone();
     };
   }, [
     collabSettings.soundNotifs,
     currentUid,
-    incomingCall?.status,
-    incomingCall?.ringExpiresAt,
-    incomingRingingParticipantStatus,
-    incomingRingingCallId,
-    isIncomingRinging,
+    isPageVisible,
+    ringingActiveCall?.call_id,
+    ringingActiveCall?.status,
+    ringingActiveCall?.ring_expires_at,
+    selfParticipant?.status,
     startFallbackRing,
     startRingtone,
     stopRingtone
@@ -1963,7 +2121,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       refreshConversations,
       resolvePersonProfileImage,
       selectConversation,
-      setActiveCall
+      setActiveCall,
+      setIncomingCall
     ]
   );
 
@@ -2051,6 +2210,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     enrichCallRecord,
     joinCallRoomSocket,
     setActiveCall,
+    setIncomingCall,
     stopRingtone
   ]);
 
@@ -2074,7 +2234,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         'error'
       );
     }
-  }, [cleanupCallState, setActiveCall, showDashboardToast, stopRingtone]);
+  }, [cleanupCallState, setActiveCall, setIncomingCall, showDashboardToast, stopRingtone]);
 
   const joinOngoingCall = useCallback(
     async (targetCall: NormalizedCallRecord) => {
@@ -2142,6 +2302,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       fetchConversationThread,
       joinCallRoomSocket,
       setActiveCall,
+      setIncomingCall,
       stopRingtone
     ]
   );
@@ -2339,6 +2500,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     incomingRingingParticipantStatus,
     isPageVisible,
     setActiveCall,
+    setIncomingCall,
     stopRingtone
   ]);
 
@@ -2371,10 +2533,21 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const incomingIdAtRequest = incomingCallRef.current?.callId || null;
     const startSequenceAtRequest = startCallSeqRef.current;
     const versionsAtRequest = new Map(callStateVersionsRef.current);
-    const reconciliation = api
-      .get('/messages/calls/active')
-      .then((response) => {
+    const recentConversationId = activeConversationIdRef.current;
+    const reconciliation = Promise.all([
+      api.get('/messages/calls/active'),
+      recentConversationId
+        ? api.get(`/messages/conversations/${encodeURIComponent(recentConversationId)}/calls?limit=100`).catch(() => null)
+        : Promise.resolve(null)
+    ])
+      .then(([response, recentResponse]) => {
         if (!pageVisibleRef.current) return;
+        if (recentResponse && activeConversationIdRef.current === recentConversationId) {
+          const recentCalls: NormalizedCallRecord[] = Array.isArray(recentResponse?.data?.calls)
+            ? recentResponse.data.calls.map(enrichCallRecord)
+            : [];
+          setCallHistory(recentCalls);
+        }
         const calls: NormalizedCallRecord[] = Array.isArray(response?.data?.calls)
           ? response.data.calls.map(enrichCallRecord)
           : [];
@@ -2482,7 +2655,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     isOlderCallState,
     joinCallRoomSocket,
     recordCallStateVersion,
-    setActiveCall
+    setActiveCall,
+    setIncomingCall
   ]);
 
   // Clear call/presence state when signed out so no stale online indicator persists
@@ -2501,7 +2675,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return () => {
       unsubscribeAuth();
     };
-  }, [cleanupCallState, setActiveCall]);
+  }, [cleanupCallState, setActiveCall, setIncomingCall]);
 
   // Initial load + Presence Heartbeat + Socket.IO connection
   useEffect(() => {
@@ -2932,7 +3106,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           const callId = call.callId || String(payload.roomName || payload.callId || '');
           if (isOlderCallState(callId, call.stateVersion ?? payload.state_version)) return;
           if (!callId || activeCallRef.current?.call.callId !== callId) return;
-          stopRingtone();
           setActiveCall((previous) =>
             previous && previous.call.callId === callId
               ? {
@@ -2963,13 +3136,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             if (incomingCallRef.current?.callId === callId) {
               incomingCallRef.current = null;
               setIncomingCall(null);
-              stopRingtone();
             }
             if (activeCallRef.current?.call.callId === callId) {
               const isGroupParticipantDecline =
                 event === 'call:decline' && call.status !== 'declined' && call.status !== 'ended';
               if (!isGroupParticipantDecline) {
-                cleanupCallState();
                 setActiveCall(null);
               }
             }
@@ -3034,7 +3205,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             ) {
               incomingCallRef.current = null;
               setIncomingCall(null);
-              stopRingtone();
             }
 
             if (activeCallRef.current?.call.callId === call.callId) {
@@ -3048,12 +3218,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 Boolean(call.endedAt) ||
                 selfEnded
               ) {
-                cleanupCallState();
                 setActiveCall(null);
               } else {
-                if (isCallStatusConnected(call.status)) {
-                  stopRingtone();
-                }
                 setActiveCall((prev) =>
                   prev
                     ? {
@@ -3154,7 +3320,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               directPeerDropped ||
               groupLeftAlone
             ) {
-              cleanupCallState();
               setActiveCall(null);
               if (activeConversationIdRef.current === currentCall.conversationId) {
                 void fetchConversationThread(currentCall.conversationId);
@@ -3184,9 +3349,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 canInvite: activeParticipantCount < 4
               };
             });
-            if (callStatus === 'accepted' || otherAcceptedCount > 0) {
-              stopRingtone();
-            }
           } catch (error) {
             console.error('Unable to process participant update:', error);
           }
@@ -3201,7 +3363,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             if (!currentCall || currentCall.callId !== callId || !leaverUid) return;
 
             if (!isMultiPartyCall(currentCall)) {
-              cleanupCallState();
               setActiveCall(null);
               if (activeConversationIdRef.current === currentCall.conversationId) {
                 void fetchConversationThread(currentCall.conversationId);
@@ -3225,7 +3386,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 ? remainingOthers === 0
                 : remainingOthers === 0 && !anyRinging
             ) {
-              cleanupCallState();
               setActiveCall(null);
               if (activeConversationIdRef.current === currentCall.conversationId) {
                 void fetchConversationThread(currentCall.conversationId);
@@ -3278,6 +3438,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     reconcileActiveCalls,
     refreshConversations,
     selectConversation,
+    setIncomingCall,
     setActiveCall,
     setMessagesUnreadCount,
     stopRingback,

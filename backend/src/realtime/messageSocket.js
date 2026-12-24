@@ -267,22 +267,10 @@ const emitCallSnapshot = (call, event, payload = {}) => {
     participantUids.forEach(uid => emitToUser(uid, event, eventPayload));
 };
 
-const emitToCallParticipants = async (call, event, payload) => {
+const emitToCallParticipants = (call, event, payload) => {
     if (!call) return null;
-    let snapshot = call;
-    if (call.call_id) {
-        try {
-            snapshot = await loadCallSnapshot(call.call_id) || call;
-        } catch (error) {
-            console.error('Unable to load call snapshot for realtime delivery:', {
-                callId: call.call_id,
-                event,
-                message: error.message
-            });
-        }
-    }
-    emitCallSnapshot(snapshot, event, payload);
-    return snapshot;
+    emitCallSnapshot(call, event, payload);
+    return call;
 };
 
 const callSignalPayload = (call, extra = {}) => {
@@ -310,26 +298,43 @@ const emitCallSignalToParticipants = (call, event, extra = {}) => {
     return emitToCallParticipants(call, event, callSignalPayload(call, extra));
 };
 
-const emitCallState = async callId => {
-    const snapshot = await loadCallSnapshot(callId);
-    if (!snapshot) return null;
+const emitCallState = async (callId, eventName = 'call:updated') => {
+    if (!callId) return null;
+    const callResult = await query(
+        `SELECT call.call_id, call.conversation_id::text AS conversation_id,
+                conversation.conversation_type, call.caller_uid, call.caller_name,
+                call.callee_uid, call.callee_name, call.call_type, call.status,
+                call.created_at, call.accepted_at, call.ended_at, call.ended_by_uid,
+                call.ring_expires_at, call.room_name, call.state_version
+         FROM message_calls call
+         JOIN message_conversations conversation
+           ON conversation.conversation_id = call.conversation_id
+         WHERE call.call_id = $1::uuid`,
+        [callId]
+    );
+    if (!callResult.rows[0]) return null;
 
-    emitCallSnapshot(snapshot, 'call:updated', {
-        call: snapshot,
-        state_version: snapshot.state_version
+    const participantsResult = await query(
+        `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
+         FROM message_call_participants
+         WHERE call_id = $1::uuid
+         ORDER BY invited_at, display_name`,
+        [callId]
+    );
+    const snapshot = { ...callResult.rows[0], participants: participantsResult.rows };
+    const payload = { call: snapshot };
+    console.info('[call-state]', {
+        callId: snapshot.call_id,
+        event: eventName,
+        status: snapshot.status,
+        ring_expires_at: snapshot.ring_expires_at
     });
-    const participantPayload = {
-        call_id: snapshot.call_id,
-        call_status: snapshot.status,
-        state_version: snapshot.state_version,
-        participants: snapshot.participants
-    };
     const participantUids = new Set([
         snapshot.caller_uid,
         snapshot.callee_uid,
         ...snapshot.participants.map(participant => participant.firebase_uid)
     ].filter(Boolean));
-    participantUids.forEach(uid => emitToUser(uid, 'call:participant-updated', participantPayload));
+    participantUids.forEach(uid => emitToUser(uid, eventName, payload));
 
     return snapshot;
 };

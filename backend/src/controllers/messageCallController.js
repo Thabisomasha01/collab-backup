@@ -201,31 +201,7 @@ const sweepExpiredMessageCalls = async (conversationId = null) => {
                 );
             }
 
-            const callResult = await client.query(
-                `SELECT call.call_id, call.conversation_id::text AS conversation_id,
-                        conversation.conversation_type, call.caller_uid, call.caller_name,
-                        call.callee_uid, call.callee_name, call.call_type, call.status,
-                        call.created_at, call.accepted_at, call.ended_at, call.ended_by_uid,
-                        call.ring_expires_at, call.state_version
-                 FROM message_calls call
-                 JOIN message_conversations conversation
-                   ON conversation.conversation_id = call.conversation_id
-                 WHERE call.call_id = $1::uuid`,
-                [expiredCall.call_id]
-            );
-            const participants = await client.query(
-                `SELECT firebase_uid, display_name, status, invited_at, accepted_at, left_at
-                 FROM message_call_participants
-                 WHERE call_id = $1::uuid
-                 ORDER BY invited_at, display_name`,
-                [expiredCall.call_id]
-            );
-            if (callResult.rows[0]) {
-                changedCalls.push({
-                    ...callResult.rows[0],
-                    participants: participants.rows
-                });
-            }
+            changedCalls.push(expiredCall.call_id);
         }
         await client.query('COMMIT');
     } catch (error) {
@@ -237,8 +213,8 @@ const sweepExpiredMessageCalls = async (conversationId = null) => {
         client.release();
     }
 
-    for (const call of changedCalls) {
-        await emitCallState(call.call_id);
+    for (const callId of changedCalls) {
+        await emitCallState(callId);
     }
     return changedCalls.length;
 };
@@ -895,7 +871,27 @@ const joinInvitedCall = async (req, res) => {
         const ringExpired =
             call?.status === 'ringing' &&
             (!call.ring_expires_at || new Date(call.ring_expires_at).getTime() <= Date.now());
-        if (!call || call.ended_at || !['ringing', 'accepted'].includes(call.status) || ringExpired) {
+        if (ringExpired) {
+            await client.query(
+                `UPDATE message_calls
+                 SET status = 'missed', ended_at = COALESCE(ended_at, NOW())
+                 WHERE call_id = $1::uuid AND status = 'ringing'`,
+                [callId]
+            );
+            await client.query(
+                `UPDATE message_call_participants
+                 SET status = 'missed', left_at = COALESCE(left_at, NOW())
+                 WHERE call_id = $1::uuid AND status = 'ringing'`,
+                [callId]
+            );
+            await client.query('COMMIT');
+            await emitCallState(callId, 'call:updated');
+            return res.status(409).json({
+                success: false, code: 'CALL_NOT_ACTIVE',
+                message: 'This group call has already ended.'
+            });
+        }
+        if (!call || call.ended_at || !['ringing', 'accepted'].includes(call.status)) {
             await client.query('ROLLBACK');
             return res.status(409).json({
                 success: false, code: 'CALL_NOT_ACTIVE',
