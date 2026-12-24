@@ -485,6 +485,7 @@ const reconcileUserConversationAccess = async (uid, conversationIds) => {
 
 const attachMessageSocket = async server => {
     const redisUrl = String(process.env.REDIS_URL || '').trim();
+    const redisClients = redisUrl ? await connectRedisClients() : null;
     io = new Server(server, {
         cors: {
             origin(origin, callback) {
@@ -499,9 +500,8 @@ const attachMessageSocket = async server => {
         },
         maxHttpBufferSize: 1e6
     });
-    if (redisUrl) {
-        const { publisher, subscriber } = await connectRedisClients();
-        io.adapter(createAdapter(publisher, subscriber));
+    if (redisClients) {
+        io.adapter(createAdapter(redisClients.publisher, redisClients.subscriber));
     }
 
     io.use(async (socket, next) => {

@@ -151,10 +151,9 @@ const handleLiveKitWebhook = async (req, res) => {
         );
         if (!replayResult.rowCount) {
             await client.query('ROLLBACK');
-            return res.status(409).json({
-                success: false,
-                code: 'LIVEKIT_WEBHOOK_REPLAYED',
-                message: 'This LiveKit webhook event was already processed.'
+            return res.status(200).json({
+                success: true,
+                replayed: true
             });
         }
 
