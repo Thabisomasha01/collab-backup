@@ -1076,7 +1076,26 @@ const declineInvitedCall = async (req, res) => {
 
         const call = callResult.rows[0];
 
-        if (!call || !['ringing', 'accepted'].includes(call.status)) {
+        if (!call) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({
+                success: false,
+                code: 'CALL_INVITE_NOT_FOUND',
+                message: 'This call invitation is no longer available.'
+            });
+        }
+
+        const existingParticipant = await client.query(
+            `SELECT status
+             FROM message_call_participants
+             WHERE call_id = $1::uuid AND firebase_uid = $2`,
+            [callId, req.firebaseUid]
+        );
+        if (existingParticipant.rows[0]?.status === 'declined') {
+            return respondWithCurrentCallState(client, res, call);
+        }
+
+        if (!['ringing', 'accepted'].includes(call.status)) {
             await client.query('ROLLBACK');
             return res.status(404).json({
                 success: false,
@@ -1398,6 +1417,10 @@ const updateCall = async (req, res) => {
                 success: false, code: 'CALL_ACCESS_DENIED',
                 message: 'You are not a participant in this call.'
             });
+        }
+
+        if (action === 'decline' && participant.status === 'declined') {
+            return respondWithCurrentCallState(client, res, call);
         }
 
         if (

@@ -17,6 +17,10 @@ Copy `.env.example` to `.env` for local development and set:
   to `backend/serviceAccountKey.json`), `GOOGLE_APPLICATION_CREDENTIALS`, or
   the `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` environment variables.
   Keep service-account JSON files backend-only and never commit them.
+- `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET`: configure these in
+  the backend host environment for LiveKit calls. Set the LiveKit webhook target
+  to `https://<backend-host>/api/livekit/webhook` so participant and room events
+  update persisted call state.
 - `CORS_ALLOWED_ORIGINS`: defaults to `*` so the frontend can be hosted on any
   domain. Set a comma-separated exact-origin allowlist to restrict browser
   access. CORS does not enable cookie credentials; API routes still require
@@ -64,15 +68,16 @@ JavaScript SDK in the existing dashboard meeting modal. Existing external
 meeting links remain available alongside the Metered room.
 
 Do not commit `.env` files or service-account credentials. API clients
-default to `https://collab-backup-backend.onrender.com` for non-local hosts; set
-`window.COLLAB_API_BASE_URL` before loading the client to override it.
+default to `https://collab-backup-backend.onrender.com` for non-local hosts.
+React Vite builds can set `VITE_API_BASE_URL`; it takes precedence over
+`window.COLLAB_API_BASE_URL`, which can also be set before loading the client.
 
 ### Enabling calls and voice notes
 
-Voice and video calls use WebRTC for media and the authenticated Socket.IO
-connection for signaling. The backend relays signaling only between authorized
-participants in active direct or group conversations. Calls require HTTPS
-(except localhost) and microphone/camera permission.
+The React dashboard uses LiveKit for voice and video media, with authenticated
+REST and Socket.IO connections to the backend for call state. The legacy
+dashboard uses browser WebRTC and authenticated Socket.IO signaling. Both call
+flows require HTTPS (except localhost) and microphone/camera permission.
 
 STUN-only calls work on many networks, but restrictive NATs and firewalls
 require a TURN relay. For reliable calls, configure Metered.ca by setting
@@ -91,9 +96,9 @@ webhooks use LiveKit signature verification instead.
 
 Call state, voice-note attachments, messages, presence, and conversation
 membership are stored in PostgreSQL; Socket.IO delivers authorized real-time
-updates and WebRTC signaling. Messaging no longer reads or writes Firestore,
-so this migration does not require a Firestore rules deployment. Other
-Firestore-backed application features continue to use the existing rules.
+updates and legacy WebRTC signaling. Messaging no longer reads or writes
+Firestore, so this migration does not require a Firestore rules deployment.
+Other Firestore-backed application features continue to use the existing rules.
 
 ## Database
 
