@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  LiveKitRoom,
+  RoomContext,
   RoomAudioRenderer,
   VideoTrack,
   useLocalParticipant,
@@ -8,7 +8,7 @@ import {
   useRoomContext,
   useTracks
 } from '@livekit/components-react';
-import { DisconnectReason, LogLevel, RoomEvent, Track, setLogLevel } from 'livekit-client';
+import { ConnectionState, DisconnectReason, LogLevel, Room, RoomEvent, Track, setLogLevel } from 'livekit-client';
 
 setLogLevel(LogLevel.silent);
 import { Mic, MicOff, PhoneOff, RefreshCw, UserPlus, Video, VideoOff } from 'lucide-react';
@@ -20,7 +20,7 @@ import styles from './CallOverlay.module.css';
 
 const cx = createClassNames(styles);
 
-interface CallMediaRoomProps {
+export interface CallMediaRoomProps {
   roomName: string;
   callType: 'audio' | 'video';
   isGroup: boolean;
@@ -61,9 +61,23 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
   const [tokenLoading, setTokenLoading] = useState(true);
   const [mediaError, setMediaError] = useState('');
   const [connectionState, setConnectionState] = useState<CallConnectionState>('connecting');
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const leavingRef = useRef(false);
   const endingRef = useRef(false);
   const tokenRequestIdRef = useRef(0);
+  const connectionGenerationRef = useRef(0);
+  const connectionPromiseRef = useRef<Promise<void> | null>(null);
+  const disconnectPromiseRef = useRef<Promise<void> | null>(null);
+  const expectedDisconnectRef = useRef(false);
+  const stableRoomName = useMemo(() => props.roomName, [props.roomName]);
+  const connectionInputs = useMemo(
+    () => ({ roomName: stableRoomName, serverUrl, token }),
+    [serverUrl, stableRoomName, token]
+  );
+  const room = useMemo(
+    () => new Room({ adaptiveStream: true, dynacast: true }),
+    []
+  );
 
   const endCall = useCallback(async () => {
     if (endingRef.current) return;
@@ -78,11 +92,58 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
     }
   }, [onEndCall]);
 
+  const disconnectConnectedRoom = useCallback(async () => {
+    if (room.state !== ConnectionState.Connected && room.state !== ConnectionState.Reconnecting) {
+      return;
+    }
+    if (disconnectPromiseRef.current) {
+      await disconnectPromiseRef.current;
+      return;
+    }
+
+    expectedDisconnectRef.current = true;
+    const disconnectPromise = room.disconnect();
+    disconnectPromiseRef.current = disconnectPromise;
+    try {
+      await disconnectPromise;
+    } finally {
+      if (disconnectPromiseRef.current === disconnectPromise) {
+        disconnectPromiseRef.current = null;
+      }
+      expectedDisconnectRef.current = false;
+    }
+  }, [room]);
+
+  const handleDisconnected = useCallback((reason?: DisconnectReason) => {
+    if (leavingRef.current || expectedDisconnectRef.current) return;
+    setConnectionState('disconnected');
+    setMediaError(
+      reason === DisconnectReason.DUPLICATE_IDENTITY
+        ? 'Another device joined this call. Reconnect to continue.'
+        : reason === DisconnectReason.PARTICIPANT_REMOVED
+          ? 'You were removed from this call.'
+          : 'The call connection was interrupted. Try reconnecting.'
+    );
+  }, []);
+
+  useEffect(() => {
+    room.on(RoomEvent.Disconnected, handleDisconnected);
+    return () => {
+      room.off(RoomEvent.Disconnected, handleDisconnected);
+    };
+  }, [handleDisconnected, room]);
+
+  const setConnectionCredentials = useCallback((nextServerUrl: string, nextToken: string) => {
+    setServerUrl(nextServerUrl);
+    setToken(nextToken);
+    setConnectionAttempt((attempt) => attempt + 1);
+  }, []);
+
   const requestCallToken = useCallback(async () => {
     const requestId = tokenRequestIdRef.current + 1;
     tokenRequestIdRef.current = requestId;
     try {
-      const response = await api.post('/livekit/token', { roomName: props.roomName });
+      const response = await api.post('/livekit/token', { roomName: stableRoomName });
       const nextToken = response?.data?.token;
       const nextServerUrl = response?.data?.serverUrl;
       if (typeof nextToken !== 'string' || !nextToken) {
@@ -102,14 +163,82 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
     } finally {
       if (tokenRequestIdRef.current === requestId) setTokenLoading(false);
     }
-  }, [props.roomName]);
+  }, [stableRoomName]);
 
   useEffect(() => {
-    void requestCallToken();
+    const requestTimer = window.setTimeout(() => {
+      void requestCallToken();
+    }, 0);
     return () => {
+      window.clearTimeout(requestTimer);
       tokenRequestIdRef.current += 1;
     };
   }, [requestCallToken]);
+
+  useEffect(() => {
+    const { serverUrl: nextServerUrl, token: nextToken } = connectionInputs;
+    if (!nextServerUrl || !nextToken || tokenError) return;
+
+    const generation = ++connectionGenerationRef.current;
+    let cancelled = false;
+    const pendingConnection = connectionPromiseRef.current || room.connect(nextServerUrl, nextToken);
+    connectionPromiseRef.current = pendingConnection;
+
+    void pendingConnection
+      .then(async () => {
+        if (cancelled || generation !== connectionGenerationRef.current || leavingRef.current) {
+          if (generation === connectionGenerationRef.current) {
+            await disconnectConnectedRoom().catch(() => {});
+          }
+          return;
+        }
+        setConnectionState('connected');
+        setMediaError('');
+        try {
+          await Promise.all([
+            room.localParticipant.setMicrophoneEnabled(true),
+            room.localParticipant.setCameraEnabled(props.callType === 'video')
+          ]);
+        } catch (error: unknown) {
+          if (!cancelled && generation === connectionGenerationRef.current && !leavingRef.current) {
+            setMediaError(getErrorMessage(error, 'Unable to access call media devices.'));
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        if (cancelled || generation !== connectionGenerationRef.current || leavingRef.current) return;
+        setConnectionState('disconnected');
+        setMediaError(getErrorMessage(error, 'Unable to connect to the call.'));
+      })
+      .finally(() => {
+        if (connectionPromiseRef.current === pendingConnection) {
+          connectionPromiseRef.current = null;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      queueMicrotask(() => {
+        if (generation !== connectionGenerationRef.current) return;
+
+        if (room.state === ConnectionState.Connected || room.state === ConnectionState.Reconnecting) {
+          connectionGenerationRef.current += 1;
+          void disconnectConnectedRoom().catch(() => {});
+          return;
+        }
+
+        if (connectionPromiseRef.current === pendingConnection) {
+          void pendingConnection
+            .then(async () => {
+              if (generation !== connectionGenerationRef.current) return;
+              connectionGenerationRef.current += 1;
+              await disconnectConnectedRoom();
+            })
+            .catch(() => {});
+        }
+      });
+    };
+  }, [connectionAttempt, connectionInputs, disconnectConnectedRoom, props.callType, room, tokenError]);
 
   if (tokenError) {
     return (
@@ -157,36 +286,7 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
   }
 
   return (
-    <LiveKitRoom
-      serverUrl={serverUrl}
-      token={token}
-      connect={true}
-      audio={true}
-      video={props.callType === 'video'}
-      options={{ adaptiveStream: true, dynacast: true }}
-      onConnected={() => {
-        setConnectionState('connected');
-        setMediaError('');
-      }}
-      onDisconnected={(reason) => {
-        if (!leavingRef.current) {
-          setConnectionState('disconnected');
-          setMediaError(
-            reason === DisconnectReason.DUPLICATE_IDENTITY
-              ? 'Another device joined this call. Reconnect to continue.'
-              : reason === DisconnectReason.PARTICIPANT_REMOVED
-                ? 'You were removed from this call.'
-                : 'The call connection was interrupted. Try reconnecting.'
-          );
-        }
-      }}
-      onMediaDeviceFailure={(failure, kind) => {
-        const deviceName = kind === 'audioinput' ? 'Microphone' : kind === 'videoinput' ? 'Camera' : 'Media device';
-        setMediaError(`${deviceName} is unavailable${failure ? ` (${String(failure)})` : ''}. Check its permission and try again.`);
-      }}
-      onError={(error) => setMediaError(error.message)}
-      style={{ display: 'contents' }}
-    >
+      <RoomContext.Provider value={room}>
       <RoomAudioRenderer />
       <ConnectedCallMedia
         {...props}
@@ -195,9 +295,10 @@ export const CallMediaRoom: React.FC<CallMediaRoomProps> = (props) => {
         mediaError={mediaError}
         setConnectionState={setConnectionState}
         setMediaError={setMediaError}
+        setConnectionCredentials={setConnectionCredentials}
         onEndCall={endCall}
       />
-    </LiveKitRoom>
+    </RoomContext.Provider>
   );
 };
 
@@ -207,6 +308,7 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & {
   mediaError: string;
   setConnectionState: React.Dispatch<React.SetStateAction<CallConnectionState>>;
   setMediaError: React.Dispatch<React.SetStateAction<string>>;
+  setConnectionCredentials: (serverUrl: string, token: string) => void;
 }> = ({
   callType,
   roomName,
@@ -223,7 +325,8 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & {
   connectionState,
   mediaError,
   setConnectionState,
-  setMediaError
+  setMediaError,
+  setConnectionCredentials
 }) => {
   const room = useRoomContext();
   const { localParticipant, isMicrophoneEnabled, isCameraEnabled } = useLocalParticipant();
@@ -259,9 +362,6 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & {
     if (leavingRef.current) return;
     leavingRef.current = true;
     await onEndCall();
-    void room.disconnect().catch((error: unknown) => {
-      console.error('Unable to disconnect from the LiveKit room:', error);
-    });
   };
 
   const toggleMicrophone = async () => {
@@ -295,8 +395,7 @@ const ConnectedCallMedia: React.FC<CallMediaRoomProps & {
       if (typeof nextToken !== 'string' || !nextToken || typeof nextServerUrl !== 'string' || !nextServerUrl) {
         throw new Error('The call token response was invalid.');
       }
-      await room.connect(nextServerUrl, nextToken);
-      setConnectionState('connected');
+      setConnectionCredentials(nextServerUrl, nextToken);
       setMediaError('');
     } catch (error: unknown) {
       setConnectionState('disconnected');

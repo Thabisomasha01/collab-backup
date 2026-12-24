@@ -7,9 +7,13 @@ import React, {
 } from 'react';
 import { onIdTokenChanged } from 'firebase/auth';
 import { ApiError, api, apiBaseUrl } from '../services/api';
-import { firebaseAuth, markCurrentUserOffline } from '../services/firebase';
+import { requestCallAudioStop } from '../services/callAudioEvents';
+import { messageCallsApi } from '../services/messageCalls';
+import { firebaseAuth } from '../services/firebase';
 import type { ChatAttachment, ChatMessage, Conversation } from '../types/dashboard';
 import type { SocketIoClient } from '../vite-env';
+import { registerCallSocketEvents } from './callSocketEvents';
+import { useCallWorkflow } from './callWorkflow';
 import { getAvatarSource, getUserInitials, useDashboard } from './DashboardContext';
 import {
   type ActiveCallSession,
@@ -22,8 +26,6 @@ import {
   normalizeConversation
 } from './messagesCallShared';
 
-const CALL_RINGTONE_URL = new URL('../../../images/microsoft_ringtone.mp3', import.meta.url).href;
-const RINGTONE_TAB_ID = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 function isInactiveCallError(error: unknown): boolean {
   return (
     error instanceof ApiError &&
@@ -31,21 +33,9 @@ function isInactiveCallError(error: unknown): boolean {
   );
 }
 
-function isMissingCallParticipantError(error: unknown): boolean {
-  return error instanceof ApiError && error.code === 'CALL_PARTICIPANT_NOT_FOUND';
-}
-
 function getErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message) return error.message;
   return fallback;
-}
-
-function isMultiPartyCall(call?: NormalizedCallRecord | null): boolean {
-  if (!call) return false;
-  return (
-    String(call.conversationType || '').toLowerCase() === 'group' ||
-    (call.participants?.length || 0) > 2
-  );
 }
 
 function isCallStatusConnected(status: string): boolean {
@@ -56,11 +46,6 @@ function isCallWithinRingExpiry(call: NormalizedCallRecord | null | undefined): 
   if (!call || call.status !== 'ringing' || !call.ringExpiresAt) return false;
   const expiresAt = Date.parse(call.ringExpiresAt);
   return Number.isFinite(expiresAt) && Date.now() < expiresAt;
-}
-
-function hasRingingParticipant(call: NormalizedCallRecord | null | undefined): boolean {
-  return isCallWithinRingExpiry(call) &&
-    Boolean(call?.participants.some((participant) => participant.status === 'ringing'));
 }
 
 function isIncomingCallRinging(
@@ -111,8 +96,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     pendingMessageContext,
     clearPendingMessageContext,
     setMessagesUnreadCount,
-    showDashboardToast,
-    collabSettings
+    showDashboardToast
   } = useDashboard();
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -146,29 +130,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const teammatesRef = useRef<TeammateRecord[]>([]);
   const activeCallRef = useRef<ActiveCallSession | null>(null);
   const incomingCallRef = useRef<NormalizedCallRecord | null>(null);
-  const [activeCallsById, setActiveCallsById] = useState<Record<string, NormalizedCallRecord>>({});
-  const activeCallsByIdRef = useRef(activeCallsById);
   const startingCallRef = useRef<MessagesCallContextValue['startingCall']>(null);
   const reactionVersionRef = useRef(new Map<string, number>());
-  const ringAudioRef = useRef<HTMLAudioElement | null>(null);
-  const ringAudioBlockedRef = useRef(false);
-  const ringFallbackTimerRef = useRef<number | null>(null);
-  const ringbackTimerRef = useRef<number | null>(null);
-  const ringbackFallbackTimeoutRef = useRef<number | null>(null);
-  const ringAudioCallIdRef = useRef<string | null>(null);
-  const ringbackCallIdRef = useRef<string | null>(null);
-  const ringbackOscillatorsRef = useRef<OscillatorNode[]>([]);
-  const ringbackHtmlFallbackRef = useRef(false);
-  const ringAudioCtxRef = useRef<AudioContext | null>(null);
-  const ringUnlockedRef = useRef(false);
   const pageVisibleRef = useRef(
     typeof document === 'undefined' || document.visibilityState === 'visible'
   );
   const callStateVersionsRef = useRef(new Map<string, number>());
-  const loggedRingTransitionsRef = useRef(new Map<string, string>());
   const callReconciliationRef = useRef<Promise<void> | null>(null);
-  const soundNotifsRef = useRef(collabSettings.soundNotifs);
-  const isActivelyRingingRef = useRef(false);
   const latestIdTokenRef = useRef('');
   const seenUnreadMessageIdsRef = useRef<Set<string>>(new Set());
   const startCallSeqRef = useRef(0);
@@ -177,17 +145,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const joiningCallRef = useRef(false);
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
-
-  const updateActiveCallSnapshot = useCallback(
-    (callId: string, call: NormalizedCallRecord | null) => {
-      const next = { ...activeCallsByIdRef.current };
-      if (call) next[callId] = call;
-      else delete next[callId];
-      activeCallsByIdRef.current = next;
-      setActiveCallsById(next);
-    },
-    []
-  );
+  const cleanupCallState = useCallback(() => requestCallAudioStop(), []);
+  const stopRingtone = cleanupCallState;
 
   const setActiveCall = useCallback(
     (next: React.SetStateAction<ActiveCallSession | null>) => {
@@ -195,40 +154,20 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       const resolved = typeof next === 'function'
         ? (next as (previous: ActiveCallSession | null) => ActiveCallSession | null)(current)
         : next;
-      if (
-        current?.call.callId &&
-        current.call.callId !== resolved?.call.callId &&
-        incomingCallRef.current?.callId !== current.call.callId
-      ) {
-        updateActiveCallSnapshot(current.call.callId, null);
-      }
-      if (resolved?.call.callId) {
-        updateActiveCallSnapshot(resolved.call.callId, resolved.call);
-      }
       activeCallRef.current = resolved;
       setActiveCallState(resolved);
     },
-    [updateActiveCallSnapshot]
+    []
   );
 
   const setIncomingCall = useCallback(
     (next: React.SetStateAction<NormalizedCallRecord | null>) => {
       const current = incomingCallRef.current;
       const resolved = typeof next === 'function' ? next(current) : next;
-      if (
-        current?.callId &&
-        current.callId !== resolved?.callId &&
-        activeCallRef.current?.call.callId !== current.callId
-      ) {
-        updateActiveCallSnapshot(current.callId, null);
-      }
-      if (resolved?.callId) {
-        updateActiveCallSnapshot(resolved.callId, resolved);
-      }
       incomingCallRef.current = resolved;
       setIncomingCallState(resolved);
     },
-    [updateActiveCallSnapshot]
+    []
   );
 
   useEffect(() => {
@@ -254,10 +193,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, []);
 
   const incomingCallForUi = isIncomingCallRinging(incomingCall, currentUid) ? incomingCall : null;
-
-  useEffect(() => {
-    soundNotifsRef.current = collabSettings.soundNotifs;
-  }, [collabSettings.soundNotifs]);
 
   useEffect(() => {
     activeConversationIdRef.current = activeConversationId;
@@ -464,614 +399,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setMessagesUnreadCount(total);
   }, [conversations, setMessagesUnreadCount]);
 
-  // Unified original ringtone player for both outgoing (caller) and incoming (callee) ringing
-  const stopFallbackRing = useCallback(() => {
-    if (ringFallbackTimerRef.current !== null) {
-      window.clearInterval(ringFallbackTimerRef.current);
-      ringFallbackTimerRef.current = null;
-    }
-  }, []);
-
-  const startFallbackRing = useCallback(() => {
-    if (
-      !soundNotifsRef.current ||
-      !isActivelyRingingRef.current ||
-      !pageVisibleRef.current ||
-      !ringAudioCallIdRef.current ||
-      incomingCallRef.current?.callId !== ringAudioCallIdRef.current ||
-      !isIncomingCallRinging(incomingCallRef.current, currentUid)
-    ) return;
-    stopFallbackRing();
-    const playToneBurst = () => {
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!AudioCtx) return;
-        const ctx = ringAudioCtxRef.current || new AudioCtx();
-        ringAudioCtxRef.current = ctx;
-        if (ctx.state === 'suspended') {
-          void ctx.resume().catch(() => {});
-        }
-        const now = ctx.currentTime;
-        const oscA = ctx.createOscillator();
-        const oscB = ctx.createOscillator();
-        const gain = ctx.createGain();
-        oscA.type = 'sine';
-        oscB.type = 'sine';
-        oscA.frequency.setValueAtTime(440, now);
-        oscB.frequency.setValueAtTime(480, now);
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.08, now + 0.05);
-        gain.gain.setValueAtTime(0.08, now + 0.85);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
-        oscA.connect(gain);
-        oscB.connect(gain);
-        gain.connect(ctx.destination);
-        oscA.start(now);
-        oscB.start(now);
-        oscA.stop(now + 1.0);
-        oscB.stop(now + 1.0);
-      } catch {
-        // ignore Web Audio errors
-      }
-    };
-    playToneBurst();
-    ringFallbackTimerRef.current = window.setInterval(() => {
-      if (
-        !isActivelyRingingRef.current ||
-        !soundNotifsRef.current ||
-        !pageVisibleRef.current ||
-        !ringAudioCallIdRef.current ||
-        incomingCallRef.current?.callId !== ringAudioCallIdRef.current ||
-        !isIncomingCallRinging(incomingCallRef.current, currentUid)
-      ) {
-        stopFallbackRing();
-        return;
-      }
-      playToneBurst();
-    }, 2400);
-  }, [currentUid, stopFallbackRing]);
-
-  const ensureRingAudio = useCallback((): HTMLAudioElement => {
-    if (ringAudioRef.current) return ringAudioRef.current;
-    const audio = new Audio(CALL_RINGTONE_URL);
-    audio.loop = true;
-    audio.volume = 0.85;
-    audio.preload = 'auto';
-    audio.addEventListener('error', () => {
-      if (isActivelyRingingRef.current && soundNotifsRef.current) {
-        startFallbackRing();
-      }
-    });
-    ringAudioRef.current = audio;
-    return audio;
-  }, [startFallbackRing]);
-
-  const stopRingback = useCallback(() => {
-    if (ringbackTimerRef.current !== null) {
-      window.clearInterval(ringbackTimerRef.current);
-      ringbackTimerRef.current = null;
-    }
-    if (ringbackFallbackTimeoutRef.current !== null) {
-      window.clearTimeout(ringbackFallbackTimeoutRef.current);
-      ringbackFallbackTimeoutRef.current = null;
-    }
-    ringbackCallIdRef.current = null;
-    ringbackOscillatorsRef.current.forEach((oscillator) => {
-      try {
-        oscillator.stop();
-        oscillator.disconnect();
-      } catch {
-        // The oscillator may have already stopped.
-      }
-    });
-    ringbackOscillatorsRef.current = [];
-    ringbackHtmlFallbackRef.current = false;
-    if (ringAudioRef.current) {
-      try {
-        ringAudioRef.current.pause();
-        ringAudioRef.current.currentTime = 0;
-        ringAudioRef.current.loop = false;
-      } catch {
-        // Ignore audio teardown errors.
-      }
-    }
-  }, []);
-
-  const stopRingtone = useCallback(() => {
-    ringAudioCallIdRef.current = null;
-    ringAudioBlockedRef.current = false;
-    stopRingback();
-    stopFallbackRing();
-    if (ringAudioRef.current) {
-      try {
-        ringAudioRef.current.pause();
-        ringAudioRef.current.currentTime = 0;
-      } catch {
-        // ignore audio teardown error
-      }
-    }
-  }, [stopFallbackRing, stopRingback]);
-
-  const startRingtone = useCallback(
-    (call: NormalizedCallRecord, options?: { restart?: boolean }) => {
-      if (
-        !call.callId ||
-        !isIncomingCallRinging(call, currentUid) ||
-        !pageVisibleRef.current ||
-        !soundNotifsRef.current
-      ) return;
-      stopRingback();
-      stopFallbackRing();
-      const audio = ensureRingAudio();
-      const isDifferentCall = ringAudioCallIdRef.current !== call.callId;
-      if (!options?.restart && !isDifferentCall && !audio.paused && !audio.ended) {
-        return;
-      }
-      ringAudioCallIdRef.current = call.callId;
-      try {
-        audio.loop = true;
-        audio.volume = 0.85;
-        if (options?.restart || isDifferentCall || audio.paused) {
-          audio.currentTime = 0;
-        }
-
-        const playPromise = audio.play();
-        if (playPromise && typeof playPromise.then === 'function') {
-          void playPromise.then(
-            () => {
-              if (ringAudioCallIdRef.current !== call.callId) return;
-              if (!pageVisibleRef.current || !isIncomingCallRinging(incomingCallRef.current, currentUid)) {
-                audio.pause();
-                audio.currentTime = 0;
-                return;
-              }
-              ringAudioBlockedRef.current = false;
-              ringUnlockedRef.current = true;
-            },
-            (err: unknown) => {
-              const errName = err instanceof Error ? err.name : '';
-              if (ringAudioCallIdRef.current !== call.callId) return;
-              if (errName === 'NotAllowedError') {
-                ringAudioBlockedRef.current = true;
-                startFallbackRing();
-              } else if (errName !== 'AbortError' && isActivelyRingingRef.current) {
-                startFallbackRing();
-              }
-            }
-          );
-        }
-
-      } catch {
-        ringAudioBlockedRef.current = true;
-      }
-    },
-    [currentUid, ensureRingAudio, startFallbackRing, stopFallbackRing, stopRingback]
-  );
-
-  const startRingback = useCallback((call: NormalizedCallRecord) => {
-    if (
-      !call.callId ||
-      !hasRingingParticipant(call) ||
-      !pageVisibleRef.current ||
-      !soundNotifsRef.current
-    ) return;
-    if (ringbackCallIdRef.current === call.callId && ringbackTimerRef.current !== null) return;
-    stopRingback();
-    ringbackCallIdRef.current = call.callId;
-
-    stopFallbackRing();
-
-    const playRingbackBurst = async () => {
-      try {
-        if (
-          ringbackCallIdRef.current !== call.callId ||
-          !hasRingingParticipant(call) ||
-          !pageVisibleRef.current ||
-          !soundNotifsRef.current
-        ) return;
-
-        const AudioCtx =
-          window.AudioContext ||
-          (window as typeof window & {
-            webkitAudioContext?: typeof AudioContext;
-          }).webkitAudioContext;
-
-        if (!AudioCtx) return;
-
-        let ctx = ringAudioCtxRef.current;
-
-        if (!ctx || ctx.state === 'closed') {
-          ctx = new AudioCtx();
-          ringAudioCtxRef.current = ctx;
-        }
-
-        if (ctx.state === 'suspended') {
-          await ctx.resume();
-        }
-
-        if (
-          ringbackCallIdRef.current !== call.callId ||
-          !hasRingingParticipant(call) ||
-          !pageVisibleRef.current ||
-          !soundNotifsRef.current
-        ) return;
-
-        if (ctx.state !== 'running') {
-          ringbackHtmlFallbackRef.current = true;
-          const fallbackAudio = ensureRingAudio();
-          fallbackAudio.loop = true;
-          fallbackAudio.volume = 0.85;
-          fallbackAudio.currentTime = 0;
-          await fallbackAudio.play().catch(() => {});
-          if (
-            ringbackCallIdRef.current !== call.callId ||
-            !hasRingingParticipant(call) ||
-            !pageVisibleRef.current ||
-            !soundNotifsRef.current
-          ) {
-            fallbackAudio.pause();
-            fallbackAudio.currentTime = 0;
-            fallbackAudio.loop = false;
-            ringbackHtmlFallbackRef.current = false;
-            return;
-          }
-          ringbackFallbackTimeoutRef.current = window.setTimeout(() => {
-            ringbackFallbackTimeoutRef.current = null;
-            if (!ringbackHtmlFallbackRef.current) return;
-            fallbackAudio.pause();
-            fallbackAudio.currentTime = 0;
-            fallbackAudio.loop = false;
-            ringbackHtmlFallbackRef.current = false;
-          }, 2000);
-          return;
-        }
-
-        const now = ctx.currentTime;
-        const gain = ctx.createGain();
-
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.12, now + 0.04);
-        gain.gain.setValueAtTime(0.12, now + 1.8);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 2);
-
-        gain.connect(ctx.destination);
-
-        const oscillators = [440, 480].map((frequency) => {
-          const oscillator = ctx.createOscillator();
-
-          oscillator.type = 'sine';
-          oscillator.frequency.setValueAtTime(frequency, now);
-          oscillator.connect(gain);
-
-          oscillator.onended = () => {
-            ringbackOscillatorsRef.current =
-              ringbackOscillatorsRef.current.filter(
-                (item) => item !== oscillator
-              );
-
-            oscillator.disconnect();
-          };
-
-          oscillator.start(now);
-          oscillator.stop(now + 2);
-
-          return oscillator;
-        });
-
-        ringbackOscillatorsRef.current.push(...oscillators);
-      } catch (error) {
-        console.error('[RINGBACK] Playback error:', error);
-      }
-    };
-
-    void playRingbackBurst();
-
-    ringbackTimerRef.current = window.setInterval(() => {
-      if (
-        ringbackCallIdRef.current !== call.callId ||
-        !hasRingingParticipant(call) ||
-        !pageVisibleRef.current ||
-        !soundNotifsRef.current
-      ) {
-        stopRingback();
-        return;
-      }
-
-      void playRingbackBurst();
-    }, 6000);
-  }, [ensureRingAudio, stopFallbackRing, stopRingback]);
-
-  const isIncomingRinging = Boolean(incomingCallForUi && isPageVisible);
-  const incomingRingingParticipantStatus = incomingCall?.participants.find(
-    (participant) => participant.firebaseUid === currentUid
-  )?.status;
-  const incomingRingingCallId = isIncomingRinging ? incomingCall?.callId || null : null;
-
-
-  // Pre-unlock ringtone element on first user interaction anywhere so async incoming socket calls ring immediately
-  useEffect(() => {
-    if (!authReady || !firebaseUser || ringUnlockedRef.current) return;
-    const unlockAudioOnGesture = () => {
-      if (ringUnlockedRef.current || isActivelyRingingRef.current) return;
-      try {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = ringAudioCtxRef.current || new AudioCtx();
-          ringAudioCtxRef.current = ctx;
-          if (ctx.state === 'suspended') {
-            void ctx.resume().catch(() => {});
-          }
-        }
-      } catch {
-        // ignore
-      }
-      const audio = ensureRingAudio();
-      if (!audio.paused || isActivelyRingingRef.current) {
-        ringUnlockedRef.current = true;
-        return;
-      }
-      audio.volume = 0;
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.then === 'function') {
-        void playPromise.then(
-          () => {
-            ringUnlockedRef.current = true;
-            if (!isActivelyRingingRef.current) {
-              audio.pause();
-              audio.currentTime = 0;
-            }
-            audio.volume = 0.85;
-          },
-          () => {
-            audio.volume = 0.85;
-          }
-        );
-      }
-    };
-    document.addEventListener('pointerdown', unlockAudioOnGesture, { capture: true, passive: true });
-    document.addEventListener('keydown', unlockAudioOnGesture, { capture: true, passive: true });
-    return () => {
-      document.removeEventListener('pointerdown', unlockAudioOnGesture, true);
-      document.removeEventListener('keydown', unlockAudioOnGesture, true);
-    };
-  }, [authReady, ensureRingAudio, firebaseUser]);
-
-  const ringtoneCallId = incomingCall?.callId || activeCall?.call.callId || null;
-  const ringtoneCall = ringtoneCallId
-    ? activeCallsById[ringtoneCallId] ||
-      (incomingCall?.callId === ringtoneCallId
-        ? incomingCall
-        : activeCall?.call.callId === ringtoneCallId
-          ? activeCall.call
-          : null)
-    : null;
-  const ringingActiveCall = ringtoneCall
-    ? {
-        call_id: ringtoneCall.callId,
-        status: ringtoneCall.status,
-        ring_expires_at: ringtoneCall.ringExpiresAt,
-        participants: ringtoneCall.participants
-      }
-    : null;
-  const selfParticipant = ringingActiveCall?.participants.find(
-    (participant) => participant.firebaseUid === currentUid
-  );
-
-  useEffect(() => {
-    const expiresAt = ringingActiveCall?.ring_expires_at
-      ? Date.parse(ringingActiveCall.ring_expires_at)
-      : 0;
-    const shouldRing =
-      ringingActiveCall?.status === 'ringing' &&
-      selfParticipant?.status === 'ringing' &&
-      Date.now() < expiresAt &&
-      collabSettings.soundNotifs &&
-      isPageVisible;
-    const transition = `${ringingActiveCall?.status || ''}:${selfParticipant?.status || ''}:${ringingActiveCall?.ring_expires_at || ''}`;
-
-    if (ringingActiveCall?.call_id && loggedRingTransitionsRef.current.get(ringingActiveCall.call_id) !== transition) {
-      loggedRingTransitionsRef.current.set(ringingActiveCall.call_id, transition);
-      console.info('[call-state]', {
-        callId: ringingActiveCall.call_id,
-        event: 'ringtone-state',
-        status: ringingActiveCall.status,
-        ring_expires_at: ringingActiveCall.ring_expires_at
-      });
-    }
-
-    const activeSession = activeCallRef.current;
-    const ringingCall = ringingActiveCall?.call_id
-      ? activeCallsByIdRef.current[ringingActiveCall.call_id] ||
-        (incomingCallRef.current?.callId === ringingActiveCall.call_id
-          ? incomingCallRef.current
-          : activeSession && activeSession.call.callId === ringingActiveCall.call_id
-            ? activeSession.call
-            : null)
-      : null;
-    if (!shouldRing || !ringingActiveCall?.call_id || !ringingCall) {
-      isActivelyRingingRef.current = false;
-      stopRingtone();
-      return;
-    }
-
-    const leaseKey = `collab.call.ringtone.${ringingActiveCall.call_id}`;
-    const claimLease = () => {
-      try {
-        const existing = JSON.parse(localStorage.getItem(leaseKey) || 'null') as
-          | { owner?: unknown; expiresAt?: unknown }
-          | null;
-        if (
-          existing &&
-          existing.owner !== RINGTONE_TAB_ID &&
-          Number(existing.expiresAt) > Date.now()
-        ) return false;
-        localStorage.setItem(leaseKey, JSON.stringify({
-          owner: RINGTONE_TAB_ID,
-          expiresAt: Date.now() + 7000
-        }));
-        const confirmed = JSON.parse(localStorage.getItem(leaseKey) || 'null') as
-          | { owner?: unknown }
-          | null;
-        return confirmed?.owner === RINGTONE_TAB_ID;
-      } catch {
-        return true;
-      }
-    };
-    const releaseLease = () => {
-      try {
-        const current = JSON.parse(localStorage.getItem(leaseKey) || 'null') as
-          | { owner?: unknown }
-          | null;
-        if (current?.owner === RINGTONE_TAB_ID) localStorage.removeItem(leaseKey);
-      } catch {
-        // Storage may be unavailable in private browsing contexts.
-      }
-    };
-
-    if (!claimLease()) {
-      isActivelyRingingRef.current = false;
-      stopRingtone();
-      return;
-    }
-
-    isActivelyRingingRef.current = true;
-    startRingtone(ringingCall, { restart: false });
-    let leaseTimer: number | null = null;
-    leaseTimer = window.setInterval(() => {
-      if (!claimLease()) {
-        isActivelyRingingRef.current = false;
-        stopRingtone();
-        if (leaseTimer !== null) window.clearInterval(leaseTimer);
-      }
-    }, 2500);
-
-    const retryBlockedRingtone = () => {
-      if (
-        !pageVisibleRef.current ||
-        incomingCallRef.current?.callId !== ringingActiveCall.call_id ||
-        !isIncomingCallRinging(incomingCallRef.current, currentUid)
-      ) return;
-      const audio = ringAudioRef.current;
-      if (!audio) {
-        startRingtone(ringingCall, { restart: false });
-        return;
-      }
-      if (!ringAudioBlockedRef.current && !audio.paused) return;
-      audio.volume = 0.85;
-      try {
-        void audio.play().then(
-          () => {
-            if (ringAudioCallIdRef.current !== ringingActiveCall.call_id) return;
-            if (
-              !pageVisibleRef.current ||
-              !isIncomingCallRinging(incomingCallRef.current, currentUid)
-            ) {
-              audio.pause();
-              audio.currentTime = 0;
-              return;
-            }
-            ringAudioBlockedRef.current = false;
-            ringUnlockedRef.current = true;
-          },
-          (error: unknown) => {
-            const errorName = error instanceof Error ? error.name : '';
-            if (errorName && errorName !== 'NotAllowedError' && errorName !== 'AbortError') {
-              startFallbackRing();
-            }
-          }
-        );
-      } catch {
-        ringAudioBlockedRef.current = true;
-      }
-    };
-    document.addEventListener('pointerdown', retryBlockedRingtone);
-    document.addEventListener('keydown', retryBlockedRingtone);
-
-    let expiryTimer: number | null = null;
-    const recheckExpiry = () => {
-      const remainingMs = expiresAt - Date.now();
-      if (remainingMs <= 0) {
-        isActivelyRingingRef.current = false;
-        stopRingtone();
-        releaseLease();
-        return;
-      }
-      expiryTimer = window.setTimeout(recheckExpiry, Math.min(remainingMs, 1000));
-    };
-    expiryTimer = window.setTimeout(recheckExpiry, Math.min(expiresAt - Date.now(), 1000));
-
-    return () => {
-      isActivelyRingingRef.current = false;
-      if (expiryTimer !== null) window.clearTimeout(expiryTimer);
-      if (leaseTimer !== null) window.clearInterval(leaseTimer);
-      document.removeEventListener('pointerdown', retryBlockedRingtone);
-      document.removeEventListener('keydown', retryBlockedRingtone);
-      releaseLease();
-      stopRingtone();
-    };
-  }, [
-    collabSettings.soundNotifs,
-    currentUid,
-    isPageVisible,
-    ringingActiveCall?.call_id,
-    ringingActiveCall?.status,
-    ringingActiveCall?.ring_expires_at,
-    selfParticipant?.status,
-    startFallbackRing,
-    startRingtone,
-    stopRingtone
-  ]);
-
-  const activeCallForRingbackId = activeCall?.call.callId || null;
-  const activeCallForRingbackStatus = activeCall?.call.status;
-  const activeCallForRingbackExpiry = activeCall?.call.ringExpiresAt;
-  const isActiveCallOutgoing = Boolean(activeCall?.isOutgoing);
-  const hasActiveRingingParticipant = Boolean(
-    activeCall?.call.participants.some((participant) => participant.status === 'ringing')
-  );
-
-  useEffect(() => {
-    const ringingCall = activeCallRef.current?.call;
-    const canRing =
-      ringingCall &&
-      isActiveCallOutgoing &&
-      activeCallForRingbackStatus === 'ringing' &&
-      hasActiveRingingParticipant &&
-      hasRingingParticipant(ringingCall);
-    if (canRing && ringingCall && collabSettings.soundNotifs && isPageVisible) {
-      startRingback(ringingCall);
-    } else {
-      stopRingback();
-    }
-  }, [
-    collabSettings.soundNotifs,
-    isPageVisible,
-    activeCallForRingbackId,
-    activeCallForRingbackStatus,
-    activeCallForRingbackExpiry,
-    isActiveCallOutgoing,
-    hasActiveRingingParticipant,
-    startRingback,
-    stopRingback
-  ]);
-
-  const cleanupCallState = useCallback(() => {
-    stopRingtone();
-  }, [stopRingtone]);
-
-  useEffect(() => () => {
-    stopRingtone();
-    const audioContext = ringAudioCtxRef.current;
-    ringAudioCtxRef.current = null;
-    if (audioContext && audioContext.state !== 'closed') {
-      void audioContext.close().catch(() => {});
-    }
-  }, [stopRingtone]);
-
   const markConversationRead = useCallback(async (conversationId: string) => {
     setConversations((prev) =>
       prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
@@ -1085,10 +412,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
   const markCallHistoryRead = useCallback(async (conversationId: string) => {
     try {
-      await api.patch(
-        `/messages/conversations/${encodeURIComponent(conversationId)}/calls/read`,
-        {}
-      );
+      await messageCallsApi.markHistoryRead(conversationId);
       setConversations((prev) =>
         prev.map((conversation) =>
           conversation.id === conversationId
@@ -1117,8 +441,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         const [msgRes, callRes] = await Promise.all([
           api.get(`/messages/conversations/${encodeURIComponent(conversationId)}/messages?limit=100`),
           shouldLoadCallHistory
-            ? api
-                .get(`/messages/conversations/${encodeURIComponent(conversationId)}/calls?limit=100`)
+            ? messageCallsApi
+              .getHistory(conversationId)
                 .catch(() => null)
             : Promise.resolve(null)
         ]);
@@ -1856,538 +1180,40 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     []
   );
 
-  // Socket.IO call-room membership is retained for call presence and stale-call cleanup.
-  const waitForConnectedSocket = useCallback((timeoutMs = 8000) => {
-    return new Promise<SocketIoClient>((resolve, reject) => {
-      const startMs = Date.now();
-      const poll = () => {
-        const socket = socketRef.current;
-        if (socket?.connected) {
-          resolve(socket);
-          return;
-        }
-        if (Date.now() - startMs >= timeoutMs) {
-          reject(new Error('Call signaling is unavailable.'));
-          return;
-        }
-        window.setTimeout(poll, 120);
-      };
-      poll();
-    });
-  }, []);
-
-  const joinCallRoomSocket = useCallback(
-    async (callId: string) => {
-      const socket = socketRef.current?.connected
-        ? socketRef.current
-        : await waitForConnectedSocket(6000);
-      await new Promise<void>((resolve, reject) => {
-        const timeout = window.setTimeout(() => {
-          reject(new Error('Unable to connect to the call. Please try again.'));
-        }, 10000);
-        socket.emit('call:join', callId, (rawResponse: unknown) => {
-          window.clearTimeout(timeout);
-          const response = toRecord(rawResponse);
-          if (response.success) resolve();
-          else reject(new Error(typeof response.message === 'string' ? response.message : 'Unable to join the call.'));
-        });
-      });
-    },
-    [waitForConnectedSocket]
-  );
-
-  const startCall = useCallback(
-    async (callType: 'audio' | 'video', targetConv?: Conversation | null) => {
-      const conv = targetConv || activeConversation;
-      if (!conv) {
-        setCallError('Select a conversation before starting a call.');
-        return;
-      }
-      if (activeCallRef.current || startingCallRef.current || incomingCallRef.current) return;
-
-      const seq = startCallSeqRef.current + 1;
-      startCallSeqRef.current = seq;
-      startCallCancelledRef.current = false;
-
-      const remoteParticipants = (conv.participants || [])
-        .filter((participant) => participant.firebaseUid && participant.firebaseUid !== currentUid)
-        .map((participant) => {
-          const name = participant.name || 'Teammate';
-          return {
-            firebaseUid: participant.firebaseUid || '',
-            name,
-            initials: participant.initials || getUserInitials(name),
-            profileImage: resolvePersonProfileImage(
-              participant.firebaseUid,
-              getAvatarSource(participant),
-              conv.id
-            )
-          };
-        });
-      const isGroupConv =
-        String(conv.type || '').toLowerCase() === 'group' || remoteParticipants.length > 1;
-      const primaryPartner = remoteParticipants[0];
-
-      setCallError('');
-      setIncomingCall(null);
-      setStartingCall({
-        callType,
-        conversationName: (!isGroupConv && primaryPartner?.name) || conv.name || 'Team call',
-        profileImage: !isGroupConv ? primaryPartner?.profileImage : undefined,
-        initials: !isGroupConv
-          ? primaryPartner?.initials || getUserInitials(conv.name || 'TC')
-          : getUserInitials(conv.name || 'GC'),
-        isGroup: isGroupConv,
-        participants: remoteParticipants.slice(0, 4)
-      });
-
-      let createdCall: NormalizedCallRecord | null = null;
-      try {
-        if (startCallCancelledRef.current || startCallSeqRef.current !== seq) {
-          cleanupCallState();
-          setStartingCall(null);
-          return;
-        }
-
-        let targetConvId = conv.id;
-        let res: UnknownRecord | null = null;
-        try {
-          res = (await api.post(
-            `/messages/conversations/${encodeURIComponent(targetConvId)}/calls`,
-            { callType }
-          )) as UnknownRecord;
-        } catch (err: unknown) {
-          const apiErr = err instanceof ApiError ? err : null;
-          if (apiErr?.status === 409 && apiErr.code === 'CALL_ALREADY_ACTIVE') {
-            const errorPayload = toRecord(apiErr.payload);
-            const errorData = toRecord(errorPayload.data);
-            const activeCall = enrichCallRecord(errorData.activeCall);
-            const selfParticipant = activeCall.participants.find(
-              (participant) => participant.firebaseUid === currentUid
-            );
-            if (activeCall.callId && selfParticipant?.status === 'accepted') {
-              recordCallStateVersion(activeCall);
-              const restoredSession: ActiveCallSession = {
-                call: activeCall,
-                isOutgoing: activeCall.initiatorUid === currentUid,
-                startedAtMs: activeCall.answeredAt
-                  ? Date.parse(activeCall.answeredAt)
-                  : Date.now(),
-                elapsedSeconds: 0,
-                statusText: 'Connecting…',
-                canInvite: activeCall.participants.filter((participant) =>
-                  ['ringing', 'accepted'].includes(participant.status || '')
-                ).length < 4
-              };
-              setStartingCall(null);
-              setActiveCall(restoredSession);
-              void joinCallRoomSocket(activeCall.callId).catch((error) => {
-                console.error('Unable to join existing call after start conflict:', error);
-              });
-              return;
-            }
-            if (
-              activeCall.callId &&
-              activeCall.initiatorUid !== currentUid &&
-              isIncomingCallRinging(activeCall, currentUid)
-            ) {
-              recordCallStateVersion(activeCall);
-              incomingCallRef.current = activeCall;
-              setStartingCall(null);
-              setIncomingCall(activeCall);
-              return;
-            }
-          }
-          if (apiErr?.status === 404 && (conv.type === 'direct' || conv.type === 'dm')) {
-            const partner = (conv.participants || []).find((p) => p.firebaseUid !== currentUid);
-            if (partner?.firebaseUid) {
-              const recreated = await api.post('/messages/conversations', {
-                type: 'direct',
-                projectId: conv.projectId || null,
-                memberFirebaseUids: [partner.firebaseUid]
-              });
-              const nextConv = toRecord(recreated?.data?.conversation);
-              const nextId = nextConv.conversation_id || nextConv.id;
-              if (nextId) {
-                targetConvId = String(nextId);
-                res = (await api.post(
-                  `/messages/conversations/${encodeURIComponent(targetConvId)}/calls`,
-                  { callType }
-                )) as UnknownRecord;
-                await refreshConversations();
-                selectConversation(targetConvId);
-              } else {
-                throw err;
-              }
-            } else {
-              throw err;
-            }
-          } else {
-            throw err;
-          }
-        }
-
-        const resData = toRecord(res?.data);
-        createdCall = enrichCallRecord(resData.call || res?.call || {});
-        if (!createdCall.conversationType && conv.type) {
-          createdCall.conversationType = String(conv.type).toLowerCase();
-        }
-        if (!createdCall.conversationName && (conv.name || conv.title)) {
-          createdCall.conversationName = String(conv.name || conv.title);
-        }
-
-        if (startCallCancelledRef.current || startCallSeqRef.current !== seq) {
-          cleanupCallState();
-          setStartingCall(null);
-          if (createdCall.callId) {
-            await api
-              .post(
-                `/messages/conversations/${encodeURIComponent(createdCall.conversationId)}/calls/${encodeURIComponent(createdCall.callId)}/end`,
-                {}
-              )
-              .catch(() => {});
-          }
-          return;
-        }
-
-        setStartingCall(null);
-        const initialActiveSession: ActiveCallSession = {
-          call: createdCall,
-          isOutgoing: true,
-          startedAtMs: null,
-          elapsedSeconds: 0,
-          statusText: 'Ringing…',
-          canInvite: createdCall.participants.length < 4
-        };
-        setActiveCall(initialActiveSession);
-
-        try {
-          await joinCallRoomSocket(createdCall.callId);
-        } catch (error) {
-          console.error('Call started, but call-room signaling could not connect:', error);
-        }
-        const currentSession = activeCallRef.current as ActiveCallSession | null;
-        if (!currentSession || currentSession.call.callId !== createdCall.callId) {
-          return;
-        }
-
-        setActiveCall((previous) => {
-          if (!previous || previous.call.callId !== createdCall?.callId) return previous;
-          const keepAccepted = isCallStatusConnected(previous.call.status);
-          const refreshedCall: NormalizedCallRecord = {
-            ...createdCall,
-            ...previous.call,
-            status: keepAccepted ? previous.call.status : createdCall.status,
-            participants: previous.call.participants
-          };
-          return {
-            ...previous,
-            call: refreshedCall
-          };
-        });
-
-      } catch (err: unknown) {
-        const wasCancelled = startCallCancelledRef.current || startCallSeqRef.current !== seq;
-        setStartingCall(null);
-        if (createdCall?.callId && !wasCancelled) {
-          const currentSession = activeCallRef.current as ActiveCallSession | null;
-          if (currentSession?.call.callId !== createdCall.callId) {
-            setActiveCall({
-              call: createdCall,
-              isOutgoing: true,
-              startedAtMs: null,
-              elapsedSeconds: 0,
-              statusText: 'Ringing…',
-              canInvite: createdCall.participants.length < 4
-            });
-          }
-          console.error('Call was created, but local setup did not complete:', err);
-          return;
-        }
-        cleanupCallState();
-        setActiveCall(null);
-        if (!wasCancelled) {
-          setCallError(getErrorMessage(err, 'Unable to start the call.'));
-        }
-      }
-    },
-    [
-      activeConversation,
-      cleanupCallState,
-      currentUid,
-      enrichCallRecord,
-      joinCallRoomSocket,
-      recordCallStateVersion,
-      refreshConversations,
-      resolvePersonProfileImage,
-      selectConversation,
-      setActiveCall,
-      setIncomingCall
-    ]
-  );
-
-  const acceptIncomingCall = useCallback(async () => {
-    const incoming = incomingCallRef.current;
-    if (!incoming || acceptingCallRef.current) return;
-    if (!isIncomingCallRinging(incoming, currentUid)) {
-      incomingCallRef.current = null;
-      setIncomingCall(null);
-      stopRingtone();
-      return;
-    }
-    acceptingCallRef.current = true;
-    incomingCallRef.current = null;
-    setIncomingCall(null);
-    stopRingtone();
-    setCallError('');
-    let acceptedCallId: string | null = null;
-    try {
-      const res = await api.post(
-        `/messages/conversations/${encodeURIComponent(incoming.conversationId)}/calls/${encodeURIComponent(incoming.callId)}/accept`,
-        {}
-      );
-      acceptedCallId = incoming.callId;
-      const responseCall = toRecord(res?.data?.call);
-      const call = enrichCallRecord({
-        ...incoming,
-        ...responseCall,
-        conversation_type:
-          responseCall.conversation_type || incoming.conversationType || undefined,
-        status: 'accepted',
-        participants: responseCall.participants || res?.data?.participants || incoming.participants
-      });
-      setIncomingCall(null);
-      setActiveCall({
-        call,
-        isOutgoing: false,
-        startedAtMs: Date.now(),
-        elapsedSeconds: 0,
-        statusText: 'Connecting…',
-        canInvite: call.participants.length < 4
-      });
-      try {
-        await joinCallRoomSocket(call.callId);
-      } catch (error) {
-        console.error('Call accepted, but call-room signaling could not connect:', error);
-      }
-    } catch (err: unknown) {
-      if (acceptedCallId !== null) {
-        console.error('Call was accepted, but local setup did not complete:', err);
-        return;
-      }
-      cleanupCallState();
-      setIncomingCall(null);
-      setActiveCall(null);
-      try {
-        await api.post(`/messages/calls/${encodeURIComponent(incoming.callId)}/leave`, {});
-      } catch (leaveError) {
-        if (acceptedCallId === null && isMissingCallParticipantError(leaveError)) {
-          try {
-            await api.post(
-              `/messages/conversations/${encodeURIComponent(incoming.conversationId)}/calls/${encodeURIComponent(incoming.callId)}/decline`,
-              {}
-            );
-          } catch (cleanupError) {
-            console.error('Unable to release call invitation after accepting failed:', {
-              callId: incoming.callId,
-              cleanupError
-            });
-          }
-        } else {
-          console.error('Unable to leave the call after call acceptance failed:', {
-            callId: incoming.callId,
-            leaveError
-          });
-        }
-      }
-      setCallError(getErrorMessage(err, 'Unable to answer the call.'));
-    } finally {
-      acceptingCallRef.current = false;
-    }
-  }, [
-    cleanupCallState,
-    currentUid,
-    enrichCallRecord,
+  const {
     joinCallRoomSocket,
+    startCall,
+    acceptIncomingCall,
+    declineIncomingCall,
+    joinOngoingCall,
+    hangUpCall,
+    inviteToCall
+  } = useCallWorkflow({
+    currentUid,
+    activeConversation,
+    conversationsRef,
+    activeConversationIdRef,
+    activeCallRef,
+    incomingCallRef,
+    startingCallRef,
+    startCallSeqRef,
+    startCallCancelledRef,
+    acceptingCallRef,
+    joiningCallRef,
+    socketRef,
+    setStartingCall,
+    setCallError,
     setActiveCall,
     setIncomingCall,
-    stopRingtone
-  ]);
-
-  const declineIncomingCall = useCallback(async () => {
-    const incoming = incomingCallRef.current;
-    if (!incoming) return;
-    incomingCallRef.current = null;
-    stopRingtone();
-    cleanupCallState();
-    setActiveCall(null);
-    setIncomingCall(null);
-    try {
-      await api.post(
-        `/messages/conversations/${encodeURIComponent(incoming.conversationId)}/calls/${encodeURIComponent(incoming.callId)}/decline`,
-        {}
-      );
-    } catch (error: unknown) {
-      if (isInactiveCallError(error)) return;
-      showDashboardToast(
-        getErrorMessage(error, 'Unable to tell other participants you declined.'),
-        'error'
-      );
-    }
-  }, [cleanupCallState, setActiveCall, setIncomingCall, showDashboardToast, stopRingtone]);
-
-  const joinOngoingCall = useCallback(
-    async (targetCall: NormalizedCallRecord) => {
-      if (activeCallRef.current || joiningCallRef.current) return;
-      const convType = String(
-        targetCall.conversationType ||
-          conversationsRef.current.find((c) => c.id === targetCall.conversationId)?.type ||
-          ''
-      ).toLowerCase();
-      if (convType !== 'group') {
-        setCallError('Joining an ongoing call is only available in group conversations.');
-        return;
-      }
-      joiningCallRef.current = true;
-      stopRingtone();
-      setCallError('');
-      let joinedCallId: string | null = null;
-      try {
-        const res = await api.post(
-          `/messages/conversations/${encodeURIComponent(targetCall.conversationId)}/calls/${encodeURIComponent(targetCall.callId)}/join`,
-          {}
-        );
-        joinedCallId = targetCall.callId;
-        const responseCall = toRecord(res?.data?.call);
-        const call = enrichCallRecord({
-          ...targetCall,
-          ...responseCall,
-          conversation_type:
-            responseCall.conversation_type || targetCall.conversationType || 'group',
-          participants:
-            res?.data?.participants || responseCall.participants || targetCall.participants
-        });
-        setIncomingCall(null);
-        setActiveCall({
-          call,
-          isOutgoing: false,
-          startedAtMs: Date.now(),
-          elapsedSeconds: 0,
-          statusText: 'Connecting…',
-          canInvite: call.participants.length < 4
-        });
-        try {
-          await joinCallRoomSocket(call.callId);
-        } catch (error) {
-          console.error('Call joined, but call-room signaling could not connect:', error);
-        }
-      } catch (err: unknown) {
-        if (joinedCallId !== null) {
-          console.error('Call was joined, but local setup did not complete:', err);
-          return;
-        }
-        cleanupCallState();
-        setActiveCall(null);
-        if (activeConversationIdRef.current === targetCall.conversationId) {
-          void fetchConversationThread(targetCall.conversationId);
-        }
-        setCallError(getErrorMessage(err, 'Unable to join the call.'));
-      } finally {
-        joiningCallRef.current = false;
-      }
-    },
-    [
-      cleanupCallState,
-      enrichCallRecord,
-      fetchConversationThread,
-      joinCallRoomSocket,
-      setActiveCall,
-      setIncomingCall,
-      stopRingtone
-    ]
-  );
-
-  const hangUpCall = useCallback(async () => {
-    const cur = activeCallRef.current;
-    if (!cur) {
-      // Handle cancelling while still acquiring media / starting outgoing call
-      startCallCancelledRef.current = true;
-      startCallSeqRef.current += 1;
-      cleanupCallState();
-      setStartingCall(null);
-      return;
-    }
-    const { call } = cur;
-    cleanupCallState();
-    setActiveCall(null);
-    setStartingCall(null);
-    try {
-      const otherAcceptedCount = call.participants.filter(
-        (participant) =>
-          participant.firebaseUid !== currentUid &&
-          String(participant.status || '').toLowerCase() === 'accepted'
-      ).length;
-      if (!isMultiPartyCall(call) || call.status === 'ringing' || otherAcceptedCount <= 1) {
-        await api.post(
-          `/messages/conversations/${encodeURIComponent(call.conversationId)}/calls/${encodeURIComponent(call.callId)}/end`,
-          {}
-        );
-      } else {
-        await api.post(`/messages/calls/${encodeURIComponent(call.callId)}/leave`, {});
-      }
-      try {
-        socketRef.current?.emit('call:leave', call.callId);
-      } catch (error) {
-        console.error('Unable to leave the call signaling room:', error);
-      }
-      if (activeConversationIdRef.current === call.conversationId) {
-        void fetchConversationThread(call.conversationId);
-      }
-    } catch (error: unknown) {
-      if (isInactiveCallError(error)) {
-        if (activeConversationIdRef.current === call.conversationId) {
-          void fetchConversationThread(call.conversationId);
-        }
-        return;
-      }
-      showDashboardToast(
-        getErrorMessage(error, 'Could not notify other participants that you left the call.'),
-        'error'
-      );
-    }
-  }, [cleanupCallState, currentUid, fetchConversationThread, setActiveCall, showDashboardToast]);
-
-  const inviteToCall = useCallback(
-    async (participantUids: string[]) => {
-      const cur = activeCallRef.current;
-      if (!cur || !participantUids.length) return;
-      try {
-        const res = await api.post(
-          `/messages/conversations/${encodeURIComponent(cur.call.conversationId)}/calls/${encodeURIComponent(cur.call.callId)}/invite`,
-          {
-            projectId: cur.call.projectId || null,
-            participantFirebaseUids: participantUids
-          }
-        );
-        const updatedCall = res?.data?.call ? enrichCallRecord(res.data.call) : null;
-        if (updatedCall) {
-          setActiveCall((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  call: updatedCall,
-                  canInvite: updatedCall.participants.length < 4
-                }
-              : null
-          );
-        }
-        showDashboardToast('Call invitation sent.', 'success');
-      } catch (err: unknown) {
-        showDashboardToast(getErrorMessage(err, 'Unable to invite teammates.'), 'error');
-      }
-    },
-    [enrichCallRecord, setActiveCall, showDashboardToast]
-  );
+    cleanupCallState,
+    refreshConversations,
+    selectConversation,
+    fetchConversationThread,
+    enrichCallRecord,
+    recordCallStateVersion,
+    resolvePersonProfileImage,
+    showDashboardToast
+  });
 
   // Expiry timer for incoming and outgoing ringing calls, keyed by call_id.
   const activeCallId = activeCall?.call.callId || null;
@@ -2399,6 +1225,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     .map((participant) => participant.firebaseUid)
     .sort()
     .join(',');
+  const incomingRingingParticipantStatus = incomingCall?.participants.find(
+    (participant) => participant.firebaseUid === currentUid
+  )?.status;
 
   useEffect(() => {
     if (!isPageVisible) return;
@@ -2454,10 +1283,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
       void (async () => {
         try {
-          await api.post(
-            `/messages/conversations/${encodeURIComponent(conversationId)}/calls/${encodeURIComponent(callId)}/missed`,
-            {}
-          );
+          await messageCallsApi.markMissed(conversationId, callId);
           if (cancelled || activeCallRef.current?.call.callId !== callId) return;
           cleanupCallState();
           setActiveCall(null);
@@ -2494,7 +1320,6 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     cleanupCallState,
     currentUid,
     fetchConversationThread,
-    incomingRingingCallId,
     incomingCall?.status,
     incomingCall?.ringExpiresAt,
     incomingRingingParticipantStatus,
@@ -2535,17 +1360,24 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     const versionsAtRequest = new Map(callStateVersionsRef.current);
     const recentConversationId = activeConversationIdRef.current;
     const reconciliation = Promise.all([
-      api.get('/messages/calls/active'),
+      messageCallsApi.getActive(),
       recentConversationId
-        ? api.get(`/messages/conversations/${encodeURIComponent(recentConversationId)}/calls?limit=100`).catch(() => null)
+        ? messageCallsApi.getHistory(recentConversationId).catch(() => null)
         : Promise.resolve(null)
     ])
       .then(([response, recentResponse]) => {
         if (!pageVisibleRef.current) return;
+        const recentCallsById = new Map<string, NormalizedCallRecord>();
         if (recentResponse && activeConversationIdRef.current === recentConversationId) {
           const recentCalls: NormalizedCallRecord[] = Array.isArray(recentResponse?.data?.calls)
             ? recentResponse.data.calls.map(enrichCallRecord)
             : [];
+          for (const call of recentCalls) {
+            if (call.callId && !isOlderCallState(call.callId, call.stateVersion)) {
+              recordCallStateVersion(call);
+              recentCallsById.set(call.callId, call);
+            }
+          }
           setCallHistory(recentCalls);
         }
         const calls: NormalizedCallRecord[] = Array.isArray(response?.data?.calls)
@@ -2575,10 +1407,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 }
               : previous);
           } else if (
+            ['ended', 'missed', 'declined'].includes(
+              recentCallsById.get(currentId)?.status || ''
+            ) &&
             currentId === activeIdAtRequest &&
             startCallSeqRef.current === startSequenceAtRequest &&
-            (callStateVersionsRef.current.get(currentId) ?? 0) <=
-              (versionsAtRequest.get(currentId) ?? 0) &&
             !startingCallRef.current
           ) {
             cleanupCallState();
@@ -2659,6 +1492,54 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setIncomingCall
   ]);
 
+  const socketCallbacksRef = useRef({
+    cleanupCallState,
+    enrichCallRecord,
+    fetchConversationThread,
+    isOlderCallState,
+    joinCallRoomSocket,
+    markCallHistoryRead,
+    markConversationRead,
+    reconcileActiveCalls,
+    refreshConversations,
+    selectConversation,
+    setActiveCall,
+    setIncomingCall,
+    setMessagesUnreadCount
+  });
+
+  useEffect(() => {
+    socketCallbacksRef.current = {
+      cleanupCallState,
+      enrichCallRecord,
+      fetchConversationThread,
+      isOlderCallState,
+      joinCallRoomSocket,
+      markCallHistoryRead,
+      markConversationRead,
+      reconcileActiveCalls,
+      refreshConversations,
+      selectConversation,
+      setActiveCall,
+      setIncomingCall,
+      setMessagesUnreadCount
+    };
+  }, [
+    cleanupCallState,
+    enrichCallRecord,
+    fetchConversationThread,
+    isOlderCallState,
+    joinCallRoomSocket,
+    markCallHistoryRead,
+    markConversationRead,
+    reconcileActiveCalls,
+    refreshConversations,
+    selectConversation,
+    setActiveCall,
+    setIncomingCall,
+    setMessagesUnreadCount
+  ]);
+
   // Clear call/presence state when signed out so no stale online indicator persists
   useEffect(() => {
     const unsubscribeAuth = onIdTokenChanged(firebaseAuth, (user) => {
@@ -2678,21 +1559,27 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, [cleanupCallState, setActiveCall, setIncomingCall]);
 
   // Initial load + Presence Heartbeat + Socket.IO connection
+  const authenticatedUid = firebaseUser?.uid || '';
   useEffect(() => {
-    if (!authReady || !firebaseUser) return;
+    if (!authReady || !authenticatedUid) return;
     let cancelled = false;
     let presenceTimer: number | null = null;
     let conversationsRefreshTimer: number | null = null;
     let tokenRefreshedOnce = false;
 
     const unsubscribeToken = onIdTokenChanged(firebaseAuth, (user) => {
-      if (!user) {
+      if (!user || user.uid !== authenticatedUid) {
         latestIdTokenRef.current = '';
         return;
       }
       void user.getIdToken().then(
         (token) => {
-          if (!cancelled) latestIdTokenRef.current = token;
+          if (cancelled || firebaseAuth.currentUser?.uid !== authenticatedUid) return;
+          latestIdTokenRef.current = token;
+          const socket = socketRef.current;
+          if (!socket) return;
+          socket.auth = { token };
+          if (!socket.connected && socket.active === false) socket.connect();
         },
         () => {}
       );
@@ -2700,16 +1587,20 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     void Promise.resolve().then(() => {
       if (!cancelled) {
-        return refreshConversations({ selectLatest: true });
+        return socketCallbacksRef.current.refreshConversations({ selectLatest: true });
       }
       return undefined;
     }).catch(() => {});
 
     const sendPresence = (isOnline: boolean) => {
-      if (!firebaseUser) return;
-      void firebaseUser.getIdToken().then(
+      const user = firebaseAuth.currentUser;
+      if (!user || user.uid !== authenticatedUid) return;
+      void user.getIdToken().then(
         (token) => {
+          if (cancelled || firebaseAuth.currentUser?.uid !== authenticatedUid) return;
           latestIdTokenRef.current = token;
+          const socket = socketRef.current;
+          if (socket) socket.auth = { token };
         },
         () => {}
       );
@@ -2718,11 +1609,11 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     sendPresence(true);
     presenceTimer = window.setInterval(() => {
-      if (!cancelled) sendPresence(true);
+      if (!cancelled && document.visibilityState === 'visible') sendPresence(true);
     }, 25000);
     conversationsRefreshTimer = window.setInterval(() => {
       if (!cancelled && document.visibilityState === 'visible') {
-        void refreshConversations({ silent: true });
+        void socketCallbacksRef.current.refreshConversations({ silent: true });
       }
     }, 45000);
 
@@ -2732,65 +1623,27 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       pageVisibleRef.current = isVisible;
       setIsPageVisible(isVisible);
       if (!isVisible) {
-        stopRingtone();
-        stopRingback();
         return;
       }
       sendPresence(true);
-      void refreshConversations({ silent: true });
-      void reconcileActiveCalls();
+      void socketCallbacksRef.current.refreshConversations({ silent: true });
+      void socketCallbacksRef.current.reconcileActiveCalls();
     };
 
     const handlePageHide = () => {
       pageVisibleRef.current = false;
       setIsPageVisible(false);
-      stopRingtone();
-      stopRingback();
-      const token = latestIdTokenRef.current;
-      const socket = socketRef.current;
-      const activeSession = activeCallRef.current;
-      if (activeSession?.call?.callId && token) {
-        const curCall = activeSession.call;
-        const otherAcceptedCount = curCall.participants.filter(
-          (participant) =>
-            participant.firebaseUid !== firebaseUser.uid &&
-            String(participant.status || '').toLowerCase() === 'accepted'
-        ).length;
-        const path =
-          !isMultiPartyCall(curCall) || curCall.status === 'ringing' || otherAcceptedCount <= 1
-            ? `/messages/conversations/${encodeURIComponent(curCall.conversationId)}/calls/${encodeURIComponent(curCall.callId)}/end`
-            : `/messages/calls/${encodeURIComponent(curCall.callId)}/leave`;
-        void fetch(`${apiBaseUrl}/api${path}`, {
-          method: 'POST',
-          keepalive: true,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          },
-          body: '{}'
-        }).catch(() => {});
-        socket?.emit('call:leave', curCall.callId);
-      }
-      void markCurrentUserOffline({
-        keepalive: true,
-        socketId: socket?.id || null,
-        token
-      }).catch(() => {});
-      socket?.disconnect();
     };
 
-    const handlePageShow = (event: PageTransitionEvent) => {
-      const isVisible = document.visibilityState === 'visible';
-      pageVisibleRef.current = isVisible;
-      setIsPageVisible(isVisible);
-      if (event.persisted && !cancelled) {
-        sendPresence(true);
-        if (socketRef.current && !socketRef.current.connected) {
-          socketRef.current.connect();
-        }
-        void refreshConversations({ silent: true });
-        void reconcileActiveCalls();
-      }
+    const handlePageShow = () => {
+      if (cancelled) return;
+      pageVisibleRef.current = true;
+      setIsPageVisible(true);
+      sendPresence(true);
+      const socket = socketRef.current;
+      if (socket && !socket.connected && socket.active === false) socket.connect();
+      void socketCallbacksRef.current.refreshConversations({ silent: true });
+      void socketCallbacksRef.current.reconcileActiveCalls();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -2801,32 +1654,58 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       try {
         await loadSocketIoClient();
         if (cancelled || !window.io) return;
-        const token = await firebaseUser.getIdToken();
-        if (cancelled) return;
+        const user = firebaseAuth.currentUser;
+        if (!user || user.uid !== authenticatedUid) return;
+        const token = await user.getIdToken();
+        if (cancelled || firebaseAuth.currentUser?.uid !== authenticatedUid) return;
         latestIdTokenRef.current = token;
         const socket = window.io(apiBaseUrl, {
           auth: { token },
           autoConnect: false,
           reconnection: true,
           reconnectionAttempts: Infinity,
-          transports: ['polling', 'websocket'],
+          transports: ['websocket', 'polling'],
           tryAllTransports: true
         });
         socketRef.current = socket;
 
+        const refreshSocketAuth = async (forceRefresh: boolean, reconnectAfterRefresh = false) => {
+          const currentUser = firebaseAuth.currentUser;
+          if (!currentUser || currentUser.uid !== authenticatedUid) return;
+          try {
+            const freshToken = await currentUser.getIdToken(forceRefresh);
+            if (cancelled || socketRef.current !== socket) return;
+            latestIdTokenRef.current = freshToken;
+            socket.auth = { token: freshToken };
+            if (reconnectAfterRefresh || (!socket.connected && socket.active === false)) {
+              socket.connect();
+            }
+          } catch (error) {
+            console.error('[messages-socket] token refresh failed', {
+              uid: authenticatedUid,
+              message: error instanceof Error ? error.message : String(error)
+            });
+          }
+        };
+
         socket.on('connect', () => {
+          tokenRefreshedOnce = false;
+          console.info('[messages-socket] connected', {
+            uid: authenticatedUid,
+            socketId: socket.id
+          });
           sendPresence(true);
-          void reconcileActiveCalls();
+          void socketCallbacksRef.current.reconcileActiveCalls();
           const conversationId = activeConversationIdRef.current;
           if (conversationId) socket.emit('conversation:join', conversationId);
           const currentCall = activeCallRef.current;
           if (
             currentCall?.call.participants.some(
               (participant) =>
-                participant.firebaseUid === firebaseUser.uid && participant.status === 'accepted'
+                participant.firebaseUid === authenticatedUid && participant.status === 'accepted'
             )
           ) {
-            joinCallRoomSocket(currentCall.call.callId)
+            socketCallbacksRef.current.joinCallRoomSocket(currentCall.call.callId)
               .catch((error) => {
                 console.error('Unable to restore call presence after reconnect:', error);
               });
@@ -2835,17 +1714,48 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
         socket.on('connect_error', async (rawErr: unknown) => {
           const err = toRecord(rawErr);
+          console.warn('[messages-socket] connect_error', {
+            uid: authenticatedUid,
+            message: String(err.message || 'Unknown connection error'),
+            description: err.description
+          });
           if (!tokenRefreshedOnce && /auth|token|expired/i.test(String(err.message || ''))) {
             tokenRefreshedOnce = true;
-            try {
-              const freshToken = await firebaseUser.getIdToken(true);
-              latestIdTokenRef.current = freshToken;
-              socket.auth = { token: freshToken };
-              socket.connect();
-            } catch {
-              // ignore
-            }
+            await refreshSocketAuth(true, true);
           }
+        });
+
+        socket.on('disconnect', (reason: unknown) => {
+          console.info('[messages-socket] disconnected', {
+            uid: authenticatedUid,
+            socketId: socket.id,
+            reason: String(reason)
+          });
+          if (reason === 'io server disconnect') void refreshSocketAuth(true);
+        });
+
+        socket.io.on('reconnect_attempt', (attempt: unknown) => {
+          console.info('[messages-socket] reconnect attempt', {
+            uid: authenticatedUid,
+            attempt
+          });
+        });
+        socket.io.on('reconnect', (attempt: unknown) => {
+          console.info('[messages-socket] reconnected', {
+            uid: authenticatedUid,
+            attempt
+          });
+        });
+        socket.io.on('reconnect_error', (error: unknown) => {
+          console.warn('[messages-socket] reconnect error', {
+            uid: authenticatedUid,
+            message: error instanceof Error ? error.message : String(error)
+          });
+        });
+        socket.io.on('reconnect_failed', () => {
+          console.error('[messages-socket] reconnection attempts exhausted', {
+            uid: authenticatedUid
+          });
         });
 
         socket.on('presence:updated', (rawPayload: unknown) => {
@@ -2921,7 +1831,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           if (!cid) return;
           setConversations((prev) => prev.filter((c) => c.id !== cid));
           if (activeConversationIdRef.current === cid) {
-            selectConversation(null);
+            socketCallbacksRef.current.selectConversation(null);
           }
         });
 
@@ -2943,7 +1853,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             payload.sender_firebase_uid || payload.senderFirebaseUid || ''
           );
           const messageKey = String(payload.client_message_id || payload.message_id || '');
-          if (!conversationId || !messageKey || senderUid === firebaseUser.uid) return;
+          if (!conversationId || !messageKey || senderUid === authenticatedUid) return;
 
           const viewingThisThread =
             activeViewRef.current === 'Messages' && activeConversationIdRef.current === conversationId;
@@ -2965,7 +1875,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
               };
             });
             if (!foundConversation) {
-              refreshConversations({ selectLatest: false, silent: true }).catch(() => {});
+              socketCallbacksRef.current.refreshConversations({ selectLatest: false, silent: true }).catch(() => {});
             }
             return next.sort(
               (a, b) =>
@@ -2997,12 +1907,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           const unreadKey = msg.clientMessageId || msg.id;
           const shouldIncrementUnread =
             !viewingThisThread &&
-            msg.senderFirebaseUid !== firebaseUser.uid &&
+            msg.senderFirebaseUid !== authenticatedUid &&
             Boolean(unreadKey) &&
             !seenUnreadMessageIdsRef.current.has(unreadKey);
           if (shouldIncrementUnread) {
             seenUnreadMessageIdsRef.current.add(unreadKey);
-            setMessagesUnreadCount((prevCount) => prevCount + 1);
+            socketCallbacksRef.current.setMessagesUnreadCount((prevCount) => prevCount + 1);
           }
 
           setConversations((prev) => {
@@ -3015,13 +1925,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 lastMessageText: msg.body || (msg.attachments?.length ? 'Attachment' : ''),
                 lastMessageAt: msg.createdAt,
                 unreadCount:
-                  viewingThisThread || msg.senderFirebaseUid === firebaseUser.uid
+                  viewingThisThread || msg.senderFirebaseUid === authenticatedUid
                     ? 0
                     : (Number(c.unreadCount) || 0) + 1
               };
             });
             if (!foundConversation) {
-              refreshConversations({ selectLatest: false, silent: true }).catch(() => {});
+              socketCallbacksRef.current.refreshConversations({ selectLatest: false, silent: true }).catch(() => {});
             }
             return next.sort(
               (a, b) =>
@@ -3029,8 +1939,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
             );
           });
 
-          if (viewingThisThread && msg.senderFirebaseUid !== firebaseUser.uid) {
-            void markConversationRead(convId);
+          if (viewingThisThread && msg.senderFirebaseUid !== authenticatedUid) {
+            void socketCallbacksRef.current.markConversationRead(convId);
           }
         });
 
@@ -3046,13 +1956,13 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           const payload = toRecord(rawPayload);
           const conversationId = String(payload.conversation_id || payload.conversationId || '');
           const readerUid = String(payload.firebase_uid || payload.firebaseUid || '');
-          if (!conversationId || !readerUid || readerUid === firebaseUser.uid) return;
+          if (!conversationId || !readerUid || readerUid === authenticatedUid) return;
           const readAt = String(payload.read_at || payload.readAt || new Date().toISOString());
           setMessages((prev) =>
             prev.map((message) => {
               if (
                 message.conversationId !== conversationId ||
-                message.senderFirebaseUid !== firebaseUser.uid
+                message.senderFirebaseUid !== authenticatedUid
               ) {
                 return message;
               }
@@ -3065,345 +1975,17 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           );
         });
 
-        socket.on('call:invite', (rawPayload: unknown) => {
-          const payload = toRecord(rawPayload);
-          const callInput = toRecord(payload.call || payload);
-          if (!callInput.call_id && typeof payload.roomName === 'string') {
-            callInput.call_id = payload.roomName;
-          }
-          const call = enrichCallRecord(callInput);
-          if (!call.callId || call.initiatorUid === firebaseUser.uid) return;
-          if (isOlderCallState(call.callId, call.stateVersion ?? payload.state_version)) return;
-          if (!isIncomingCallRinging(call, firebaseUser.uid)) return;
-
-          const existingCall = activeCallRef.current?.call;
-          const existingIncoming = incomingCallRef.current;
-          const existingStarting = startingCallRef.current;
-          if (
-            (existingCall && existingCall.callId !== call.callId) ||
-            (existingIncoming && existingIncoming.callId !== call.callId) ||
-            existingStarting
-          ) {
-            socket.emit('call:busy', { callId: call.callId });
-            void api.post(
-              `/messages/conversations/${encodeURIComponent(call.conversationId)}/calls/${encodeURIComponent(call.callId)}/decline`,
-              {}
-            ).catch(() => {});
-            return;
-          }
-
-          const participant = call.participants.find(
-            (item) => item.firebaseUid === firebaseUser.uid
-          );
-          if (!participant || participant.status !== 'ringing') return;
-          incomingCallRef.current = call;
-          setIncomingCall(call);
-        });
-
-        socket.on('call:accept', (rawPayload: unknown) => {
-          const payload = toRecord(rawPayload);
-          const call = enrichCallRecord(payload.call || payload);
-          const callId = call.callId || String(payload.roomName || payload.callId || '');
-          if (isOlderCallState(callId, call.stateVersion ?? payload.state_version)) return;
-          if (!callId || activeCallRef.current?.call.callId !== callId) return;
-          setActiveCall((previous) =>
-            previous && previous.call.callId === callId
-              ? {
-                  ...previous,
-                  call: { ...previous.call, ...call, status: 'accepted' },
-                  startedAtMs: previous.startedAtMs || Date.now(),
-                  statusText: 'Connecting…'
-                }
-              : previous
-          );
-        });
-
-        socket.on('call:busy', (rawPayload: unknown) => {
-          const payload = toRecord(rawPayload);
-          const callId = String(payload.callId || payload.roomName || '');
-          if (activeCallRef.current?.call.callId !== callId) return;
-          setCallError('A participant is busy and declined the call.');
-        });
-
-        const handleTerminalCallSignal = (event: 'call:decline' | 'call:cancel' | 'call:end') =>
-          (rawPayload: unknown) => {
-            const payload = toRecord(rawPayload);
-            const call = enrichCallRecord(payload.call || payload);
-            const callId = call.callId || String(payload.callId || payload.roomName || '');
-            if (!callId) return;
-            if (isOlderCallState(callId, call.stateVersion ?? payload.state_version)) return;
-
-            if (incomingCallRef.current?.callId === callId) {
-              incomingCallRef.current = null;
-              setIncomingCall(null);
-            }
-            if (activeCallRef.current?.call.callId === callId) {
-              const isGroupParticipantDecline =
-                event === 'call:decline' && call.status !== 'declined' && call.status !== 'ended';
-              if (!isGroupParticipantDecline) {
-                setActiveCall(null);
-              }
-            }
-          };
-
-        socket.on('call:decline', handleTerminalCallSignal('call:decline'));
-        socket.on('call:cancel', handleTerminalCallSignal('call:cancel'));
-        socket.on('call:end', handleTerminalCallSignal('call:end'));
-
-        socket.on('call:updated', (rawPayload: unknown) => {
-          try {
-            const payload = toRecord(rawPayload);
-            const call = enrichCallRecord(payload.call || payload);
-            if (!call.callId) return;
-            if (isOlderCallState(call.callId, call.stateVersion ?? payload.state_version)) return;
-
-            if (
-              ['declined', 'missed', 'ended'].includes(call.status) ||
-              (call.status === 'accepted' && Boolean(call.endedAt))
-            ) {
-              const refreshCallState =
-                activeViewRef.current === 'Messages' &&
-                activeConversationIdRef.current === call.conversationId
-                  ? markCallHistoryRead(call.conversationId).then(() =>
-                      refreshConversations({ silent: true })
-                    )
-                  : refreshConversations({ silent: true });
-              refreshCallState.catch((error) => {
-                console.error('Unable to refresh unread call counts.', error);
-              });
-            }
-
-            const receivingParticipant = call.participants.find(
-              (participant) => participant.firebaseUid === firebaseUser.uid
-            );
-
-            if (activeConversationIdRef.current === call.conversationId) {
-              setCallHistory((prev) => {
-                const idx = prev.findIndex((c) => c.callId === call.callId);
-                if (idx >= 0) {
-                  const next = [...prev];
-                  next[idx] = call;
-                  return next;
-                }
-                return [call, ...prev];
-              });
-            }
-
-            const isCurrentUserRinging = isIncomingCallRinging(call, firebaseUser.uid);
-
-            if (
-              isCurrentUserRinging &&
-              call.initiatorUid !== firebaseUser.uid &&
-              !activeCallRef.current &&
-              !startingCallRef.current
-            ) {
-              incomingCallRef.current = call;
-              setIncomingCall(call);
-            } else if (
-              incomingCallRef.current?.callId === call.callId &&
-              !isCurrentUserRinging
-            ) {
-              incomingCallRef.current = null;
-              setIncomingCall(null);
-            }
-
-            if (activeCallRef.current?.call.callId === call.callId) {
-              const selfEnded =
-                receivingParticipant &&
-                ['left', 'declined', 'missed', 'ended'].includes(
-                  String(receivingParticipant.status || '')
-                );
-              if (
-                ['ended', 'missed', 'declined'].includes(call.status) ||
-                Boolean(call.endedAt) ||
-                selfEnded
-              ) {
-                setActiveCall(null);
-              } else {
-                setActiveCall((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        call: {
-                          ...prev.call,
-                          ...call,
-                          participants: call.participants.length
-                            ? call.participants
-                            : prev.call.participants
-                        },
-                        startedAtMs:
-                          prev.startedAtMs || (isCallStatusConnected(call.status) ? Date.now() : null),
-                        statusText:
-                          call.status === 'active'
-                            ? 'Connected'
-                            : call.status === 'accepted'
-                              ? 'Connecting…'
-                              : 'Ringing…',
-                        canInvite:
-                          call.participants.filter((participant) =>
-                            ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
-                          ).length < 4
-                      }
-                    : null
-                );
-              }
-            }
-          } catch (error) {
-            console.error('Unable to handle call:updated event:', error);
-          }
-        });
-
-        socket.on('call:participant-updated', (rawPayload: unknown) => {
-          try {
-            const payload = toRecord(rawPayload);
-            const callId = String(payload.call_id || payload.callId || '');
-            if (isOlderCallState(callId, payload.state_version ?? payload.stateVersion)) return;
-            const callStatus = String(payload.call_status || payload.callStatus || '').toLowerCase();
-            const activeSession = activeCallRef.current;
-            if (!activeSession || callId !== activeSession.call.callId) return;
-
-            const currentCall = activeSession.call;
-            const rawParticipants = Array.isArray(payload.participants) ? payload.participants : null;
-            const nextParticipants = rawParticipants
-              ? enrichCallRecord({ ...currentCall, participants: rawParticipants }).participants
-              : currentCall.participants;
-
-            if (rawParticipants && activeConversationIdRef.current === currentCall.conversationId) {
-              setCallHistory((prev) =>
-                prev.map((item) =>
-                  item.callId === callId
-                    ? {
-                        ...item,
-                        status: callStatus || item.status,
-                        participants: nextParticipants
-                      }
-                    : item
-                )
-              );
-            }
-
-            const selfParticipant = nextParticipants.find(
-              (participant) => participant.firebaseUid === firebaseUser.uid
-            );
-            const otherParticipants = nextParticipants.filter(
-              (participant) => participant.firebaseUid !== firebaseUser.uid
-            );
-            const otherAcceptedCount = otherParticipants.filter(
-              (participant) => participant.status === 'accepted'
-            ).length;
-            const otherRingingCount = otherParticipants.filter(
-              (participant) => participant.status === 'ringing'
-            ).length;
-
-            const directPeerDropped =
-              !isMultiPartyCall(currentCall) &&
-              otherParticipants.length > 0 &&
-              otherParticipants.every((participant) =>
-                ['left', 'declined', 'missed', 'ended'].includes(String(participant.status || ''))
-              );
-            const groupLeftAlone =
-              isMultiPartyCall(currentCall) &&
-              (callStatus === 'accepted' || currentCall.status === 'accepted') &&
-              otherAcceptedCount === 0 &&
-              otherRingingCount === 0;
-            const selfRemoved =
-              selfParticipant &&
-              ['left', 'declined', 'missed', 'ended'].includes(
-                String(selfParticipant.status || '')
-              );
-            const groupHasRingingParticipants = isMultiPartyCall(currentCall) && otherRingingCount > 0;
-            const callIsTerminal = ['ended', 'missed', 'declined'].includes(callStatus);
-
-            if (
-              (callIsTerminal && !groupHasRingingParticipants) ||
-              selfRemoved ||
-              directPeerDropped ||
-              groupLeftAlone
-            ) {
-              setActiveCall(null);
-              if (activeConversationIdRef.current === currentCall.conversationId) {
-                void fetchConversationThread(currentCall.conversationId);
-              }
-              return;
-            }
-
-            setActiveCall((prev) => {
-              if (!prev || prev.call.callId !== callId) return prev;
-              const isConnected = isCallStatusConnected(callStatus);
-              const activeParticipantCount = nextParticipants.filter((participant) =>
-                ['ringing', 'accepted'].includes(String(participant.status || 'ringing'))
-              ).length;
-              return {
-                ...prev,
-                call: {
-                  ...prev.call,
-                  status: isConnected ? callStatus : prev.call.status,
-                  participants: nextParticipants
-                },
-                startedAtMs: isConnected ? prev.startedAtMs || Date.now() : prev.startedAtMs,
-                statusText: callStatus === 'active'
-                  ? 'Connected'
-                  : isConnected
-                    ? 'Connecting…'
-                  : prev.statusText,
-                canInvite: activeParticipantCount < 4
-              };
-            });
-          } catch (error) {
-            console.error('Unable to process participant update:', error);
-          }
-        });
-
-        socket.on('call:leave', (rawPayload: unknown) => {
-          try {
-            const payload = toRecord(rawPayload);
-            const callId = String(payload.callId || payload.call_id || '');
-            const leaverUid = String(payload.firebaseUid || payload.firebase_uid || '');
-            const currentCall = activeCallRef.current?.call;
-            if (!currentCall || currentCall.callId !== callId || !leaverUid) return;
-
-            if (!isMultiPartyCall(currentCall)) {
-              setActiveCall(null);
-              if (activeConversationIdRef.current === currentCall.conversationId) {
-                void fetchConversationThread(currentCall.conversationId);
-              }
-              return;
-            }
-
-            const updatedParticipants = currentCall.participants.map((participant) =>
-              participant.firebaseUid === leaverUid ? { ...participant, status: 'left' } : participant
-            );
-            const remainingOthers = updatedParticipants.filter(
-              (participant) =>
-                participant.firebaseUid !== firebaseUser.uid && participant.status === 'accepted'
-            ).length;
-            const anyRinging = updatedParticipants.some(
-              (participant) => participant.status === 'ringing'
-            );
-
-            if (
-              currentCall.status === 'accepted'
-                ? remainingOthers === 0
-                : remainingOthers === 0 && !anyRinging
-            ) {
-              setActiveCall(null);
-              if (activeConversationIdRef.current === currentCall.conversationId) {
-                void fetchConversationThread(currentCall.conversationId);
-              }
-              return;
-            }
-
-            setActiveCall((prev) =>
-              prev && prev.call.callId === callId
-                ? {
-                    ...prev,
-                    call: { ...prev.call, participants: updatedParticipants }
-                  }
-                : prev
-            );
-          } catch (error) {
-            console.error('Unable to handle call:leave event:', error);
-          }
+        registerCallSocketEvents({
+          socket,
+          authenticatedUid,
+          callbacksRef: socketCallbacksRef,
+          activeCallRef,
+          incomingCallRef,
+          startingCallRef,
+          activeConversationIdRef,
+          activeViewRef,
+          setCallError,
+          setCallHistory
         });
 
         socket.connect();
@@ -3424,28 +2006,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         socketRef.current.disconnect();
         socketRef.current = null;
       }
-      cleanupCallState();
+      socketCallbacksRef.current.cleanupCallState();
     };
-  }, [
-    authReady,
-    cleanupCallState,
-    enrichCallRecord,
-    fetchConversationThread,
-    firebaseUser,
-    joinCallRoomSocket,
-    markCallHistoryRead,
-    markConversationRead,
-    reconcileActiveCalls,
-    refreshConversations,
-    selectConversation,
-    setIncomingCall,
-    setActiveCall,
-    setMessagesUnreadCount,
-    stopRingback,
-    startRingtone,
-    stopRingtone,
-    isOlderCallState
-  ]);
+  }, [authReady, authenticatedUid]);
 
   // Handle pending message context navigation
   useEffect(() => {

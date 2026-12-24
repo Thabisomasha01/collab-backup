@@ -4,6 +4,10 @@ export interface SocketIoClient {
   id?: string;
   connected: boolean;
   auth: Record<string, unknown>;
+  active?: boolean;
+  io: {
+    on: (event: string, fn: (...args: unknown[]) => void) => void;
+  };
   connect: () => void;
   disconnect: () => void;
   emit: (event: string, ...args: unknown[]) => void;

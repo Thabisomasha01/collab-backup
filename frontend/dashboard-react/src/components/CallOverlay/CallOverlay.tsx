@@ -11,7 +11,7 @@ import {
 import { getAvatarSource, getUserInitials, useDashboard } from '../../context/DashboardContext';
 import { useMessagesCall } from '../../context/messagesCallShared';
 import { createClassNames } from '../../utils/cx';
-import { CallMediaRoom } from './CallMediaRoom';
+import { CallModeRenderer } from './CallModeRenderer';
 import styles from './CallOverlay.module.css';
 
 const cx = createClassNames(styles);
@@ -81,7 +81,12 @@ export const CallOverlay: React.FC = () => {
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
   const activeCallId = activeCall?.call.callId || null;
-  const inviteOpen = Boolean(activeCallId && inviteOpenCallId === activeCallId);
+  const activeCallIsTerminal = Boolean(
+    activeCall && (
+      ['ended', 'missed', 'declined'].includes(activeCall.call.status)
+    )
+  );
+  const inviteOpen = Boolean(activeCallId && !activeCallIsTerminal && inviteOpenCallId === activeCallId);
 
   const resolveAvatar = useCallback(
     (uid?: string, explicitAvatar?: string, conversationId?: string): string => {
@@ -204,7 +209,9 @@ export const CallOverlay: React.FC = () => {
     }
   };
 
-  const hasVisibleOverlay = Boolean(activeCall || incomingCall || startingCall || callError);
+  const hasVisibleOverlay = Boolean(
+    (activeCall && !activeCallIsTerminal) || incomingCall || startingCall || callError
+  );
   const callType = activeCall?.call.callType || 'audio';
   const isVideoCall = callType === 'video';
   const isGroupCall =
@@ -317,7 +324,7 @@ export const CallOverlay: React.FC = () => {
       {hasVisibleOverlay && (
         <div className={cx('collab-call-backdrop')}>
           {/* Call Unavailable / Error Modal */}
-          {callError && !activeCall && !incomingCall && !startingCall && (
+          {callError && (!activeCall || activeCallIsTerminal) && !incomingCall && !startingCall && (
             <div
               className={cx('collab-call-dialog', 'collab-call-state')}
               role="alertdialog"
@@ -347,7 +354,7 @@ export const CallOverlay: React.FC = () => {
           )}
 
           {/* Outgoing Starting Modal */}
-          {startingCall && !activeCall && (
+          {startingCall && (!activeCall || activeCallIsTerminal) && (
             <div
               className={cx('collab-call-dialog', 'collab-call-state')}
               role="dialog"
@@ -403,7 +410,7 @@ export const CallOverlay: React.FC = () => {
           )}
 
           {/* Incoming Ringing Modal */}
-          {incomingCall && !activeCall && !startingCall && (
+          {incomingCall && (!activeCall || activeCallIsTerminal) && !startingCall && (
             <div
               className={cx('collab-call-dialog', 'collab-call-incoming')}
               role="dialog"
@@ -477,7 +484,7 @@ export const CallOverlay: React.FC = () => {
           )}
 
           {/* Active Call Modal (Audio & Video, Direct & Group) */}
-          {activeCall && (
+          {activeCall && !activeCallIsTerminal && (
             <div
               className={cx(
                 'collab-call-dialog',
@@ -558,8 +565,7 @@ export const CallOverlay: React.FC = () => {
                 </div>
               )}
 
-              <CallMediaRoom
-                key={activeCall.call.callId}
+              <CallModeRenderer
                 roomName={activeCall.call.callId}
                 callType={callType}
                 isGroup={isGroupCall}

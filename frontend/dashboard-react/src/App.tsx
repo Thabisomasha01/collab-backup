@@ -2,6 +2,7 @@ import React from 'react';
 import styles from './App.module.css';
 import { Brainstorm } from './components/Brainstorm';
 import { CallOverlay } from './components/CallOverlay';
+import { CallRingtone } from './components/CallOverlay/CallRingtone';
 import { Header } from './components/Header';
 import { Home } from './components/Home';
 import { MeetingModal } from './components/MeetingModal';
@@ -99,6 +100,7 @@ const DashboardShell: React.FC = () => {
       </div>
 
       <CallOverlay />
+      <CallRingtone />
       <MeetingModal />
       <Modals />
     </div>
