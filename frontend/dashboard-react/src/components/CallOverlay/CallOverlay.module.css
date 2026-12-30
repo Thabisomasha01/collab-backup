@@ -643,6 +643,125 @@
 
 }
 
+.collab-call-stream-room {
+
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    overflow: hidden;
+
+}
+
+.collab-call-stream-layout {
+
+    position: relative;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+    background: var(--call-stage-bg);
+
+}
+
+.collab-call-stream-room:global(.is-video) .collab-call-stream-layout {
+
+    background: var(--call-video-stage-bg);
+
+}
+
+.collab-call-stream-layout :global(.str-video__paginated-grid-layout__wrapper),
+.collab-call-stream-layout :global(.str-video__paginated-grid-layout) {
+
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+
+}
+
+.collab-call-stream-controls {
+
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 10px 16px max(14px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--call-border);
+    background: var(--call-surface);
+
+}
+
+.collab-call-stream-controls {
+
+    align-items: center;
+    gap: 10px;
+
+}
+
+.collab-call-stream-controls :global(.str-video__composite-button),
+.collab-call-stream-controls :global(.str-video__call-controls__button) {
+
+    display: grid;
+    width: 48px;
+    min-width: 48px;
+    height: 48px;
+    place-items: center;
+    padding: 0;
+    border-radius: 50%;
+
+}
+
+.collab-call-stream-controls :global(.str-video__composite-button__button),
+.collab-call-stream-controls :global(.str-video__call-controls__button) {
+
+    display: grid;
+    width: 100%;
+    height: 100%;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--call-control-bg);
+    color: var(--call-ink);
+
+}
+
+.collab-call-stream-controls :global(.str-video__call-controls__button--variant-danger) {
+
+    background: #DC2626;
+    color: #FFFFFF;
+
+}
+
+.collab-call-stream-invite {
+
+    display: grid;
+    width: 48px;
+    min-width: 48px;
+    height: 48px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--call-control-bg);
+    color: var(--call-ink);
+    cursor: pointer;
+
+}
+
+.collab-call-stream-invite:hover {
+
+    background: var(--call-control-hover);
+
+}
+
+.collab-call-stream-invite:focus-visible {
+
+    outline: 2px solid var(--accent, #F5B800);
+    outline-offset: 2px;
+
+}
+
 /* Stage Canvas */
 
 .collab-call-stage {

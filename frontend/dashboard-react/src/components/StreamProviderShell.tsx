@@ -50,6 +50,11 @@ export const StreamProviderShell: React.FC<StreamProviderShellProps> = ({
     const videoClient = StreamVideoClient.getOrCreateInstance({
       apiKey,
       user,
+      options: {
+        clientEventsReportingEnabled: false,
+        locationHintTimeout: 5000,
+        locationHintMaxAttempts: 1
+      },
       tokenProvider
     });
     if (disconnectedClientKeys.delete(clientKey)) {

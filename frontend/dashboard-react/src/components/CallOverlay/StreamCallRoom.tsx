@@ -1,12 +1,68 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  CallControls,
-  SpeakerLayout,
+  CancelCallButton,
+  PaginatedGridLayout,
   StreamCall,
+  ToggleAudioPreviewButton,
+  ToggleVideoPreviewButton,
+  useCallStateHooks,
   useStreamVideoClient,
   type Call
 } from '@stream-io/video-react-sdk';
 import { UserPlus } from 'lucide-react';
+import { createClassNames } from '../../utils/cx';
+import styles from './CallOverlay.module.css';
+
+const cx = createClassNames(styles);
+
+const StreamCallStage: React.FC<Pick<StreamCallRoomProps, 'canInvite' | 'onOpenInvite' | 'onLeave' | 'videoEnabled'>> = ({
+  canInvite,
+  onOpenInvite,
+  onLeave,
+  videoEnabled
+}) => {
+  const { useParticipants } = useCallStateHooks();
+  const participants = useParticipants();
+  const visibleSessionIds = useMemo(() => {
+    const participantByUser = new Map<string, (typeof participants)[number]>();
+    participants.forEach((participant) => {
+      const current = participantByUser.get(participant.userId);
+      if (!current || participant.isLocalParticipant) {
+        participantByUser.set(participant.userId, participant);
+      }
+    });
+    return new Set(Array.from(participantByUser.values(), (participant) => participant.sessionId));
+  }, [participants]);
+
+  return (
+    <div className={cx('collab-call-stream-room', videoEnabled ? 'is-video' : 'is-audio')}>
+      <div className={cx('collab-call-stream-layout')}>
+        <PaginatedGridLayout
+          filterParticipants={(participant) => visibleSessionIds.has(participant.sessionId)}
+        />
+      </div>
+      <div className={cx('collab-call-stream-controls')}>
+        <ToggleAudioPreviewButton />
+        <ToggleVideoPreviewButton />
+        {canInvite && (
+          <button
+            type="button"
+            className={cx('collab-call-stream-invite')}
+            aria-label="Invite teammates"
+            title="Invite teammates"
+            onClick={onOpenInvite}
+          >
+            <UserPlus size={18} aria-hidden="true" />
+          </button>
+        )}
+        <CancelCallButton
+          caption="Leave call"
+          onClick={() => { void onLeave(); }}
+        />
+      </div>
+    </div>
+  );
+};
 
 export interface StreamCallRoomProps {
   callId: string;
@@ -45,7 +101,7 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
       await callInstance.getOrCreate({
         ring: isOutgoing,
         data: {
-          members: initialMemberIds.map((user_id) => ({ user_id }))
+          members: initialMemberIds.map((user_id) => ({ user_id, role: 'call_member' }))
         }
       });
       await callInstance.join();
@@ -81,7 +137,7 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
     }
 
     void call.updateCallMembers({
-      update_members: addedMemberIds.map((user_id) => ({ user_id }))
+      update_members: addedMemberIds.map((user_id) => ({ user_id, role: 'call_member' }))
     }).then(() => {
       syncedMemberKeyRef.current = memberKey;
     }).catch((membershipError: unknown) => {
@@ -102,13 +158,12 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
 
   return (
     <StreamCall call={call}>
-      <SpeakerLayout />
-      {canInvite && (
-        <button type="button" aria-label="Invite teammates" onClick={onOpenInvite}>
-          <UserPlus size={16} aria-hidden="true" />
-        </button>
-      )}
-      <CallControls onLeave={onLeave} />
+      <StreamCallStage
+        canInvite={canInvite}
+        onOpenInvite={onOpenInvite}
+        onLeave={onLeave}
+        videoEnabled={videoEnabled}
+      />
     </StreamCall>
   );
 };
