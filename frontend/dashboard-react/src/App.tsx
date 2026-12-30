@@ -3,6 +3,7 @@ import styles from './App.module.css';
 import { Brainstorm } from './components/Brainstorm';
 import { CallOverlay } from './components/CallOverlay';
 import { CallRingtone } from './components/CallOverlay/CallRingtone';
+import { StreamProviderShell } from './components/StreamProviderShell';
 import { Header } from './components/Header';
 import { Home } from './components/Home';
 import { MeetingModal } from './components/MeetingModal';
@@ -107,12 +108,24 @@ const DashboardShell: React.FC = () => {
   );
 };
 
-export const App: React.FC = () => (
-  <DashboardProvider>
-    <AuthGate>
+const StreamDashboardShell: React.FC = () => {
+  const { authReady, firebaseUser, currentUser } = useDashboard();
+  return (
+    <StreamProviderShell
+      uid={authReady ? firebaseUser?.uid || null : null}
+      name={currentUser.name || firebaseUser?.email?.split('@')[0] || 'Collab User'}
+    >
       <MessagesCallProvider>
         <DashboardShell />
       </MessagesCallProvider>
+    </StreamProviderShell>
+  );
+};
+
+export const App: React.FC = () => (
+  <DashboardProvider>
+    <AuthGate>
+      <StreamDashboardShell />
     </AuthGate>
   </DashboardProvider>
 );

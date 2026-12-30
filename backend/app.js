@@ -12,8 +12,7 @@ const userRouter = require('./src/routes/user');
 const messagesRouter = require('./src/routes/messages');
 const aiRouter = require('./src/routes/ai');
 const googleCalendarRouter = require('./src/routes/googleCalendar');
-const livekitRouter = require('./src/routes/livekit');
-const livekitWebhookRouter = require('./src/routes/livekitWebhook');
+const streamCallsRouter = require('./src/routes/streamCalls');
 
 const { pool, isDatabaseConnected } = require('./src/config/db');
 const { getCorsOrigin, isOriginAllowed } = require('./src/config/cors');
@@ -73,9 +72,6 @@ app.use(
     })
 );
 
-app.use('/api/livekit', livekitWebhookRouter);
-app.use('/api/livekit', livekitRouter);
-
 // 200 MiB attachments use about 267 MiB when base64-encoded in JSON.
 app.use(express.json({ limit: '300mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -125,6 +121,7 @@ app.use('/api/users', userRouter);
 app.use('/api/messages', messagesRouter);
 app.use('/api/ai', aiRouter);
 app.use('/api/google', googleCalendarRouter);
+app.use('/api/calls', streamCallsRouter);
 
 app.use('/api', (req, res) => {
     res.status(404).json({

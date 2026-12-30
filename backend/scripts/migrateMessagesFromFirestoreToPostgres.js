@@ -345,7 +345,7 @@ const importConversation = async (firestore, snapshot) => {
                     call.caller_name || members.get(call.caller_uid).name,
                     call.callee_uid, call.callee_name || members.get(call.callee_uid).name,
                     call.call_type, call.status, call.room_name || callSnapshot.id,
-                    call.room_url || process.env.LIVEKIT_URL || '', asDate(call.created_at) || new Date(),
+                    call.room_url || '', asDate(call.created_at) || new Date(),
                     asDate(call.accepted_at), asDate(call.expires_at),
                     asDate(call.ring_expires_at), asDate(call.ended_at),
                     call.ended_by_uid || null

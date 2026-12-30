@@ -548,10 +548,8 @@ export const CallOverlay: React.FC = () => {
                 <CallModeRenderer
                   roomName={activeCall.call.callId}
                   callType={callType}
-                  isGroup={isGroupCall}
+                  isOutgoing={activeCall.isOutgoing}
                   currentUid={currentUid}
-                  currentName={currentUser.name}
-                  currentAvatar={getAvatarSource(currentUser)}
                   participants={activeCall.call.participants}
                   canInvite={activeCall.canInvite && remainingSlots > 0}
                   onEndCall={hangUpCall}
@@ -561,9 +559,6 @@ export const CallOverlay: React.FC = () => {
                     setInviteProjectFilter(activeCall.call.projectId || 'all');
                     setInviteOpenCallId(activeCall.call.callId);
                   }}
-                  resolveAvatar={(uid, avatar) =>
-                    resolveAvatar(uid, avatar, activeCall.call.conversationId)
-                  }
                 />
               )}
             </div>

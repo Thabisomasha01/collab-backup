@@ -17,10 +17,12 @@ Copy `.env.example` to `.env` for local development and set:
   to `backend/serviceAccountKey.json`), `GOOGLE_APPLICATION_CREDENTIALS`, or
   the `FIREBASE_CLIENT_EMAIL` and `FIREBASE_PRIVATE_KEY` environment variables.
   Keep service-account JSON files backend-only and never commit them.
-- `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET`: configure these in
-  the backend host environment for LiveKit calls. Set the LiveKit webhook target
-  to `https://<backend-host>/api/livekit/webhook` so participant and room events
-  update persisted call state.
+- `STREAM_API_KEY` and `STREAM_API_SECRET`: server-side Stream credentials used
+  to mint authenticated Video user tokens. Configure both in the backend host
+  environment; never expose the secret in the frontend.
+- `VITE_STREAM_API_KEY`: the public Stream API key used by the React dashboard.
+  Set it in `frontend/dashboard-react/.env.local` for local development and in
+  the frontend hosting provider's build environment for production.
 - `CORS_ALLOWED_ORIGINS`: defaults to `*` so the frontend can be hosted on any
   domain. Set a comma-separated exact-origin allowlist to restrict browser
   access. CORS does not enable cookie credentials; API routes still require
@@ -74,10 +76,10 @@ React Vite builds can set `VITE_API_BASE_URL`; it takes precedence over
 
 ### Enabling calls and voice notes
 
-The React dashboard uses LiveKit for voice and video media, with authenticated
-REST and Socket.IO connections to the backend for call state. The legacy
-dashboard uses browser WebRTC and authenticated Socket.IO signaling. Both call
-flows require HTTPS (except localhost) and microphone/camera permission.
+The React dashboard uses Stream Video for voice and video media, with Firebase-
+authenticated REST and Socket.IO connections to the backend for call state. The
+legacy dashboard uses browser WebRTC and authenticated Socket.IO signaling.
+Calls require HTTPS (except localhost) and microphone/camera permission.
 
 STUN-only calls work on many networks, but restrictive NATs and firewalls
 require a TURN relay. For reliable calls, configure Metered.ca by setting
@@ -87,12 +89,10 @@ fallback. TURN relays use bandwidth and may incur hosting costs. Never expose
 Metered or Coturn secrets in the frontend.
 
 Call start is limited to 10 requests per authenticated user per five minutes;
-call invitations to 8 per user per five minutes; and LiveKit token issuance to
-12 per user per five minutes. LiveKit webhooks are limited to 600 requests per
-source IP per minute and require a valid LiveKit signature over the raw body.
-With `REDIS_URL`, these limits and Socket.IO room broadcasts are shared across
-backend instances. Call REST and token routes require Firebase authentication;
-webhooks use LiveKit signature verification instead.
+call invitations to 8 per user per five minutes; and Stream token issuance to
+12 per user per five minutes. With `REDIS_URL`, these limits and Socket.IO room
+broadcasts are shared across backend instances. Call REST and token routes
+require Firebase authentication.
 
 Call state, voice-note attachments, messages, presence, and conversation
 membership are stored in PostgreSQL; Socket.IO delivers authorized real-time

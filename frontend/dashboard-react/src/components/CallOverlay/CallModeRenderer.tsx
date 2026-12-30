@@ -1,22 +1,45 @@
 import React from 'react';
-import type { CallMediaRoomProps } from './CallMediaRoom';
-import { DirectAudioCall } from './DirectAudioCall';
-import { DirectVideoCall } from './DirectVideoCall';
-import { GroupAudioCall } from './GroupAudioCall';
-import { GroupVideoCall } from './GroupVideoCall';
+import type { NormalizedCallParticipant } from '../../context/messagesCallShared';
+import { StreamCallRoom } from './StreamCallRoom';
 
-export const CallModeRenderer: React.FC<CallMediaRoomProps> = ({
+interface CallModeRendererProps {
+  roomName: string;
+  callType: 'audio' | 'video';
+  currentUid: string;
+  participants: NormalizedCallParticipant[];
+  isOutgoing: boolean;
+  canInvite: boolean;
+  onEndCall: () => Promise<void>;
+  onOpenInvite: () => void;
+}
+
+export const CallModeRenderer: React.FC<CallModeRendererProps> = ({
   callType,
-  isGroup,
-  ...props
+  roomName,
+  currentUid,
+  participants,
+  onEndCall,
+  isOutgoing,
+  canInvite,
+  onOpenInvite
 }) => {
-  const key = props.roomName;
-  if (isGroup) {
-    return callType === 'video'
-      ? <GroupVideoCall key={key} {...props} />
-      : <GroupAudioCall key={key} {...props} />;
-  }
-  return callType === 'video'
-    ? <DirectVideoCall key={key} {...props} />
-    : <DirectAudioCall key={key} {...props} />;
+  const memberIds = [
+    currentUid,
+    ...participants
+      .filter((participant) => ['ringing', 'accepted'].includes(String(participant.status || 'ringing')))
+      .map((participant) => participant.firebaseUid)
+  ].filter(Boolean);
+
+  return (
+    <StreamCallRoom
+      key={roomName}
+      callId={roomName}
+      memberIds={memberIds}
+      videoEnabled={callType === 'video'}
+      isOutgoing={isOutgoing}
+      canInvite={canInvite}
+      onOpenInvite={onOpenInvite}
+      onLeave={onEndCall}
+    />
+  );
 };

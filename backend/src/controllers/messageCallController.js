@@ -1,6 +1,5 @@
 
 const { randomUUID } = require('node:crypto');
-const { RoomServiceClient } = require('livekit-server-sdk');
 const { pool, query } = require('../config/db');
 const {
     emitCallSignalToUser,
@@ -13,10 +12,6 @@ const {
     CALL_RING_DURATION_SECONDS,
     MAX_CALL_PARTICIPANTS
 } = require('../config/messageCallConfig');
-const {
-    getLiveKitConfig,
-    getLiveKitRoomServiceUrl
-} = require('../config/livekit');
 
 const callIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const projectIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
@@ -397,8 +392,6 @@ const startCall = async (req, res) => {
     let client;
     let conversationId;
     let callId = null;
-    let roomService = null;
-    let roomProvisioned = false;
     try {
         client = await pool.connect();
         await client.query('BEGIN');
@@ -491,47 +484,6 @@ const startCall = async (req, res) => {
         callId = randomUUID();
         const callerName = caller.display_name || caller.email || 'Unknown';
         const firstCallee = callees[0];
-        const liveKit = getLiveKitConfig();
-        const liveKitUrl = liveKit.serverUrl;
-        const liveKitApiKey = liveKit.apiKey;
-        const liveKitApiSecret = liveKit.apiSecret;
-
-        if (!liveKit.configured) {
-            await client.query('ROLLBACK');
-            return res.status(503).json({
-                success: false,
-                code: 'LIVEKIT_NOT_CONFIGURED',
-                message: 'Calling is temporarily unavailable.'
-            });
-        }
-
-        const roomServiceUrl = getLiveKitRoomServiceUrl(liveKitUrl);
-
-        roomService = new RoomServiceClient(
-            roomServiceUrl,
-            liveKitApiKey,
-            liveKitApiSecret
-        );
-        try {
-            await roomService.createRoom({
-                name: callId,
-                emptyTimeout: CALL_RING_DURATION_SECONDS,
-                maxParticipants: MAX_CALL_PARTICIPANTS
-            });
-            roomProvisioned = true;
-        } catch (roomError) {
-            await client.query('ROLLBACK');
-            console.error('Unable to create LiveKit call room:', {
-                callId,
-                errorName: roomError.name,
-                message: roomError.message
-            });
-            return res.status(502).json({
-                success: false,
-                code: 'LIVEKIT_ROOM_CREATE_FAILED',
-                message: 'Unable to prepare the call room. Please try again.'
-            });
-        }
 
         const callResult = await client.query(
             `INSERT INTO message_calls (
@@ -557,7 +509,7 @@ const startCall = async (req, res) => {
                 firstCallee.member.display_name || firstCallee.member.email || 'Unknown',
                 callType,
                 callId,
-                liveKitUrl,
+                '',
                 CALL_RING_DURATION_SECONDS
             ]
         );
@@ -637,14 +589,6 @@ const startCall = async (req, res) => {
         });
     } catch (error) {
         await client?.query('ROLLBACK').catch(() => {});
-        if (roomProvisioned && roomService && callId) {
-            await roomService.deleteRoom(callId).catch(cleanupError => {
-                console.error('Unable to delete LiveKit room after call creation failed:', {
-                    callId,
-                    message: cleanupError.message
-                });
-            });
-        }
         return responseError(res, error, 'Start message call');
     } finally {
         client?.release();
