@@ -71,6 +71,7 @@ export interface CallWorkflowDependencies {
   startCallSeqRef: MutableRefObject<number>;
   startCallCancelledRef: MutableRefObject<boolean>;
   acceptingCallRef: MutableRefObject<boolean>;
+  acceptedCallIdsRef: MutableRefObject<Set<string>>;
   joiningCallRef: MutableRefObject<boolean>;
   socketRef: MutableRefObject<SocketIoClient | null>;
   setStartingCall: Dispatch<SetStateAction<MessagesCallContextValue['startingCall']>>;
@@ -389,7 +390,11 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
 
   const acceptIncomingCall = useCallback(async () => {
     const incoming = dependenciesRef.current.incomingCallRef.current;
-    if (!incoming || dependenciesRef.current.acceptingCallRef.current) return;
+    if (
+      !incoming ||
+      dependenciesRef.current.acceptingCallRef.current ||
+      dependenciesRef.current.acceptedCallIdsRef.current.has(incoming.callId)
+    ) return;
     if (!isIncomingCallRinging(incoming, dependenciesRef.current.currentUid)) {
       dependenciesRef.current.incomingCallRef.current = null;
       dependenciesRef.current.setIncomingCall(null);
@@ -397,6 +402,7 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
       return;
     }
     dependenciesRef.current.acceptingCallRef.current = true;
+    dependenciesRef.current.acceptedCallIdsRef.current.add(incoming.callId);
     dependenciesRef.current.incomingCallRef.current = null;
     dependenciesRef.current.setIncomingCall(null);
     dependenciesRef.current.cleanupCallState();
@@ -437,6 +443,7 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
       dependenciesRef.current.setIncomingCall(null);
       dependenciesRef.current.setActiveCall(null);
       if (!isInactiveCallError(error)) {
+        dependenciesRef.current.acceptedCallIdsRef.current.delete(incoming.callId);
         try {
           await messageCallsApi.leave(incoming.callId);
         } catch (leaveError) {

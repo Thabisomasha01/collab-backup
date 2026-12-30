@@ -111,3 +111,33 @@
     animation-duration: 0.01ms;
   }
 }
+
+:global(body.dark-mode) .panel,
+:global([data-theme="dark"]) .panel {
+  border-left: 1px solid #272733;
+  background: #1a1a20;
+  box-shadow:
+    -2px 0 8px rgba(0, 0, 0, 0.35),
+    -18px 0 46px rgba(0, 0, 0, 0.45);
+}
+
+:global(body.dark-mode) .header,
+:global([data-theme="dark"]) .header {
+  border-bottom-color: #272733;
+  background: #14141a;
+}
+
+:global(body.dark-mode) .close-button,
+:global([data-theme="dark"]) .close-button {
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #f4f4f6;
+  background: rgba(20, 20, 26, 0.85);
+}
+
+:global(body.dark-mode) .close-button:hover,
+:global([data-theme="dark"]) .close-button:hover {
+  border-color: #3f3f50;
+  color: #ffffff;
+  background: #272733;
+}
+

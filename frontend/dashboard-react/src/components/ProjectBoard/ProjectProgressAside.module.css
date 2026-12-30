@@ -177,3 +177,91 @@
     animation-duration: 0.01ms;
   }
 }
+
+:global(body.dark-mode) .aside-backdrop,
+:global([data-theme="dark"]) .aside-backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
+
+:global(body.dark-mode) .aside-panel,
+:global([data-theme="dark"]) .aside-panel {
+  border-left-color: #272733;
+  background: #1a1a20;
+  box-shadow: -18px 0 46px rgba(0, 0, 0, 0.5);
+}
+
+:global(body.dark-mode) .aside-header,
+:global([data-theme="dark"]) .aside-header {
+  border-bottom-color: #272733;
+}
+
+:global(body.dark-mode) .aside-eyebrow,
+:global([data-theme="dark"]) .aside-eyebrow {
+  color: #60a5fa;
+}
+
+:global(body.dark-mode) .aside-title,
+:global([data-theme="dark"]) .aside-title {
+  color: #f4f4f6;
+}
+
+:global(body.dark-mode) .aside-close-btn,
+:global([data-theme="dark"]) .aside-close-btn {
+  border-color: #30303e;
+  color: #a1a1aa;
+  background: #14141a;
+}
+
+:global(body.dark-mode) .aside-close-btn:hover,
+:global([data-theme="dark"]) .aside-close-btn:hover {
+  border-color: #3b82f6;
+  color: #60a5fa;
+  background: rgba(59, 130, 246, 0.14);
+}
+
+:global(body.dark-mode) .aside-row,
+:global([data-theme="dark"]) .aside-row {
+  border-bottom-color: #272733;
+}
+
+:global(body.dark-mode) .aside-label,
+:global([data-theme="dark"]) .aside-label {
+  color: #71717a;
+}
+
+:global(body.dark-mode) .aside-value,
+:global([data-theme="dark"]) .aside-value {
+  color: #f4f4f6;
+}
+
+:global(body.dark-mode) .aside-row:nth-child(1) .aside-value,
+:global([data-theme="dark"]) .aside-row:nth-child(1) .aside-value {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.18);
+}
+
+:global(body.dark-mode) .aside-row:nth-child(2) .aside-value,
+:global([data-theme="dark"]) .aside-row:nth-child(2) .aside-value {
+  color: #4ade80;
+}
+
+:global(body.dark-mode) .aside-description,
+:global([data-theme="dark"]) .aside-description {
+  border-color: #272733;
+  color: #d4d4d8;
+  background: #14141a;
+}
+
+:global(body.dark-mode) .aside-actions button,
+:global([data-theme="dark"]) .aside-actions button {
+  border-color: #30303e;
+  color: #e4e4e7;
+  background: #202028;
+}
+
+:global(body.dark-mode) .aside-actions button:hover,
+:global([data-theme="dark"]) .aside-actions button:hover {
+  border-color: #4b4b5e;
+  background: #272733;
+}
+

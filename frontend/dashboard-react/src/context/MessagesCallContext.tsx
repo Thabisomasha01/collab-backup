@@ -113,6 +113,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const startCallSeqRef = useRef(0);
   const startCallCancelledRef = useRef(false);
   const acceptingCallRef = useRef(false);
+  const acceptedCallIdsRef = useRef<Set<string>>(new Set());
   const joiningCallRef = useRef(false);
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
@@ -1176,6 +1177,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
     startCallSeqRef,
     startCallCancelledRef,
     acceptingCallRef,
+    acceptedCallIdsRef,
     joiningCallRef,
     socketRef,
     setStartingCall,
@@ -1308,7 +1310,12 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           return;
         }
 
-        if (isIncoming && incomingCallRef.current?.callId === callId) {
+        if (
+          isIncoming &&
+          incomingCallRef.current?.callId === callId &&
+          !acceptingCallRef.current &&
+          !acceptedCallIdsRef.current.has(callId)
+        ) {
           incomingCallRef.current = serverCall;
           setIncomingCall(serverCall);
         } else if (activeCallRef.current?.call.callId === callId) {
@@ -1527,7 +1534,10 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
         const currentIncoming = incomingCallRef.current;
         if (currentIncoming) {
           const snapshot = callsById.get(currentIncoming.callId);
-          if (snapshot && isIncomingCallRinging(snapshot, currentUid)) {
+          if (acceptedCallIdsRef.current.has(currentIncoming.callId)) {
+            incomingCallRef.current = null;
+            setIncomingCall(null);
+          } else if (snapshot && isIncomingCallRinging(snapshot, currentUid)) {
             incomingCallRef.current = snapshot;
             setIncomingCall(snapshot);
           } else if (
@@ -1540,7 +1550,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           }
         }
 
-        if (activeCallRef.current || startingCallRef.current) return;
+        if (activeCallRef.current || startingCallRef.current || acceptingCallRef.current) return;
         const acceptedSnapshot = calls.find((call) =>
           ['accepted', 'active'].includes(call.status) && call.participants.some(
             (participant) =>
@@ -1572,7 +1582,9 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           return;
         }
         const incomingSnapshot = calls.find((call) =>
-          call.initiatorUid !== currentUid && isIncomingCallRinging(call, currentUid)
+          call.initiatorUid !== currentUid &&
+          !acceptedCallIdsRef.current.has(call.callId) &&
+          isIncomingCallRinging(call, currentUid)
         );
         if (incomingSnapshot) {
           recordCallStateVersion(incomingSnapshot);
@@ -1663,6 +1675,7 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setActiveCall(null);
       setCallError('');
       callStateVersionsRef.current.clear();
+      acceptedCallIdsRef.current.clear();
       cleanupCallState();
     });
     return () => {
@@ -2091,6 +2104,8 @@ export const MessagesCallProvider: React.FC<{ children: React.ReactNode }> = ({ 
           callbacksRef: socketCallbacksRef,
           activeCallRef,
           incomingCallRef,
+          acceptingCallRef,
+          acceptedCallIdsRef,
           startingCallRef,
           activeConversationIdRef,
           activeViewRef,

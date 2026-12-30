@@ -574,11 +574,21 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
   const memberKey = JSON.stringify([...new Set(memberIds)].sort());
   const [initialMemberIds] = useState(() => [...new Set(memberIds)].sort());
   const syncedMemberKeyRef = useRef(memberKey);
+  const onMediaStateChangeRef = useRef(onMediaStateChange);
+  const videoEnabledRef = useRef(videoEnabled);
+
+  useEffect(() => {
+    onMediaStateChangeRef.current = onMediaStateChange;
+  }, [onMediaStateChange]);
+
+  useEffect(() => {
+    videoEnabledRef.current = videoEnabled;
+  }, [videoEnabled]);
 
   useEffect(() => {
     if (!callId) return;
     if (!client) {
-      onMediaStateChange?.({
+      onMediaStateChangeRef.current?.({
         callId,
         callingState: 'unavailable',
         hasRemoteParticipant: false,
@@ -594,25 +604,35 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
     const join = async () => {
       setError('');
       setMediaWarning('');
-      onMediaStateChange?.({
+      onMediaStateChangeRef.current?.({
         callId,
         callingState: 'joining',
         hasRemoteParticipant: false,
         remoteCount: 0
       });
-      await callInstance.getOrCreate({
-        ring: isOutgoing,
+
+      // Avoid Stream's duplicate ring signaling; Socket.IO handles ringing/accept state.
+      await callInstance.join({
+        create: true,
         data: {
           members: initialMemberIds.map((user_id) => ({ user_id, role: 'call_member' }))
         }
       });
-      if (cancelled) return;
-      await callInstance.join();
       joined = true;
       if (cancelled) {
         await callInstance.leave().catch(() => {});
         return;
       }
+
+      // Mount the live call room immediately so permission prompts or slow devices
+      // never keep the call stuck on "Setting up call…" / "Joining call…".
+      setCall(callInstance);
+      onMediaStateChangeRef.current?.({
+        callId,
+        callingState: 'joined',
+        hasRemoteParticipant: false,
+        remoteCount: 0
+      });
 
       const warnings: string[] = [];
       try {
@@ -621,7 +641,7 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
         warnings.push('Microphone permission was denied — others may not hear you.');
       }
 
-      if (videoEnabled) {
+      if (videoEnabledRef.current) {
         try {
           await callInstance.camera.enable();
         } catch {
@@ -632,15 +652,14 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
         await callInstance.camera.disable().catch(() => {});
       }
 
-      if (!cancelled) {
+      if (!cancelled && warnings.length > 0) {
         setMediaWarning(warnings.join(' '));
-        setCall(callInstance);
       }
     };
 
     void join().catch((joinError: unknown) => {
       if (!cancelled) {
-        onMediaStateChange?.({
+        onMediaStateChangeRef.current?.({
           callId,
           callingState: 'failed',
           hasRemoteParticipant: false,
@@ -657,7 +676,7 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
         void callInstance.leave().catch(() => {});
       }
     };
-  }, [callId, client, initialMemberIds, isOutgoing, onMediaStateChange, videoEnabled]);
+  }, [callId, client, initialMemberIds]);
 
   useEffect(() => {
     if (!call || memberKey === syncedMemberKeyRef.current) return;
@@ -680,12 +699,18 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
 
   const waitingStatusLabel = isRinging
     ? 'Ringing…'
-    : statusText || (isOutgoing ? 'Calling…' : 'Connecting…');
+    : !client
+      ? (statusText || 'Connected')
+      : statusText || (isOutgoing ? 'Calling…' : 'Connecting…');
   const waitingSubLabel = isRinging
     ? 'Waiting for an answer…'
-    : isOutgoing
-      ? 'Setting up call…'
-      : 'Joining call…';
+    : !client
+      ? ''
+      : call
+        ? (statusText === 'Connected' ? '' : 'Connecting audio…')
+        : isOutgoing
+          ? 'Setting up call…'
+          : 'Joining call…';
 
   if (error) {
     return (

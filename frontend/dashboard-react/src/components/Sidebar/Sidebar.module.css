@@ -501,33 +501,39 @@
 
 }
 
-:global(body.dark-mode) .sidebar {
+:global(body.dark-mode) .sidebar,
+:global([data-theme="dark"]) .sidebar {
 
     background: #161619;
     border-color: #26262D;
 
 }
 
-:global(body.dark-mode) .brand-logo-img {
+:global(body.dark-mode) .brand-logo-img,
+:global([data-theme="dark"]) .brand-logo-img {
 
-    filter: brightness(1.25);
+    mix-blend-mode: normal;
+    filter: url(#collab-logo-dark);
 
 }
 
-:global(body.dark-mode) .nav-item {
+:global(body.dark-mode) .nav-item,
+:global([data-theme="dark"]) .nav-item {
 
     color: #A1A1AA;
 
 }
 
-:global(body.dark-mode) .nav-item:hover {
+:global(body.dark-mode) .nav-item:hover,
+:global([data-theme="dark"]) .nav-item:hover {
 
     background: #23232A;
     color: #FFFFFF;
 
 }
 
-:global(body.dark-mode) .nav-item:global(.active) {
+:global(body.dark-mode) .nav-item:global(.active),
+:global([data-theme="dark"]) .nav-item:global(.active) {
 
     background: #282833;
     color: #FFFFFF;

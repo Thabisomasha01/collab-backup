@@ -18,3 +18,9 @@
   width: 30px;
   height: 30px;
 }
+
+:global(body.dark-mode) .analytics-graphic,
+:global([data-theme="dark"]) .analytics-graphic {
+  color: #e4e4e7;
+}
+

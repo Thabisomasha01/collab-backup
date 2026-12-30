@@ -274,9 +274,11 @@ export const CallOverlay: React.FC = () => {
     mediaState && mediaState.callId === activeCallId ? mediaState : null;
   const isCallAccepted = ['accepted', 'active'].includes(activeCallStatus || '');
   const isMediaConnected = Boolean(
-    isCallAccepted &&
-      activeMediaState?.callingState === 'joined' &&
-      (activeMediaState.hasRemoteParticipant || activeCallStatus === 'active')
+    isCallAccepted && (
+      activeCallStatus === 'active' ||
+      (activeMediaState?.callingState === 'joined' && activeMediaState.hasRemoteParticipant) ||
+      activeMediaState?.callingState === 'unavailable'
+    )
   );
   const activeCallStatusText = isRingingStatus
     ? 'Ringing…'
@@ -285,7 +287,7 @@ export const CallOverlay: React.FC = () => {
       : isMediaConnected
         ? 'Connected'
         : isCallAccepted
-          ? 'Connecting…'
+          ? (activeMediaState?.callingState === 'joined' ? 'Connecting audio…' : 'Connecting…')
           : !isRingingStatus && String(activeCall?.statusText || '').toLowerCase().includes('ring')
             ? 'Connecting…'
             : activeCall?.statusText || 'Connecting…';

@@ -1512,3 +1512,565 @@
 }
 
 }
+
+/* ===== Semantic helpers replacing inline light styles ===== */
+
+.accent-section-label {
+
+    display: inline-block;
+    font-size: 12px;
+    color: var(--ink);
+
+}
+
+.pwd-strength-track {
+
+    height: 6px;
+    border-radius: 4px;
+    background: #E4E4E7;
+    overflow: hidden;
+    margin-bottom: 6px;
+
+}
+
+.pwd-strength-text {
+
+    color: var(--muted);
+    font-size: 11px;
+
+}
+
+.session-item {
+
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: #FAFAFB;
+
+}
+
+.session-item-device {
+
+    display: block;
+    font-size: 13px;
+    color: #1C1C1F;
+
+}
+
+.session-item-meta {
+
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+
+}
+
+.session-active-badge {
+
+    font-size: 11px;
+    font-weight: 700;
+    color: #059669;
+    background: #ECFDF5;
+    padding: 3px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+
+}
+
+/* ===== Comprehensive Dark Mode Overrides (body.dark-mode & [data-theme="dark"]) ===== */
+
+:global(body.dark-mode) .settings-banner,
+:global([data-theme="dark"]) .settings-banner,
+:global(body.dark-mode) .settings-card,
+:global([data-theme="dark"]) .settings-card {
+
+    background: #1A1A20;
+    border-color: #272733;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+
+}
+
+:global(body.dark-mode) .settings-card-header,
+:global([data-theme="dark"]) .settings-card-header {
+
+    border-bottom-color: #2A2A35;
+
+}
+
+:global(body.dark-mode) .settings-banner h2,
+:global([data-theme="dark"]) .settings-banner h2,
+:global(body.dark-mode) .settings-card-header h3,
+:global([data-theme="dark"]) .settings-card-header h3,
+:global(body.dark-mode) .profile-preview-info h4,
+:global([data-theme="dark"]) .profile-preview-info h4,
+:global(body.dark-mode) .accent-section-label,
+:global([data-theme="dark"]) .accent-section-label {
+
+    color: #F4F4F6;
+
+}
+
+:global(body.dark-mode) .settings-banner p,
+:global([data-theme="dark"]) .settings-banner p,
+:global(body.dark-mode) .settings-banner-eyebrow,
+:global([data-theme="dark"]) .settings-banner-eyebrow,
+:global(body.dark-mode) .settings-card-header p,
+:global([data-theme="dark"]) .settings-card-header p,
+:global(body.dark-mode) .profile-preview-info p,
+:global([data-theme="dark"]) .profile-preview-info p,
+:global(body.dark-mode) .profile-field-hint,
+:global([data-theme="dark"]) .profile-field-hint,
+:global(body.dark-mode) .pwd-strength-text,
+:global([data-theme="dark"]) .pwd-strength-text,
+:global(body.dark-mode) .theme-info p,
+:global([data-theme="dark"]) .theme-info p,
+:global(body.dark-mode) .toggle-text p,
+:global([data-theme="dark"]) .toggle-text p,
+:global(body.dark-mode) .session-item-meta,
+:global([data-theme="dark"]) .session-item-meta {
+
+    color: #A1A1AA;
+
+}
+
+:global(body.dark-mode) .settings-badge-tag,
+:global([data-theme="dark"]) .settings-badge-tag,
+:global(body.dark-mode) .settings-theme-pill,
+:global([data-theme="dark"]) .settings-theme-pill {
+
+    background: #362808;
+    color: #FBBF24;
+
+}
+
+:global(body.dark-mode) .theme-mode-toggle-pill,
+:global([data-theme="dark"]) .theme-mode-toggle-pill {
+
+    background: #242430;
+    border-color: #3B3B4C;
+    color: #F4F4F6;
+    box-shadow: none;
+
+}
+
+:global(body.dark-mode) .theme-mode-toggle-pill:hover,
+:global([data-theme="dark"]) .theme-mode-toggle-pill:hover {
+
+    background: #2E2E3D;
+    border-color: #55556C;
+
+}
+
+:global(body.dark-mode) .theme-card,
+:global([data-theme="dark"]) .theme-card {
+
+    background: #17171D;
+    border-color: #2A2A38;
+
+}
+
+:global(body.dark-mode) .theme-card:hover,
+:global([data-theme="dark"]) .theme-card:hover {
+
+    border-color: #4B4B60;
+    background: #1E1E26;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+
+}
+
+:global(body.dark-mode) .theme-card:global(.active),
+:global([data-theme="dark"]) .theme-card:global(.active) {
+
+    background: color-mix(in srgb, var(--accent) 12%, #1A1A22);
+    border-color: var(--accent);
+
+}
+
+:global(body.dark-mode) .theme-preview-box,
+:global([data-theme="dark"]) .theme-preview-box {
+
+    border-color: #30303E;
+
+}
+
+:global(body.dark-mode) .theme-name-row strong,
+:global([data-theme="dark"]) .theme-name-row strong {
+
+    color: #F4F4F6;
+
+}
+
+:global(body.dark-mode) .accent-pill,
+:global([data-theme="dark"]) .accent-pill {
+
+    background: #202028;
+    border-color: #30303E;
+    color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) .accent-pill:hover,
+:global([data-theme="dark"]) .accent-pill:hover {
+
+    background: #2A2A35;
+    border-color: #464659;
+    color: #FFFFFF;
+
+}
+
+:global(body.dark-mode) .accent-pill:global(.active),
+:global([data-theme="dark"]) .accent-pill:global(.active) {
+
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #FFFFFF;
+
+}
+
+.accent-pill[data-accent="gold"]:global(.active),
+:global(body.dark-mode) .accent-pill[data-accent="gold"]:global(.active),
+:global([data-theme="dark"]) .accent-pill[data-accent="gold"]:global(.active) {
+
+    color: #1C1C1F;
+
+}
+
+:global(body.dark-mode) .profile-photo-actions :global(.outline-button),
+:global([data-theme="dark"]) .profile-photo-actions :global(.outline-button) {
+
+    border-color: #383848;
+    background: #23232C;
+    color: #E4E4E7;
+    box-shadow: none;
+
+}
+
+:global(body.dark-mode) .profile-photo-actions :global(.outline-button):hover:not(:disabled),
+:global([data-theme="dark"]) .profile-photo-actions :global(.outline-button):hover:not(:disabled) {
+
+    border-color: #F5B800;
+    background: #2A2A35;
+    color: #FBBF24;
+
+}
+
+:global(body.dark-mode) .profile-photo-actions :global(.ghost-button),
+:global([data-theme="dark"]) .profile-photo-actions :global(.ghost-button) {
+
+    color: #F87171;
+
+}
+
+:global(body.dark-mode) .profile-photo-actions :global(.ghost-button):hover:not(:disabled),
+:global([data-theme="dark"]) .profile-photo-actions :global(.ghost-button):hover:not(:disabled) {
+
+    background: rgba(248, 113, 113, 0.14);
+
+}
+
+:global(body.dark-mode) .settings-container :global(.console-tabs),
+:global([data-theme="dark"]) .settings-container :global(.console-tabs) {
+
+    background: #1A1A20;
+    border-color: #272733;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.console-tab),
+:global([data-theme="dark"]) .settings-container :global(.console-tab) {
+
+    color: #A1A1AA;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.console-tab:hover),
+:global([data-theme="dark"]) .settings-container :global(.console-tab:hover) {
+
+    background: #24242E;
+    color: #F4F4F6;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.console-tab.active),
+:global([data-theme="dark"]) .settings-container :global(.console-tab.active) {
+
+    background: #F5B800;
+    color: #1C1C1F;
+
+}
+
+:global(body.dark-mode) :global(#profile-settings-form) :global(.form-group) label,
+:global([data-theme="dark"]) :global(#profile-settings-form) :global(.form-group) label,
+:global(body.dark-mode) .settings-container :global(.form-group) :global(label),
+:global([data-theme="dark"]) .settings-container :global(.form-group) :global(label) {
+
+    color: #E4E4E7;
+
+}
+
+:global(body.dark-mode) :global(#profile-settings-form) input,
+:global([data-theme="dark"]) :global(#profile-settings-form) input,
+:global(body.dark-mode) :global(#profile-settings-form) select,
+:global([data-theme="dark"]) :global(#profile-settings-form) select,
+:global(body.dark-mode) :global(#profile-settings-form) textarea,
+:global([data-theme="dark"]) :global(#profile-settings-form) textarea,
+:global(body.dark-mode) .settings-container :global(.form-group input),
+:global([data-theme="dark"]) .settings-container :global(.form-group input),
+:global(body.dark-mode) .settings-container :global(.form-group select),
+:global([data-theme="dark"]) .settings-container :global(.form-group select),
+:global(body.dark-mode) .settings-container :global(.form-group textarea),
+:global([data-theme="dark"]) .settings-container :global(.form-group textarea) {
+
+    background: #14141A;
+    border-color: #30303E;
+    color: #F4F4F6;
+
+}
+
+:global(body.dark-mode) :global(#profile-settings-form) select,
+:global([data-theme="dark"]) :global(#profile-settings-form) select,
+:global(body.dark-mode) .settings-container :global(.form-group select),
+:global([data-theme="dark"]) .settings-container :global(.form-group select) {
+
+    background-image: var(--dashboard-dropdown-chevron);
+
+}
+
+:global(body.dark-mode) :global(#profile-settings-form) input::placeholder,
+:global([data-theme="dark"]) :global(#profile-settings-form) input::placeholder,
+:global(body.dark-mode) :global(#profile-settings-form) textarea::placeholder,
+:global([data-theme="dark"]) :global(#profile-settings-form) textarea::placeholder,
+:global(body.dark-mode) .settings-container :global(.form-group input::placeholder),
+:global([data-theme="dark"]) .settings-container :global(.form-group input::placeholder),
+:global(body.dark-mode) .settings-container :global(.form-group textarea::placeholder),
+:global([data-theme="dark"]) .settings-container :global(.form-group textarea::placeholder) {
+
+    color: #71717A;
+
+}
+
+:global(body.dark-mode) :global(#profile-settings-form) :global(.form-actions),
+:global([data-theme="dark"]) :global(#profile-settings-form) :global(.form-actions),
+:global(body.dark-mode) .settings-container :global(.form-actions),
+:global([data-theme="dark"]) .settings-container :global(.form-actions) {
+
+    border-top-color: #272733;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.primary-button),
+:global([data-theme="dark"]) .settings-container :global(.primary-button) {
+
+    background: #F5B800;
+    border-color: #F5B800;
+    color: #1C1C1F;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.primary-button:hover:not(:disabled)),
+:global([data-theme="dark"]) .settings-container :global(.primary-button:hover:not(:disabled)) {
+
+    background: #FFCB2E;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.outline-button),
+:global([data-theme="dark"]) .settings-container :global(.outline-button) {
+
+    background: #23232C;
+    border-color: #383848;
+    color: #E4E4E7;
+    box-shadow: none;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.outline-button:hover:not(:disabled)),
+:global([data-theme="dark"]) .settings-container :global(.outline-button:hover:not(:disabled)) {
+
+    border-color: #F5B800;
+    background: #2A2A35;
+    color: #FBBF24;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.ghost-button),
+:global([data-theme="dark"]) .settings-container :global(.ghost-button) {
+
+    color: #F87171;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.ghost-button:hover:not(:disabled)),
+:global([data-theme="dark"]) .settings-container :global(.ghost-button:hover:not(:disabled)) {
+
+    background: rgba(248, 113, 113, 0.14);
+
+}
+
+:global(body.dark-mode) .settings-toggle-item,
+:global([data-theme="dark"]) .settings-toggle-item,
+:global(body.dark-mode) .session-item,
+:global([data-theme="dark"]) .session-item {
+
+    background: #14141A;
+    border-color: #272733;
+
+}
+
+:global(body.dark-mode) .settings-toggle-item:hover,
+:global([data-theme="dark"]) .settings-toggle-item:hover {
+
+    background: #1F1F28;
+
+}
+
+:global(body.dark-mode) .toggle-text strong,
+:global([data-theme="dark"]) .toggle-text strong,
+:global(body.dark-mode) .session-item-device,
+:global([data-theme="dark"]) .session-item-device {
+
+    color: #F4F4F6;
+
+}
+
+:global(body.dark-mode) .session-active-badge,
+:global([data-theme="dark"]) .session-active-badge {
+
+    background: rgba(16, 185, 129, 0.16);
+    color: #34D399;
+
+}
+
+:global(body.dark-mode) .pwd-strength-track,
+:global([data-theme="dark"]) .pwd-strength-track {
+
+    background: #2A2A38;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.pwd-toggle-btn),
+:global([data-theme="dark"]) .settings-container :global(.pwd-toggle-btn) {
+
+    color: #A1A1AA;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.pwd-toggle-btn:hover),
+:global([data-theme="dark"]) .settings-container :global(.pwd-toggle-btn:hover) {
+
+    color: #F4F4F6;
+    background: rgba(255, 255, 255, 0.06);
+
+}
+
+:global(body.dark-mode) .settings-container :global(.switch) :global(.slider),
+:global([data-theme="dark"]) .settings-container :global(.switch) :global(.slider) {
+
+    background: #30303E;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.switch) :global(.slider::before),
+:global([data-theme="dark"]) .settings-container :global(.switch) :global(.slider::before) {
+
+    background: #E4E4E7;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.switch input:checked + .slider),
+:global([data-theme="dark"]) .settings-container :global(.switch input:checked + .slider) {
+
+    background: #10B981;
+
+}
+
+:global(body.dark-mode) .settings-container :global(.switch input:checked + .slider::before),
+:global([data-theme="dark"]) .settings-container :global(.switch input:checked + .slider::before) {
+
+    background: #FFFFFF;
+
+}
+
+:global(body.dark-mode) .audit-item,
+:global([data-theme="dark"]) .audit-item {
+
+    background: #14141A;
+    border: 1px solid #272733;
+
+}
+
+:global(body.dark-mode) .audit-content strong,
+:global([data-theme="dark"]) .audit-content strong {
+
+    color: #F4F4F6;
+
+}
+
+:global(body.dark-mode) .audit-content p,
+:global([data-theme="dark"]) .audit-content p {
+
+    color: #A1A1AA;
+
+}
+
+:global(body.dark-mode) .audit-badge-icon,
+:global([data-theme="dark"]) .audit-badge-icon {
+
+    background: rgba(59, 130, 246, 0.16);
+    color: #60A5FA;
+
+}
+
+:global(body.dark-mode) .activity-icon-badge.shield,
+:global(body.dark-mode) .activity-icon-badge.admin,
+:global([data-theme="dark"]) .activity-icon-badge.shield,
+:global([data-theme="dark"]) .activity-icon-badge.admin {
+
+    background: rgba(245, 158, 11, 0.16);
+    color: #FBBF24;
+
+}
+
+:global(body.dark-mode) .activity-icon-badge.sync,
+:global(body.dark-mode) .activity-icon-badge.project,
+:global([data-theme="dark"]) .activity-icon-badge.sync,
+:global([data-theme="dark"]) .activity-icon-badge.project {
+
+    background: rgba(59, 130, 246, 0.16);
+    color: #60A5FA;
+
+}
+
+:global(body.dark-mode) .activity-icon-badge.team,
+:global(body.dark-mode) .activity-icon-badge.member,
+:global([data-theme="dark"]) .activity-icon-badge.team,
+:global([data-theme="dark"]) .activity-icon-badge.member {
+
+    background: rgba(16, 185, 129, 0.16);
+    color: #34D399;
+
+}
+
+:global(body.dark-mode) .activity-icon-badge.task,
+:global(body.dark-mode) .activity-icon-badge.update,
+:global([data-theme="dark"]) .activity-icon-badge.task,
+:global([data-theme="dark"]) .activity-icon-badge.update {
+
+    background: rgba(251, 191, 36, 0.16);
+    color: #FCD34D;
+
+}
+
+:global(body.dark-mode) .activity-icon-badge.done,
+:global(body.dark-mode) .activity-icon-badge.approved,
+:global([data-theme="dark"]) .activity-icon-badge.done,
+:global([data-theme="dark"]) .activity-icon-badge.approved {
+
+    background: rgba(16, 185, 129, 0.18);
+    color: #34D399;
+
+}

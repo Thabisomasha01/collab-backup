@@ -21,6 +21,11 @@ export const StreamProviderShell: React.FC<StreamProviderShellProps> = ({
   children
 }) => {
   const [client, setClient] = useState<StreamVideoClient | null>(null);
+  const nameRef = React.useRef(name);
+
+  useEffect(() => {
+    nameRef.current = name;
+  }, [name]);
 
   useEffect(() => {
     if (!uid) return;
@@ -46,7 +51,7 @@ export const StreamProviderShell: React.FC<StreamProviderShellProps> = ({
       }
       return data.token;
     };
-    const user = { id: uid, name };
+    const user = { id: uid, name: nameRef.current };
     const videoClient = StreamVideoClient.getOrCreateInstance({
       apiKey,
       user,
@@ -77,7 +82,7 @@ export const StreamProviderShell: React.FC<StreamProviderShellProps> = ({
       }, 0);
       pendingClientDisconnects.set(uid, timer);
     };
-  }, [name, uid]);
+  }, [uid]);
 
   if (!client) return <>{children}</>;
   return <StreamVideo client={client}>{children}</StreamVideo>;

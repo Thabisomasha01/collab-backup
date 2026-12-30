@@ -1820,7 +1820,7 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
                       style={{
                         background: `conic-gradient(var(--blue-600) ${
                           (completedSubtasks / subtasks.length) * 100
-                        }%, #e8ebf1 0)`
+                        }%, var(--line-strong) 0)`
                       }}
                     />
                     {completedSubtasks}/{subtasks.length}

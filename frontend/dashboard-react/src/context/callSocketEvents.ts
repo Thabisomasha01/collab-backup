@@ -22,6 +22,8 @@ interface CallSocketEventOptions {
   callbacksRef: MutableRefObject<CallSocketCallbacks>;
   activeCallRef: MutableRefObject<ActiveCallSession | null>;
   incomingCallRef: MutableRefObject<NormalizedCallRecord | null>;
+  acceptingCallRef: MutableRefObject<boolean>;
+  acceptedCallIdsRef: MutableRefObject<Set<string>>;
   startingCallRef: MutableRefObject<{
     callType: 'audio' | 'video';
     conversationName: string;
@@ -117,6 +119,8 @@ export function registerCallSocketEvents({
   callbacksRef,
   activeCallRef,
   incomingCallRef,
+  acceptingCallRef,
+  acceptedCallIdsRef,
   startingCallRef,
   activeConversationIdRef,
   activeViewRef,
@@ -152,6 +156,14 @@ export function registerCallSocketEvents({
 
     const existingCall = activeCallRef.current?.call;
     const existingIncoming = incomingCallRef.current;
+    // Never reopen the incoming modal or send busy/decline for a call we are already accepting or in.
+    if (
+      existingCall?.callId === call.callId ||
+      acceptingCallRef.current ||
+      acceptedCallIdsRef.current.has(call.callId)
+    ) {
+      return;
+    }
     if (
       (existingCall && existingCall.callId !== call.callId) ||
       (existingIncoming && existingIncoming.callId !== call.callId) ||
@@ -272,13 +284,16 @@ export function registerCallSocketEvents({
       }
 
       const userIsRinging = isIncomingCallRinging(call, authenticatedUid);
+      const alreadyAnsweredOrAccepting =
+        acceptingCallRef.current || acceptedCallIdsRef.current.has(call.callId);
       if (
         userIsRinging && call.initiatorUid !== authenticatedUid &&
-        !activeCallRef.current && !startingCallRef.current
+        !activeCallRef.current && !startingCallRef.current &&
+        !alreadyAnsweredOrAccepting
       ) {
         incomingCallRef.current = call;
         callbacksRef.current.setIncomingCall(call);
-      } else if (incomingCallRef.current?.callId === call.callId && !userIsRinging) {
+      } else if (incomingCallRef.current?.callId === call.callId && (!userIsRinging || alreadyAnsweredOrAccepting)) {
         incomingCallRef.current = null;
         callbacksRef.current.cleanupCallState();
         callbacksRef.current.setIncomingCall(null);

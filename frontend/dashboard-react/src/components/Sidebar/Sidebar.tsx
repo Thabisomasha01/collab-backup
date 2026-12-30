@@ -64,6 +64,21 @@ export const Sidebar: React.FC = () => {
         })}
         aria-label="Primary"
       >
+      <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute', pointerEvents: 'none' }}>
+        <defs>
+          <filter id="collab-logo-dark" colorInterpolationFilters="sRGB">
+            <feColorMatrix
+              type="matrix"
+              values="
+                0.05  0  -0.05  0  0.95
+               -0.15  0   0.15  0  0.95
+               -0.94  0   0.94  0  0.95
+                0     0   0     1  0
+              "
+            />
+          </filter>
+        </defs>
+      </svg>
       <a className={cx('brand-link')} href="/" aria-label="Collab Home">
         <img src="/images/logo.png" alt="Collab." className={cx('brand-logo-img')} />
       </a>

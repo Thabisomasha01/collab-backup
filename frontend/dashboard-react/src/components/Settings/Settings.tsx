@@ -654,7 +654,7 @@ export const Settings: React.FC = () => {
             </div>
 
             <div>
-              <strong style={{ fontSize: 12, color: 'var(--ink)' }}>Accent Tint</strong>
+              <strong className={cx('accent-section-label')}>Accent Tint</strong>
               <div className={cx('accent-color-options')}>
                 {(
                   [
@@ -668,6 +668,7 @@ export const Settings: React.FC = () => {
                   <button
                     key={acc.id}
                     type="button"
+                    data-accent={acc.id}
                     className={cx('accent-pill', { active: currentAccent === acc.id })}
                     onClick={() => applyAccent(acc.id, true)}
                   >
@@ -992,15 +993,7 @@ export const Settings: React.FC = () => {
               </div>
 
               <div style={{ marginBottom: 14 }}>
-                <div
-                  style={{
-                    height: 6,
-                    borderRadius: 4,
-                    background: '#E4E4E7',
-                    overflow: 'hidden',
-                    marginBottom: 6
-                  }}
-                >
+                <div className={cx('pwd-strength-track')}>
                   <div
                     id="pwd-strength-bar"
                     style={{
@@ -1011,7 +1004,7 @@ export const Settings: React.FC = () => {
                     }}
                   />
                 </div>
-                <small id="pwd-strength-text" style={{ color: 'var(--muted)', fontSize: 11 }}>
+                <small id="pwd-strength-text" className={cx('pwd-strength-text')}>
                   {strength.text}
                 </small>
               </div>
@@ -1080,36 +1073,13 @@ export const Settings: React.FC = () => {
 
             <div id="active-sessions-list" style={{ display: 'grid', gap: 10 }}>
               {sessions.map((s) => (
-                <div
-                  key={s.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    padding: '12px 14px',
-                    borderRadius: 10,
-                    border: '1px solid var(--line)',
-                    background: '#FAFAFB'
-                  }}
-                >
+                <div key={s.id} className={cx('session-item')}>
                   <div>
-                    <strong style={{ fontSize: 13 }}>{s.device}</strong>
-                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>{s.meta}</div>
+                    <strong className={cx('session-item-device')}>{s.device}</strong>
+                    <div className={cx('session-item-meta')}>{s.meta}</div>
                   </div>
                   {s.current ? (
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 700,
-                        color: '#059669',
-                        background: '#ECFDF5',
-                        padding: '3px 8px',
-                        borderRadius: 6
-                      }}
-                    >
-                      Active
-                    </span>
+                    <span className={cx('session-active-badge')}>Active</span>
                   ) : (
                     <button
                       type="button"
