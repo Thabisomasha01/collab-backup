@@ -130,7 +130,7 @@ export interface MessagesCallContextValue {
   acceptIncomingCall: () => Promise<void>;
   declineIncomingCall: () => Promise<void>;
   hangUpCall: () => Promise<void>;
-  inviteToCall: (participantUids: string[]) => Promise<void>;
+  inviteToCall: (participantUids: string[], projectId?: string | null) => Promise<void>;
   joinOngoingCall: (call: NormalizedCallRecord) => Promise<void>;
 }
 

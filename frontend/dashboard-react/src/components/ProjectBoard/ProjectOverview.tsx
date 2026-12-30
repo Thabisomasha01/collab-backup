@@ -260,7 +260,10 @@ export const ProjectOverview: React.FC<ProjectOverviewProps> = ({
   const [collaborationError, setCollaborationError] = useState('');
   const [collaborationSaving, setCollaborationSaving] = useState(false);
 
-  const projectPool = allProjects && allProjects.length > 0 ? allProjects : [project];
+  const projectPool = useMemo(
+    () => (allProjects && allProjects.length > 0 ? allProjects : [project]),
+    [allProjects, project]
+  );
   const collaborationTasks = useMemo(
     () =>
       tasks.filter((task) =>

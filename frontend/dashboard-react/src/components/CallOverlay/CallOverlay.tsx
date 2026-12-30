@@ -12,6 +12,7 @@ import { getAvatarSource, getUserInitials, useDashboard } from '../../context/Da
 import { useMessagesCall } from '../../context/messagesCallShared';
 import { createClassNames } from '../../utils/cx';
 import { CallModeRenderer } from './CallModeRenderer';
+import type { StreamCallMediaState } from './StreamCallRoom';
 import styles from './CallOverlay.module.css';
 
 const cx = createClassNames(styles);
@@ -77,6 +78,19 @@ export const CallOverlay: React.FC = () => {
   const [inviteSearch, setInviteSearch] = useState('');
   const [inviteSelectedUids, setInviteSelectedUids] = useState<string[]>([]);
   const [inviteSending, setInviteSending] = useState(false);
+  const [mediaState, setMediaState] = useState<StreamCallMediaState | null>(null);
+
+  const handleMediaStateChange = useCallback((next: StreamCallMediaState) => {
+    setMediaState((prev) =>
+      prev &&
+      prev.callId === next.callId &&
+      prev.callingState === next.callingState &&
+      prev.hasRemoteParticipant === next.hasRemoteParticipant &&
+      prev.remoteCount === next.remoteCount
+        ? prev
+        : next
+    );
+  }, []);
 
   const currentUid = firebaseUser?.uid || currentUser?.uid || '';
   const activeCallId = activeCall?.call.callId || null;
@@ -195,12 +209,33 @@ export const CallOverlay: React.FC = () => {
     });
   };
 
+  const resolveInviteProjectId = useCallback((): string | null => {
+    if (inviteProjectFilter !== 'all') return inviteProjectFilter;
+    if (activeCall?.call.projectId) return activeCall.call.projectId;
+    const convProjectId = activeCall?.call.conversationId
+      ? conversations.find((c) => c.id === activeCall.call.conversationId)?.projectId
+      : null;
+    if (convProjectId) return convProjectId;
+    const selectedSet = new Set(inviteSelectedUids);
+    const matchingProject = projects.find((project) => {
+      const memberUids = new Set<string>();
+      if (project.creatorFirebaseUid) memberUids.add(project.creatorFirebaseUid);
+      (project.acceptedMembers || []).forEach((m) => {
+        const uid = m.firebaseUid || m.firebase_uid || m.uid;
+        if (uid) memberUids.add(uid);
+      });
+      if (currentUid && !memberUids.has(currentUid)) return false;
+      return Array.from(selectedSet).every((uid) => memberUids.has(uid));
+    });
+    return matchingProject?.projectId || null;
+  }, [activeCall?.call.conversationId, activeCall?.call.projectId, conversations, currentUid, inviteProjectFilter, inviteSelectedUids, projects]);
+
   const handleInviteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inviteSelectedUids.length || inviteSending) return;
     setInviteSending(true);
     try {
-      await inviteToCall(inviteSelectedUids);
+      await inviteToCall(inviteSelectedUids, resolveInviteProjectId());
       setInviteOpenCallId(null);
       setInviteSelectedUids([]);
     } finally {
@@ -217,9 +252,13 @@ export const CallOverlay: React.FC = () => {
     String(activeCall?.call.conversationType || '').toLowerCase() === 'group' ||
     (activeCall?.call.participants?.length || 0) > 2;
   const activeCallStatus = activeCall?.call.status;
-  const activeCallHasRingingParticipant = Boolean(
-    activeCall?.call.participants.some((participant) => participant.status === 'ringing')
+  const activeCallOtherParticipants = (activeCall?.call.participants || []).filter(
+    (participant) => participant.firebaseUid !== currentUid
   );
+  const activeCallHasRingingParticipant =
+    activeCallOtherParticipants.length > 0
+      ? activeCallOtherParticipants.some((participant) => participant.status === 'ringing')
+      : activeCallStatus === 'ringing';
   const isRingingStatus = Boolean(
     activeCall?.isOutgoing &&
       activeCallStatus === 'ringing' &&
@@ -231,10 +270,30 @@ export const CallOverlay: React.FC = () => {
       ['accepted', 'active'].includes(activeCall.call.status)
     )
   );
-  const activeCallStatusText =
-    !isRingingStatus && String(activeCall?.statusText || '').toLowerCase().includes('ring')
-      ? 'Connecting…'
-      : activeCall?.statusText;
+  const activeMediaState =
+    mediaState && mediaState.callId === activeCallId ? mediaState : null;
+  const isCallAccepted = ['accepted', 'active'].includes(activeCallStatus || '');
+  const isMediaConnected = Boolean(
+    isCallAccepted &&
+      activeMediaState?.callingState === 'joined' &&
+      (activeMediaState.hasRemoteParticipant || activeCallStatus === 'active')
+  );
+  const activeCallStatusText = isRingingStatus
+    ? 'Ringing…'
+    : activeMediaState?.callingState === 'reconnecting'
+      ? 'Reconnecting…'
+      : isMediaConnected
+        ? 'Connected'
+        : isCallAccepted
+          ? 'Connecting…'
+          : !isRingingStatus && String(activeCall?.statusText || '').toLowerCase().includes('ring')
+            ? 'Connecting…'
+            : activeCall?.statusText || 'Connecting…';
+  const canCurrentUserInvite = Boolean(
+    activeCall &&
+      activeCall.canInvite &&
+      remainingSlots > 0
+  );
   const activeRemoteParticipant = activeCall?.call.participants.find(
     (participant) =>
       participant.firebaseUid &&
@@ -549,14 +608,40 @@ export const CallOverlay: React.FC = () => {
                   roomName={activeCall.call.callId}
                   callType={callType}
                   isOutgoing={activeCall.isOutgoing}
+                  isRinging={isRingingStatus}
+                  isGroupCall={isGroupCall}
+                  remoteName={activeRemoteName}
+                  remoteAvatar={activeRemoteAvatar}
+                  remoteInitials={activeRemoteInitials}
+                  groupAvatars={headerStackParticipants}
+                  statusText={activeCallStatusText || (isRingingStatus ? 'Ringing…' : 'Connecting…')}
                   currentUid={currentUid}
                   participants={activeCall.call.participants}
-                  canInvite={activeCall.canInvite && remainingSlots > 0}
+                  canInvite={canCurrentUserInvite}
                   onEndCall={hangUpCall}
+                  onMediaStateChange={handleMediaStateChange}
                   onOpenInvite={() => {
                     setInviteSelectedUids([]);
                     setInviteSearch('');
-                    setInviteProjectFilter(activeCall.call.projectId || 'all');
+                    const convProjectId = conversations.find(
+                      (c) => c.id === activeCall.call.conversationId
+                    )?.projectId;
+                    const sharedProject = !activeCall.call.projectId && !convProjectId
+                      ? projects.find((project) => {
+                          const memberUids = new Set<string>();
+                          if (project.creatorFirebaseUid) memberUids.add(project.creatorFirebaseUid);
+                          (project.acceptedMembers || []).forEach((m) => {
+                            const uid = m.firebaseUid || m.firebase_uid || m.uid;
+                            if (uid) memberUids.add(uid);
+                          });
+                          return activeCall.call.participants.every(
+                            (p) => !p.firebaseUid || memberUids.has(p.firebaseUid)
+                          );
+                        })
+                      : null;
+                    setInviteProjectFilter(
+                      activeCall.call.projectId || convProjectId || sharedProject?.projectId || 'all'
+                    );
                     setInviteOpenCallId(activeCall.call.callId);
                   }}
                 />

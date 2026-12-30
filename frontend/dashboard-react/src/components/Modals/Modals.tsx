@@ -1620,8 +1620,13 @@ const ManageCollaboratorsModal: React.FC<{ projectId: string }> = ({ projectId }
     }
   };
 
+  const loadInvitationsRef = useRef(loadInvitations);
   useEffect(() => {
-    loadInvitations();
+    loadInvitationsRef.current = loadInvitations;
+  });
+
+  useEffect(() => {
+    void loadInvitationsRef.current();
   }, [projectId]);
 
   if (!project) return null;
@@ -1843,15 +1848,15 @@ const AddTaskModal: React.FC<{
     const pStart = normalizeDateKey(targetProject?.startDate);
     return pStart && pStart > todayKey ? pStart : todayKey;
   }, [targetProject?.startDate, todayKey]);
+  const createTaskSprintId = modalState.type === 'createTask' ? modalState.sprintId : undefined;
   const maxProjectDate = useMemo(() => {
     const projectDueDate = normalizeDateKey(targetProject?.dueDate);
-    const selectedSprint =
-      modalState.type === 'createTask' && modalState.sprintId
-        ? targetProject?.sprints?.find(
-            (sprint) =>
-              String(sprint.id || sprint.sprintId || '') === String(modalState.sprintId)
-          )
-        : undefined;
+    const selectedSprint = createTaskSprintId
+      ? targetProject?.sprints?.find(
+          (sprint) =>
+            String(sprint.id || sprint.sprintId || '') === String(createTaskSprintId)
+        )
+      : undefined;
     const activeSprint =
       selectedSprint ||
       targetProject?.sprints?.find((sprint) =>
@@ -1863,11 +1868,7 @@ const AddTaskModal: React.FC<{
     );
     const dates = [projectDueDate, sprintDueDate].filter((date): date is string => Boolean(date));
     return dates.sort()[0] || null;
-  }, [
-    targetProject?.dueDate,
-    targetProject?.sprints,
-    modalState.type === 'createTask' ? modalState.sprintId : undefined
-  ]);
+  }, [targetProject?.dueDate, targetProject?.sprints, createTaskSprintId]);
 
   const clampDate = (val?: string | null) => {
     const dk = normalizeDateKey(val);
@@ -2417,11 +2418,15 @@ const ScheduleMeetingModal: React.FC<{
     [selectedProject]
   );
 
+  const projectMembersRef = useRef(projectMembers);
+  useEffect(() => {
+    projectMembersRef.current = projectMembers;
+  }, [projectMembers]);
   const [attendeeUids, setAttendeeUids] = useState<string[]>(() =>
     projectMembers.map((m) => m.firebaseUid)
   );
   useEffect(() => {
-    setAttendeeUids(projectMembers.map((m) => m.firebaseUid));
+    setAttendeeUids(projectMembersRef.current.map((m) => m.firebaseUid));
   }, [selectedProjectId]);
 
   const initialDates = useMemo(() => {

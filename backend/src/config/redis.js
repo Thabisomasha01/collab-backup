@@ -25,7 +25,8 @@ const connectRedisClients = async () => {
             publisher.isOpen ? publisher.quit() : publisher.disconnect(),
             subscriber.isOpen ? subscriber.quit() : subscriber.disconnect()
         ]);
-        throw error;
+        console.warn('[AI Studio] Redis not connected — running without Redis adapter:', error.message || error);
+        return null;
     }
 };
 

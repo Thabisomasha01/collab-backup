@@ -22,8 +22,8 @@ const initializeFirebaseAdmin = () => {
             ?.replace(/\\n/g, '\n');
 
     if (Boolean(clientEmail) !== Boolean(privateKey)) {
-        throw new Error(
-            'Both FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY must be configured.'
+        console.warn(
+            '[AI Studio] Both FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY must be configured; falling back to default initialization.'
         );
     }
 

@@ -635,11 +635,27 @@ const inviteCallParticipants = async (req, res) => {
             [callId, conversation.conversation_id]
         );
         const call = callResult.rows[0];
-        if (!call || call.caller_uid !== req.firebaseUid ||
-            !['ringing', 'accepted'].includes(call.status)) {
+        if (!call || !['ringing', 'accepted'].includes(call.status)) {
             await client.query('ROLLBACK');
             return res.status(409).json({
-                success: false, code: 'CALL_NOT_ACTIVE', message: 'Only the caller can invite members to an active call.'
+                success: false, code: 'CALL_NOT_ACTIVE', message: 'This call is no longer active.'
+            });
+        }
+        const inviterParticipant = await client.query(
+            `SELECT status
+             FROM message_call_participants
+             WHERE call_id = $1::uuid AND firebase_uid = $2
+             LIMIT 1`,
+            [callId, req.firebaseUid]
+        );
+        const canInviteInCall =
+            call.caller_uid === req.firebaseUid ||
+            inviterParticipant.rows[0]?.status === 'accepted';
+        if (!canInviteInCall) {
+            await client.query('ROLLBACK');
+            return res.status(403).json({
+                success: false, code: 'CALL_INVITE_FORBIDDEN',
+                message: 'Join the call before inviting other project members.'
             });
         }
         const projectAccess = await client.query(
@@ -1196,15 +1212,18 @@ const leaveCall = async (req, res) => {
              WHERE call_id = $1::uuid AND firebase_uid = $2`,
             [callId, req.firebaseUid]
         );
-        const remainingAccepted = await client.query(
-            `SELECT COUNT(*)::integer AS count
+        const remainingCounts = await client.query(
+            `SELECT
+                COUNT(*) FILTER (WHERE status = 'accepted')::integer AS accepted_count,
+                COUNT(*) FILTER (WHERE status = 'ringing')::integer AS ringing_count
              FROM message_call_participants
-             WHERE call_id = $1::uuid
-               AND status = 'accepted'`,
+             WHERE call_id = $1::uuid`,
             [callId]
         );
+        const remainingAcceptedCount = remainingCounts.rows[0].accepted_count;
+        const remainingRingingCount = remainingCounts.rows[0].ringing_count;
         let updatedStatus = call.status;
-        if (remainingAccepted.rows[0].count === 0) {
+        if (remainingAcceptedCount === 0 || (remainingAcceptedCount === 1 && remainingRingingCount === 0)) {
             updatedStatus = 'ended';
             await client.query(
                 `UPDATE message_calls
@@ -1214,9 +1233,13 @@ const leaveCall = async (req, res) => {
             );
             await client.query(
                 `UPDATE message_call_participants
-                 SET status = CASE WHEN status = 'ringing' THEN 'missed' ELSE status END,
+                 SET status = CASE
+                         WHEN status = 'ringing' THEN 'missed'
+                         WHEN status = 'accepted' THEN 'left'
+                         ELSE status
+                     END,
                      left_at = COALESCE(left_at, NOW())
-                 WHERE call_id = $1::uuid AND status = 'ringing'`,
+                 WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
                 [callId]
             );
         }
@@ -1556,14 +1579,18 @@ const updateCall = async (req, res) => {
                 [callId, req.firebaseUid]
             );
 
-            const remainingAccepted = await client.query(
-                `SELECT COUNT(*)::integer AS count
+            const remainingCounts = await client.query(
+                `SELECT
+                    COUNT(*) FILTER (WHERE status = 'accepted')::integer AS accepted_count,
+                    COUNT(*) FILTER (WHERE status = 'ringing')::integer AS ringing_count
                  FROM message_call_participants
-                 WHERE call_id = $1::uuid AND status = 'accepted'`,
+                 WHERE call_id = $1::uuid`,
                 [callId]
             );
+            const remainingAcceptedCount = remainingCounts.rows[0].accepted_count;
+            const remainingRingingCount = remainingCounts.rows[0].ringing_count;
 
-            if (remainingAccepted.rows[0].count === 0) {
+            if (remainingAcceptedCount === 0 || (remainingAcceptedCount === 1 && remainingRingingCount === 0)) {
                 await client.query(
                     `UPDATE message_calls
                      SET status = 'ended',
@@ -1576,8 +1603,13 @@ const updateCall = async (req, res) => {
 
                 await client.query(
                     `UPDATE message_call_participants
-                     SET status = 'missed', left_at = COALESCE(left_at, NOW())
-                     WHERE call_id = $1::uuid AND status = 'ringing'`,
+                     SET status = CASE
+                             WHEN status = 'ringing' THEN 'missed'
+                             WHEN status = 'accepted' THEN 'left'
+                             ELSE status
+                         END,
+                         left_at = COALESCE(left_at, NOW())
+                     WHERE call_id = $1::uuid AND status IN ('ringing', 'accepted')`,
                     [callId]
                 );
             }

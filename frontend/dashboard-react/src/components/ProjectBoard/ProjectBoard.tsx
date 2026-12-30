@@ -462,6 +462,12 @@ export const ProjectBoard: React.FC = () => {
     };
   }, [selectedTaskViewId, closeFullTaskView]);
 
+  const selectedTaskBaseId = selectedTaskBase?.taskId || selectedTaskBase?.task_id;
+  const hasSelectedTaskBaseRef = useRef(Boolean(selectedTaskBase));
+  useEffect(() => {
+    hasSelectedTaskBaseRef.current = Boolean(selectedTaskBase);
+  }, [selectedTaskBase]);
+
   useEffect(() => {
     if (selectedTaskViewId === null || !selectedTaskProject?.projectId) {
       setFetchedTask(null);
@@ -473,7 +479,7 @@ export const ProjectBoard: React.FC = () => {
 
     const projectId = selectedTaskProject.projectId;
     const taskId = String(
-      selectedTaskBase?.taskId || selectedTaskBase?.task_id || selectedTaskViewId
+      selectedTaskBaseId || selectedTaskViewId
     );
     let cancelled = false;
 
@@ -486,7 +492,7 @@ export const ProjectBoard: React.FC = () => {
     }
 
     setFetchedTask(null);
-    setTaskLoading(!selectedTaskBase);
+    setTaskLoading(!hasSelectedTaskBaseRef.current);
     setTaskError('');
 
     Promise.all([
@@ -523,7 +529,7 @@ export const ProjectBoard: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedTaskViewId, selectedTaskProject, selectedTaskBase?.taskId, selectedTaskBase?.task_id, retryCounter]);
+  }, [selectedTaskViewId, selectedTaskProject, selectedTaskBaseId, retryCounter]);
 
   const activeViewerTask: ViewerTaskItem | null = useMemo(() => {
     const source =

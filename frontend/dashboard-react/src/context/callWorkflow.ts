@@ -23,7 +23,13 @@ function getErrorMessage(error: unknown, fallback: string): string {
 
 function isInactiveCallError(error: unknown): boolean {
   return error instanceof ApiError &&
-    ['CALL_NOT_ACTIVE', 'CALL_NOT_FOUND', 'CALL_INVITE_NOT_FOUND'].includes(error.code || '');
+    [
+      'CALL_NOT_ACTIVE',
+      'CALL_NOT_FOUND',
+      'CALL_INVITE_NOT_FOUND',
+      'CALL_INVITE_EXPIRED',
+      'CALL_EXPIRED'
+    ].includes(error.code || '');
 }
 
 function isMissingCallParticipantError(error: unknown): boolean {
@@ -39,6 +45,12 @@ function isMultiPartyCall(call?: NormalizedCallRecord | null): boolean {
 
 function isCallStatusConnected(status: string): boolean {
   return status === 'accepted' || status === 'active';
+}
+
+function countActiveSlots(participants: NormalizedCallRecord['participants']): number {
+  return participants.filter((participant) =>
+    ['ringing', 'accepted'].includes(String(participant.status || 'ringing').toLowerCase())
+  ).length;
 }
 
 function isIncomingCallRinging(call: NormalizedCallRecord | null | undefined, uid: string): boolean {
@@ -77,6 +89,7 @@ export interface CallWorkflowDependencies {
 
 export function useCallWorkflow(deps: CallWorkflowDependencies) {
   const dependenciesRef = useRef(deps);
+  const hangingUpCallIdRef = useRef<string | null>(null);
   useEffect(() => {
     dependenciesRef.current = deps;
   }, [deps]);
@@ -101,22 +114,68 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
   }, [dependenciesRef]);
 
   const joinCallRoomSocket = useCallback(async (callId: string) => {
-    const socket = dependenciesRef.current.socketRef.current?.connected
-      ? dependenciesRef.current.socketRef.current
-      : await waitForConnectedSocket(6000);
-    await new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => {
-        reject(new Error('Unable to connect to the call. Please try again.'));
-      }, 10000);
-      socket.emit('call:join', callId, (rawResponse: unknown) => {
-        window.clearTimeout(timeout);
-        const response = toRecord(rawResponse);
-        if (response.success) resolve();
-        else reject(new Error(typeof response.message === 'string'
-          ? response.message
-          : 'Unable to join the call.'));
+    const isCallStillActive = () => dependenciesRef.current.activeCallRef.current?.call.callId === callId;
+
+    const emitJoinOnce = (socket: SocketIoClient, timeoutMs: number) =>
+      new Promise<'ok' | 'inactive' | 'retry'>((resolve, reject) => {
+        if (!isCallStillActive()) {
+          resolve('inactive');
+          return;
+        }
+        let settled = false;
+        const cleanup = () => {
+          window.clearTimeout(timeout);
+          socket.off('disconnect', onDisconnect);
+        };
+        const onDisconnect = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(isCallStillActive() ? 'retry' : 'inactive');
+        };
+        const timeout = window.setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(isCallStillActive() ? 'retry' : 'inactive');
+        }, timeoutMs);
+
+        socket.on('disconnect', onDisconnect);
+        socket.emit('call:join', callId, (rawResponse: unknown) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const response = toRecord(rawResponse);
+          if (response.success) {
+            resolve('ok');
+          } else {
+            reject(new Error(typeof response.message === 'string'
+              ? response.message
+              : 'Unable to join the call.'));
+          }
+        });
       });
-    });
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (!isCallStillActive()) return;
+      let socket: SocketIoClient;
+      try {
+        socket = dependenciesRef.current.socketRef.current?.connected
+          ? dependenciesRef.current.socketRef.current
+          : await waitForConnectedSocket(attempt === 0 ? 6000 : 8000);
+      } catch (error) {
+        if (!isCallStillActive()) return;
+        if (attempt === 0) continue;
+        console.warn('Call signaling socket is temporarily unavailable; will re-join on reconnect.', error);
+        return;
+      }
+      const outcome = await emitJoinOnce(socket, attempt === 0 ? 8000 : 12000);
+      if (outcome === 'ok' || outcome === 'inactive') return;
+    }
+
+    if (isCallStillActive()) {
+      console.warn('Call room acknowledgement timed out; call signaling remains active via user channel and reconnect.');
+    }
   }, [dependenciesRef, waitForConnectedSocket]);
 
   const startCall = useCallback(async (callType: 'audio' | 'video', targetConversation?: Conversation | null) => {
@@ -130,8 +189,9 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
     const sequence = dependenciesRef.current.startCallSeqRef.current + 1;
     dependenciesRef.current.startCallSeqRef.current = sequence;
     dependenciesRef.current.startCallCancelledRef.current = false;
+    const currentUid = dependenciesRef.current.currentUid;
     const remoteParticipants = (conversation.participants || [])
-      .filter((participant) => participant.firebaseUid && participant.firebaseUid !== dependenciesRef.current.currentUid)
+      .filter((participant) => participant.firebaseUid && participant.firebaseUid !== currentUid)
       .map((participant) => {
         const name = participant.name || 'Teammate';
         return {
@@ -161,6 +221,50 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
       participants: remoteParticipants.slice(0, 4)
     });
 
+    const restoreExistingCall = (existingCall: NormalizedCallRecord) => {
+      const uid = dependenciesRef.current.currentUid;
+      const self = existingCall.participants.find((participant) => participant.firebaseUid === uid);
+      if (existingCall.callId && self?.status === 'accepted') {
+        dependenciesRef.current.recordCallStateVersion(existingCall);
+        const isRinging = existingCall.status === 'ringing';
+        const session: ActiveCallSession = {
+          call: {
+            ...existingCall,
+            projectId: existingCall.projectId || conversation.projectId || null,
+            conversationType: existingCall.conversationType || String(conversation.type || '').toLowerCase(),
+            conversationName: existingCall.conversationName || conversation.name || conversation.title
+          },
+          isOutgoing: existingCall.initiatorUid === uid,
+          startedAtMs: isRinging
+            ? null
+            : existingCall.answeredAt
+              ? Date.parse(existingCall.answeredAt)
+              : Date.now(),
+          elapsedSeconds: 0,
+          statusText: isRinging ? 'Ringing…' : 'Connecting…',
+          canInvite: countActiveSlots(existingCall.participants) < 4
+        };
+        dependenciesRef.current.setStartingCall(null);
+        dependenciesRef.current.setActiveCall(session);
+        void joinCallRoomSocket(existingCall.callId).catch((joinError) => {
+          console.error('Unable to join existing call after start conflict:', joinError);
+        });
+        return true;
+      }
+      if (
+        existingCall.callId &&
+        existingCall.initiatorUid !== uid &&
+        isIncomingCallRinging(existingCall, uid)
+      ) {
+        dependenciesRef.current.recordCallStateVersion(existingCall);
+        dependenciesRef.current.incomingCallRef.current = existingCall;
+        dependenciesRef.current.setStartingCall(null);
+        dependenciesRef.current.setIncomingCall(existingCall);
+        return true;
+      }
+      return false;
+    };
+
     let createdCall: NormalizedCallRecord | null = null;
     try {
       if (dependenciesRef.current.startCallCancelledRef.current || dependenciesRef.current.startCallSeqRef.current !== sequence) {
@@ -179,38 +283,11 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
           const payload = toRecord(apiError.payload);
           const data = toRecord(payload.data);
           const existingCall = dependenciesRef.current.enrichCallRecord(data.activeCall);
-          const self = existingCall.participants.find((participant) => participant.firebaseUid === dependenciesRef.current.currentUid);
-          if (existingCall.callId && self?.status === 'accepted') {
-            dependenciesRef.current.recordCallStateVersion(existingCall);
-            const session: ActiveCallSession = {
-              call: existingCall,
-              isOutgoing: existingCall.initiatorUid === dependenciesRef.current.currentUid,
-              startedAtMs: existingCall.answeredAt ? Date.parse(existingCall.answeredAt) : Date.now(),
-              elapsedSeconds: 0,
-              statusText: 'Connecting…',
-              canInvite: existingCall.participants.filter((participant) =>
-                ['ringing', 'accepted'].includes(participant.status || '')
-              ).length < 4
-            };
-            dependenciesRef.current.setStartingCall(null);
-            dependenciesRef.current.setActiveCall(session);
-            void joinCallRoomSocket(existingCall.callId).catch((joinError) => {
-              console.error('Unable to join existing call after start conflict:', joinError);
-            });
-            return;
-          }
-          if (existingCall.callId && existingCall.initiatorUid !== dependenciesRef.current.currentUid &&
-              isIncomingCallRinging(existingCall, dependenciesRef.current.currentUid)) {
-            dependenciesRef.current.recordCallStateVersion(existingCall);
-            dependenciesRef.current.incomingCallRef.current = existingCall;
-            dependenciesRef.current.setStartingCall(null);
-            dependenciesRef.current.setIncomingCall(existingCall);
-            return;
-          }
+          if (restoreExistingCall(existingCall)) return;
         }
 
         if (apiError?.status === 404 && ['direct', 'dm'].includes(String(conversation.type || '').toLowerCase())) {
-          const partner = (conversation.participants || []).find((person) => person.firebaseUid !== dependenciesRef.current.currentUid);
+          const partner = (conversation.participants || []).find((person) => person.firebaseUid !== currentUid);
           if (!partner?.firebaseUid) throw error;
           const recreated = await api.post('/messages/conversations', {
             type: 'direct',
@@ -232,48 +309,15 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
       const data = toRecord(response?.data);
       if (data.existingCall) {
         const existingCall = dependenciesRef.current.enrichCallRecord(data.activeCall);
-        const self = existingCall.participants.find(
-          (participant) => participant.firebaseUid === dependenciesRef.current.currentUid
-        );
         dependenciesRef.current.setStartingCall(null);
-        if (existingCall.callId && self?.status === 'accepted') {
-          dependenciesRef.current.recordCallStateVersion(existingCall);
-          const isRinging = existingCall.status === 'ringing';
-          dependenciesRef.current.setActiveCall({
-            call: existingCall,
-            isOutgoing: existingCall.initiatorUid === dependenciesRef.current.currentUid,
-            startedAtMs: isRinging
-              ? null
-              : existingCall.answeredAt
-                ? Date.parse(existingCall.answeredAt)
-                : Date.now(),
-            elapsedSeconds: 0,
-            statusText: isRinging ? 'Ringing…' : 'Connecting…',
-            canInvite: existingCall.participants.filter((participant) =>
-              ['ringing', 'accepted'].includes(participant.status || '')
-            ).length < 4
-          });
-          if (!isRinging) {
-            void joinCallRoomSocket(existingCall.callId).catch((joinError) => {
-              console.error('Unable to join existing call after start conflict:', joinError);
-            });
-          }
-          return;
-        }
-        if (
-          existingCall.callId &&
-          existingCall.initiatorUid !== dependenciesRef.current.currentUid &&
-          isIncomingCallRinging(existingCall, dependenciesRef.current.currentUid)
-        ) {
-          dependenciesRef.current.recordCallStateVersion(existingCall);
-          dependenciesRef.current.incomingCallRef.current = existingCall;
-          dependenciesRef.current.setIncomingCall(existingCall);
-          return;
-        }
+        if (restoreExistingCall(existingCall)) return;
         dependenciesRef.current.setCallError('A call is already active in this conversation.');
         return;
       }
       createdCall = dependenciesRef.current.enrichCallRecord(data.call || response?.call || {});
+      if (!createdCall.projectId && conversation.projectId) {
+        createdCall.projectId = conversation.projectId;
+      }
       if (!createdCall.conversationType && conversation.type) {
         createdCall.conversationType = String(conversation.type).toLowerCase();
       }
@@ -290,6 +334,7 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
         return;
       }
 
+      dependenciesRef.current.recordCallStateVersion(createdCall);
       dependenciesRef.current.setStartingCall(null);
       dependenciesRef.current.setActiveCall({
         call: createdCall,
@@ -297,7 +342,7 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
         startedAtMs: null,
         elapsedSeconds: 0,
         statusText: 'Ringing…',
-        canInvite: createdCall.participants.length < 4
+        canInvite: countActiveSlots(createdCall.participants) < 4
       });
       try {
         await joinCallRoomSocket(createdCall.callId);
@@ -330,7 +375,7 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
             startedAtMs: null,
             elapsedSeconds: 0,
             statusText: 'Ringing…',
-            canInvite: createdCall.participants.length < 4
+            canInvite: countActiveSlots(createdCall.participants) < 4
           });
         }
         console.error('Call was created, but local setup did not complete:', error);
@@ -368,14 +413,15 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
         status: 'accepted',
         participants: responseCall.participants || response?.data?.participants || incoming.participants
       });
+      dependenciesRef.current.recordCallStateVersion(call);
       dependenciesRef.current.setIncomingCall(null);
       dependenciesRef.current.setActiveCall({
         call,
         isOutgoing: false,
-        startedAtMs: Date.now(),
+        startedAtMs: call.answeredAt ? Date.parse(call.answeredAt) : Date.now(),
         elapsedSeconds: 0,
         statusText: 'Connecting…',
-        canInvite: call.participants.length < 4
+        canInvite: countActiveSlots(call.participants) < 4
       });
       try {
         await joinCallRoomSocket(call.callId);
@@ -390,22 +436,26 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
       dependenciesRef.current.cleanupCallState();
       dependenciesRef.current.setIncomingCall(null);
       dependenciesRef.current.setActiveCall(null);
-      try {
-        await messageCallsApi.leave(incoming.callId);
-      } catch (leaveError) {
-        if (acceptedCallId === null && isMissingCallParticipantError(leaveError)) {
-          await messageCallsApi.decline(incoming.conversationId, incoming.callId).catch((cleanupError) => {
-            console.error('Unable to release call invitation after accepting failed:', {
-              callId: incoming.callId,
-              cleanupError
+      if (!isInactiveCallError(error)) {
+        try {
+          await messageCallsApi.leave(incoming.callId);
+        } catch (leaveError) {
+          if (isMissingCallParticipantError(leaveError)) {
+            await messageCallsApi.decline(incoming.conversationId, incoming.callId).catch((cleanupError) => {
+              console.error('Unable to release call invitation after accepting failed:', {
+                callId: incoming.callId,
+                cleanupError
+              });
             });
-          });
-        } else {
-          console.error('Unable to leave the call after call acceptance failed:', {
-            callId: incoming.callId,
-            leaveError
-          });
+          } else {
+            console.error('Unable to leave the call after call acceptance failed:', {
+              callId: incoming.callId,
+              leaveError
+            });
+          }
         }
+      } else if (dependenciesRef.current.activeConversationIdRef.current === incoming.conversationId) {
+        void dependenciesRef.current.fetchConversationThread(incoming.conversationId);
       }
       dependenciesRef.current.setCallError(getErrorMessage(error, 'Unable to answer the call.'));
     } finally {
@@ -418,6 +468,7 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
     if (!incoming) return;
     dependenciesRef.current.incomingCallRef.current = null;
     dependenciesRef.current.cleanupCallState();
+    dependenciesRef.current.setCallError('');
     dependenciesRef.current.setActiveCall(null);
     dependenciesRef.current.setIncomingCall(null);
     try {
@@ -452,14 +503,15 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
         conversation_type: responseCall.conversation_type || targetCall.conversationType || 'group',
         participants: response?.data?.participants || responseCall.participants || targetCall.participants
       });
+      dependenciesRef.current.recordCallStateVersion(call);
       dependenciesRef.current.setIncomingCall(null);
       dependenciesRef.current.setActiveCall({
         call,
         isOutgoing: false,
-        startedAtMs: Date.now(),
+        startedAtMs: call.answeredAt ? Date.parse(call.answeredAt) : Date.now(),
         elapsedSeconds: 0,
         statusText: 'Connecting…',
-        canInvite: call.participants.length < 4
+        canInvite: countActiveSlots(call.participants) < 4
       });
       try {
         await joinCallRoomSocket(call.callId);
@@ -488,11 +540,15 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
       dependenciesRef.current.startCallCancelledRef.current = true;
       dependenciesRef.current.startCallSeqRef.current += 1;
       dependenciesRef.current.cleanupCallState();
+      dependenciesRef.current.setCallError('');
       dependenciesRef.current.setStartingCall(null);
       return;
     }
     const { call } = current;
+    if (hangingUpCallIdRef.current === call.callId) return;
+    hangingUpCallIdRef.current = call.callId;
     dependenciesRef.current.cleanupCallState();
+    dependenciesRef.current.setCallError('');
     dependenciesRef.current.setActiveCall(null);
     dependenciesRef.current.setStartingCall(null);
     try {
@@ -500,7 +556,14 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
         participant.firebaseUid !== dependenciesRef.current.currentUid &&
         String(participant.status || '').toLowerCase() === 'accepted'
       ).length;
-      if (!isMultiPartyCall(call) || call.status === 'ringing' || otherAcceptedCount <= 1) {
+      const otherRingingCount = call.participants.filter((participant) =>
+        participant.firebaseUid !== dependenciesRef.current.currentUid &&
+        String(participant.status || '').toLowerCase() === 'ringing'
+      ).length;
+      const shouldEndForAll = !isMultiPartyCall(call) ||
+        (call.status === 'ringing' && otherAcceptedCount === 0) ||
+        (otherAcceptedCount <= 1 && otherRingingCount === 0);
+      if (shouldEndForAll) {
         await messageCallsApi.end(call.conversationId, call.callId);
       } else {
         await messageCallsApi.leave(call.callId);
@@ -510,6 +573,7 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
       } catch (error) {
         console.error('Unable to leave the call signaling room:', error);
       }
+      void dependenciesRef.current.refreshConversations({ silent: true }).catch(() => {});
       if (dependenciesRef.current.activeConversationIdRef.current === call.conversationId) {
         void dependenciesRef.current.fetchConversationThread(call.conversationId);
       }
@@ -521,23 +585,67 @@ export function useCallWorkflow(deps: CallWorkflowDependencies) {
         return;
       }
       dependenciesRef.current.showDashboardToast(getErrorMessage(error, 'Could not notify other participants that you left the call.'), 'error');
+    } finally {
+      if (hangingUpCallIdRef.current === call.callId) {
+        hangingUpCallIdRef.current = null;
+      }
     }
   }, [dependenciesRef]);
 
-  const inviteToCall = useCallback(async (participantUids: string[]) => {
+  const inviteToCall = useCallback(async (participantUids: string[], selectedProjectId?: string | null) => {
     const current = dependenciesRef.current.activeCallRef.current;
     if (!current || !participantUids.length) return;
+    const conversationProjectId = dependenciesRef.current.conversationsRef.current.find(
+      (conversation) => conversation.id === current.call.conversationId
+    )?.projectId;
+    const resolvedProjectId = selectedProjectId || current.call.projectId || conversationProjectId || null;
+    if (!resolvedProjectId) {
+      dependenciesRef.current.showDashboardToast('Select a project to invite teammates from.', 'warning');
+      return;
+    }
     try {
       const response = await messageCallsApi.invite(current.call.conversationId, current.call.callId, {
-        projectId: current.call.projectId || null,
+        projectId: resolvedProjectId,
         participantFirebaseUids: participantUids
       });
       const updatedCall = response?.data?.call ? dependenciesRef.current.enrichCallRecord(response.data.call) : null;
       if (updatedCall) {
+        dependenciesRef.current.recordCallStateVersion(updatedCall);
         dependenciesRef.current.setActiveCall((previous) => previous
-          ? { ...previous, call: updatedCall, canInvite: updatedCall.participants.length < 4 }
+          ? {
+              ...previous,
+              call: {
+                ...previous.call,
+                ...updatedCall,
+                projectId: updatedCall.projectId || resolvedProjectId
+              },
+              canInvite: countActiveSlots(updatedCall.participants) < 4
+            }
           : null
         );
+      } else {
+        // Backend returns { invited, state_version } and broadcasts call:updated.
+        // Refresh history so UI updates even if the socket event lags.
+        const historyResponse = await messageCallsApi.getHistory(current.call.conversationId).catch(() => null);
+        const rawCalls = Array.isArray(historyResponse?.data?.calls) ? historyResponse.data.calls : [];
+        const match = rawCalls
+          .map((item: unknown) => dependenciesRef.current.enrichCallRecord(item))
+          .find((item: NormalizedCallRecord) => item.callId === current.call.callId);
+        if (match) {
+          dependenciesRef.current.recordCallStateVersion(match);
+          dependenciesRef.current.setActiveCall((previous) => {
+            if (!previous || previous.call.callId !== match.callId) return previous;
+            return {
+              ...previous,
+              call: {
+                ...previous.call,
+                ...match,
+                projectId: match.projectId || resolvedProjectId
+              },
+              canInvite: countActiveSlots(match.participants) < 4
+            };
+          });
+        }
       }
       dependenciesRef.current.showDashboardToast('Call invitation sent.', 'success');
     } catch (error: unknown) {

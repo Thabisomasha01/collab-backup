@@ -186,10 +186,13 @@ export const ProjectProgressAside: React.FC = () => {
       (t) => t.projectId === project.projectId || t.project === project.name
     );
   }, [accessibleTasks, project]);
-  const sprintList =
-    fetchedSprintData && fetchedSprintData.projectId === project?.projectId
-      ? fetchedSprintData.sprints
-      : project?.sprints ?? [];
+  const sprintList = useMemo(
+    () =>
+      fetchedSprintData && fetchedSprintData.projectId === project?.projectId
+        ? fetchedSprintData.sprints
+        : project?.sprints ?? [],
+    [fetchedSprintData, project?.projectId, project?.sprints]
+  );
 
   useEffect(() => {
     if (!project?.projectId) {

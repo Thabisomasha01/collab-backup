@@ -1905,13 +1905,17 @@ export const Messages: React.FC = () => {
                               ? isOwnCall
                                 ? `No answer · ${typeLabel}`
                                 : `Missed ${typeLabel.toLowerCase()}`
-                              : ongoing
-                                ? isOwnCall
-                                  ? `Outgoing ${typeLabel.toLowerCase()}`
-                                  : `Incoming ${typeLabel.toLowerCase()}`
-                                : isOwnCall
-                                  ? `Outgoing ${typeLabel.toLowerCase()}${durationLabel}`
-                                  : `Incoming ${typeLabel.toLowerCase()}${durationLabel}`}
+                              : call.status === 'declined'
+                                ? `${typeLabel} declined`
+                                : ongoing
+                                  ? call.status === 'ringing'
+                                    ? isOwnCall
+                                      ? `Ringing · ${typeLabel}`
+                                      : `Incoming ${typeLabel.toLowerCase()}`
+                                    : `${typeLabel} in progress`
+                                  : isOwnCall
+                                    ? `Outgoing ${typeLabel.toLowerCase()}${durationLabel}`
+                                    : `Incoming ${typeLabel.toLowerCase()}${durationLabel}`}
                           </strong>
                           <span className={cx('call-log-time')}>
                             {formatMessageTime(call.startedAt)}

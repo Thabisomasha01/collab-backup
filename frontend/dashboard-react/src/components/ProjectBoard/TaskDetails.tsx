@@ -307,9 +307,20 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
     setFilePreview(null);
   }, [task?.id]);
 
+  const taskSubmissionRef = useRef({
+    note: task?.taskSubmissionNote || '',
+    links: task?.taskSubmissionLinks || []
+  });
   useEffect(() => {
-    setSubmissionNote(task?.taskSubmissionNote || '');
-    setSubmissionLinksDraft((task?.taskSubmissionLinks || []).join('\n'));
+    taskSubmissionRef.current = {
+      note: task?.taskSubmissionNote || '',
+      links: task?.taskSubmissionLinks || []
+    };
+  }, [task?.taskSubmissionNote, task?.taskSubmissionLinks]);
+
+  useEffect(() => {
+    setSubmissionNote(taskSubmissionRef.current.note);
+    setSubmissionLinksDraft(taskSubmissionRef.current.links.join('\n'));
     setSubmissionAttachments([]);
     setSubmissionError('');
     setReviewComment('');
@@ -391,7 +402,10 @@ export const TaskDetails: React.FC<TaskDetailsProps> = ({
   }, [task, assignees]);
 
   const subtasks: TaskSubtask[] = Array.isArray(task?.subtasks) ? task.subtasks : [];
-  const comments: TaskComment[] = propComments || task?.commentsList || [];
+  const comments: TaskComment[] = useMemo(
+    () => propComments || task?.commentsList || [],
+    [propComments, task?.commentsList]
+  );
   const asideTabs: Array<{ id: TaskAsideTab; label: string }> = [
     { id: 'subtasks', label: 'Subtasks' },
     { id: 'comments', label: 'Comments' },

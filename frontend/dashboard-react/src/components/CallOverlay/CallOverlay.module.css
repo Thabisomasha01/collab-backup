@@ -1318,37 +1318,50 @@
 
 .collab-call-invite-search {
 
-    position: relative;
     display: flex;
+    flex-direction: row;
     align-items: center;
+    gap: 8px;
+    height: 38px;
+    min-height: 38px;
     margin: 12px 20px 10px;
+    padding: 0 10px;
+    border: 1px solid var(--call-border);
+    border-radius: 8px;
+    background: var(--call-stage-bg);
     color: var(--call-muted);
 
 }
 
 .collab-call-invite-search svg {
 
-    position: absolute;
-    left: 12px;
+    position: static;
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    margin: 0;
     pointer-events: none;
 
 }
 
 .collab-call-invite-search input {
 
-    width: 100%;
-    min-height: 40px;
-    padding: 0 12px 0 38px;
-    border: 1px solid var(--call-border);
-    border-radius: 9px;
-    background: var(--call-stage-bg);
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     color: var(--call-ink);
     font: 13px 'DM Sans', sans-serif;
     outline: none;
 
 }
 
-.collab-call-invite-search input:focus {
+.collab-call-invite-search:focus-within {
 
     border-color: var(--accent, #F5B800);
     background: var(--call-surface);
@@ -1605,54 +1618,72 @@
     cursor: pointer;
 }
 
-.collab-call-invite-modal .collab-call-invite-search {
+form.collab-call-invite-modal label.collab-call-invite-search {
     position: relative;
-    display: block;
+    display: flex;
+    flex-direction: row;
+    justify-content: flex-start;
     width: 100%;
-    height: 38px;
-    flex: 0 0 38px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: #71717A;
-}
-
-.collab-call-invite-modal .collab-call-invite-search svg {
-    position: absolute;
-    z-index: 2;
-    top: 50%;
-    left: 12px;
-    width: 16px;
-    height: 16px;
-    pointer-events: none;
-    transform: translateY(-50%);
-}
-
-.collab-call-invite-modal .collab-call-invite-search input {
-    display: block;
-    width: 100%;
-    min-width: 0;
     height: 38px;
     min-height: 38px;
+    flex: 0 0 38px;
+    align-items: center;
+    gap: 8px;
     margin: 0;
-    padding: 0 12px 0 38px;
+    padding: 0 10px;
+    box-sizing: border-box;
     border: 1px solid #DCE5E2;
     border-radius: 8px;
     background: #FFFFFF;
+    color: #71717A;
+    font-weight: 400;
+    transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+}
+
+form.collab-call-invite-modal label.collab-call-invite-search:focus-within {
+    border-color: #287B6E;
+    box-shadow: 0 0 0 2px rgba(40, 123, 110, .12);
+}
+
+form.collab-call-invite-modal label.collab-call-invite-search > svg {
+    position: static;
+    left: auto;
+    top: auto;
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    color: #71717A;
+    pointer-events: none;
+    transform: none;
+}
+
+form.collab-call-invite-modal label.collab-call-invite-search input[type="search"]:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]) {
+    display: block;
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
     box-shadow: none;
     color: #27272A;
-    font: 400 12px 'DM Sans', sans-serif;
-    line-height: 38px;
+    font: 400 13px/1.4 'DM Sans', sans-serif;
     outline: none;
 }
 
-.collab-call-invite-modal .collab-call-invite-search input:focus {
-    border-color: #287B6E;
-    box-shadow: 0 0 0 2px rgba(40, 123, 110, .10);
+form.collab-call-invite-modal label.collab-call-invite-search input[type="search"]:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]):focus {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
 }
 
-.collab-call-invite-modal .collab-call-invite-search input::placeholder {
+form.collab-call-invite-modal label.collab-call-invite-search input::placeholder {
     color: #9A9AA2;
 }
 
@@ -1732,10 +1763,19 @@
     color: #A1A1AA;
 }
 
+:global(body.dark-mode) form.collab-call-invite-modal label.collab-call-invite-search,
+:global([data-theme='dark']) form.collab-call-invite-modal label.collab-call-invite-search,
 :global(body.dark-mode) .collab-call-invite-modal :global(.messages-create-member-search),
 :global([data-theme='dark']) .collab-call-invite-modal :global(.messages-create-member-search) {
     border-color: #3F3F46;
     background: #202028;
+    color: #A1A1AA;
+}
+
+:global(body.dark-mode) form.collab-call-invite-modal label.collab-call-invite-search input[type="search"]:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]),
+:global([data-theme='dark']) form.collab-call-invite-modal label.collab-call-invite-search input[type="search"]:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]) {
+    background: transparent;
+    color: #F4F4F5;
 }
 
 :global(body.dark-mode) .collab-call-invite-modal :global(.messages-member-option),
@@ -1861,5 +1901,280 @@
 
 .collab-call-inline-error-close:hover {
     background: rgba(220, 38, 38, .14);
+}
+
+.collab-call-waiting-stage,
+.collab-call-waiting-overlay,
+.collab-call-stream-error {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    align-items: center;
+    justify-content: center;
+    padding: 28px 24px;
+    background: var(--call-stage-bg);
+    text-align: center;
+}
+
+.collab-call-waiting-overlay {
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+}
+
+.collab-call-waiting-stage.is-video,
+.collab-call-waiting-overlay.is-video,
+.collab-call-stream-error.is-video {
+    background: radial-gradient(ellipse at 50% 45%, #23232D 0%, #141418 72%);
+    color: #F4F4F6;
+}
+
+.collab-call-stream-error {
+    flex-direction: column;
+    gap: 14px;
+}
+
+.collab-call-stream-error.is-video .collab-call-description {
+    color: #D4D4D8;
+}
+
+.collab-call-waiting-body {
+    display: grid;
+    justify-items: center;
+    gap: 18px;
+    max-width: 360px;
+}
+
+.collab-call-waiting-stack {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.collab-call-waiting-stack-avatar {
+    position: relative;
+    display: grid;
+    width: 68px;
+    height: 68px;
+    place-items: center;
+    margin-left: -14px;
+    border: 2.5px solid var(--call-surface);
+    border-radius: 50%;
+    background: var(--call-avatar-bg);
+    color: var(--call-avatar-ink);
+    font: 800 20px/1 'Manrope', sans-serif;
+}
+
+.collab-call-waiting-stack-avatar:first-child {
+    margin-left: 0;
+}
+
+.collab-call-waiting-stack-avatar.is-ringing::before {
+    position: absolute;
+    z-index: 0;
+    inset: -10px;
+    border: 1.5px solid var(--call-ring-color);
+    border-radius: 50%;
+    content: '';
+    animation: collab-call-ring 2s ease-out infinite;
+    pointer-events: none;
+}
+
+.collab-call-waiting-copy {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+}
+
+.collab-call-waiting-status {
+    color: var(--call-ink);
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.collab-call-waiting-meta {
+    color: var(--call-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.collab-call-waiting-stage.is-video .collab-call-waiting-meta,
+.collab-call-waiting-overlay.is-video .collab-call-waiting-meta {
+    color: #A1A1AA;
+}
+
+.collab-call-waiting-controls {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 14px 20px max(16px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--call-border);
+    background: var(--call-surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .collab-call-waiting-stack-avatar.is-ringing::before {
+        animation: none;
+    }
+}
+
+/* Dedicated Direct & Group Voice Call Stages */
+
+.collab-call-stream-room {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+}
+
+.collab-call-stream-layout {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    background: var(--call-video-stage-bg);
+}
+
+.collab-call-media-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 7px 14px;
+    border-bottom: 1px solid var(--call-border);
+    background: rgba(245, 184, 0, .14);
+    color: var(--call-ink);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: center;
+}
+
+.collab-call-stream-room.is-video .collab-call-media-banner {
+    border-bottom-color: rgba(255, 255, 255, .1);
+    background: rgba(245, 184, 0, .18);
+    color: #FEF3C7;
+}
+
+.collab-call-voice-stage,
+.collab-call-voice-group-stage {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    align-items: center;
+    justify-content: center;
+    padding: 28px 24px;
+    background: var(--call-stage-bg);
+}
+
+.collab-call-voice-grid {
+    display: grid;
+    width: min(640px, 100%);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.collab-call-voice-grid.is-duo {
+    width: min(520px, 100%);
+}
+
+.collab-call-voice-card {
+    display: flex;
+    min-height: 152px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 20px 16px;
+    border: 1px solid var(--call-border);
+    border-radius: 14px;
+    background: var(--call-tile-bg);
+    text-align: center;
+    transition: border-color .18s ease, box-shadow .18s ease;
+}
+
+.collab-call-voice-card.is-speaking {
+    border-color: #10B981;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, .18);
+}
+
+.collab-call-voice-card-avatar {
+    position: relative;
+    display: grid;
+    width: 68px;
+    height: 68px;
+    place-items: center;
+    border: 2px solid var(--call-border);
+    border-radius: 50%;
+    background: var(--call-avatar-bg);
+    color: var(--call-avatar-ink);
+    font: 800 21px/1 'Manrope', sans-serif;
+}
+
+.collab-call-voice-card-avatar.is-speaking,
+.collab-call-avatar.is-speaking {
+    border-color: #10B981;
+    box-shadow: 0 0 0 4px rgba(16, 185, 129, .24);
+}
+
+.collab-call-voice-card-avatar.is-ringing::before {
+    position: absolute;
+    z-index: 0;
+    inset: -9px;
+    border: 1.5px solid var(--call-ring-color);
+    border-radius: 50%;
+    content: '';
+    animation: collab-call-ring 2s ease-out infinite;
+    pointer-events: none;
+}
+
+.collab-call-voice-card-copy {
+    display: grid;
+    min-width: 0;
+    justify-items: center;
+    gap: 4px;
+}
+
+.collab-call-voice-card-name {
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--call-ink);
+    font-size: 14px;
+    font-weight: 700;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.collab-call-voice-card-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--call-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+@media (max-width: 520px) {
+    .collab-call-voice-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .collab-call-voice-card {
+        min-height: 112px;
+        flex-direction: row;
+        justify-content: flex-start;
+        text-align: left;
+    }
+
+    .collab-call-voice-card-copy {
+        justify-items: start;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .collab-call-voice-card-avatar.is-ringing::before {
+        animation: none;
+    }
 }
 

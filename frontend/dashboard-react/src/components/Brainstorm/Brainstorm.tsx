@@ -366,11 +366,16 @@ export const Brainstorm: React.FC = () => {
     [accessibleProjects, boards, loadBoardDetails, showDashboardToast]
   );
 
+  const loadBoardsForProjectRef = useRef(loadBoardsForProject);
+  useEffect(() => {
+    loadBoardsForProjectRef.current = loadBoardsForProject;
+  }, [loadBoardsForProject]);
+
   // Load boards when selectedProjectId changes
   useEffect(() => {
     if (!selectedProjectId) return;
     if (pendingBrainstormBoardId) return;
-    void loadBoardsForProject(selectedProjectId);
+    void loadBoardsForProjectRef.current(selectedProjectId);
   }, [selectedProjectId, pendingBrainstormBoardId]);
 
   // Open pending board from notification
