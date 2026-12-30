@@ -82,7 +82,8 @@ function normalizePeaks(peaks?: number[]): number[] {
     for (let i = 0; i < WAVEFORM_BAR_COUNT; i++) {
       const idx = Math.floor((i / WAVEFORM_BAR_COUNT) * peaks.length);
       const val = Number(peaks[idx]);
-      out.push(Math.max(16, Math.min(100, Number.isFinite(val) ? val : 36)));
+      const percentage = Number.isFinite(val) ? (val <= 1 ? val * 100 : val) : 36;
+      out.push(Math.max(16, Math.min(100, percentage)));
     }
     return out;
   }
@@ -199,7 +200,7 @@ const VoiceNotePlayer: React.FC<VoiceNotePlayerProps> = ({
   };
 
   return (
-    <div className={cx('messages-voice-note-player')}>
+    <div className={cx('messages-voice-note-player', isPlaying && 'is-playing')}>
       <audio
         ref={audioRef}
         className={cx('messages-voice-note-audio')}
@@ -1002,7 +1003,7 @@ export const Messages: React.FC = () => {
           const dataUrl = await blobToDataUrl(blob);
           const ext = mimeType.includes('ogg') ? 'ogg' : mimeType.includes('mp4') ? 'm4a' : 'webm';
           const fileName = `voice-note-${Date.now()}.${ext}`;
-          const peaks = normalizePeaks(rawPeaks);
+          const peaks = normalizePeaks(rawPeaks).map((peak) => peak / 100);
           await sendMessage({
             body: '',
             attachments: [

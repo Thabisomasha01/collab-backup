@@ -569,6 +569,8 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
 }) => {
   const client = useStreamVideoClient();
   const [call, setCall] = useState<Call | null>(null);
+  const [micMutedBeforeJoin, setMicMutedBeforeJoin] = useState(false);
+  const micMutedBeforeJoinRef = useRef(false);
   const [error, setError] = useState('');
   const [mediaWarning, setMediaWarning] = useState('');
   const memberKey = JSON.stringify([...new Set(memberIds)].sort());
@@ -636,7 +638,11 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
 
       const warnings: string[] = [];
       try {
-        await callInstance.microphone.enable();
+        if (micMutedBeforeJoinRef.current) {
+          await callInstance.microphone.disable();
+        } else {
+          await callInstance.microphone.enable();
+        }
       } catch {
         warnings.push('Microphone permission was denied — others may not hear you.');
       }
@@ -752,6 +758,20 @@ export const StreamCallRoom: React.FC<StreamCallRoomProps> = ({
           />
         </div>
         <div className={cx('collab-call-waiting-controls')}>
+          <button
+            type="button"
+            className={cx('collab-call-control', micMutedBeforeJoin && 'is-active')}
+            aria-pressed={micMutedBeforeJoin}
+            aria-label={micMutedBeforeJoin ? 'Unmute microphone' : 'Mute microphone'}
+            onClick={() => {
+              const nextMuted = !micMutedBeforeJoinRef.current;
+              micMutedBeforeJoinRef.current = nextMuted;
+              setMicMutedBeforeJoin(nextMuted);
+            }}
+          >
+            {micMutedBeforeJoin ? <MicOff size={17} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
+            <span className={cx('collab-call-control-label')}>{micMutedBeforeJoin ? 'Unmute' : 'Mute'}</span>
+          </button>
           {canInvite && (
             <button
               type="button"
